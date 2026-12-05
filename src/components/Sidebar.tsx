@@ -1,0 +1,627 @@
+import { useEffect, useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import {
+  ChevronDown,
+  FolderGit2,
+  FolderPlus,
+  GitPullRequest,
+  MessageSquare,
+  Plus,
+  Search,
+  Settings,
+  SquarePen,
+  X,
+} from 'lucide-react'
+import { useI18n } from '../i18n/useI18n'
+import { cn } from '../lib/cn'
+import { formatRelative } from '../lib/format'
+import { useAppStore } from '../store/useAppStore'
+import type { ChatSession, Project } from '../types'
+import { PixelDino } from './PixelDino'
+import { SettingsSidebarNav } from './settings/SettingsSidebarNav'
+import { Kbd } from './ui/Controls'
+import { MenuItem, MenuLabel, MenuSeparator, Popover } from './ui/Popover'
+
+interface SidebarGroup {
+  id: string
+  label: string
+  project?: Project
+  sessions: ChatSession[]
+}
+
+function isSessionRunning(session: ChatSession) {
+  return session.busy
+}
+
+function groupSessions(
+  sessions: ChatSession[],
+  projects: Project[],
+  groupBy: ReturnType<typeof useAppStore.getState>['sidebarGroupBy'],
+  t: ReturnType<typeof useI18n>['t'],
+): SidebarGroup[] {
+  const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
+  const running = sorted.filter(isSessionRunning)
+  const settled = sorted.filter((session) => !isSessionRunning(session))
+
+  if (groupBy === 'project') {
+    const knownProjectIds = new Set(projects.map((project) => project.id))
+    const orphanSessions = sorted.filter(
+      (session) => !knownProjectIds.has(session.projectId),
+    )
+    const projectGroups: SidebarGroup[] = projects.map((project) => ({
+      id: `project-${project.id}`,
+      label: project.name,
+      project,
+      sessions: sorted.filter((session) => session.projectId === project.id),
+    }))
+    if (orphanSessions.length > 0) {
+      projectGroups.push({
+        id: 'project-orphans',
+        label: t('sidebar.otherSessions'),
+        sessions: orphanSessions,
+      })
+    }
+    return projectGroups.sort((a, b) => {
+      const aUpdated = a.sessions[0]?.updatedAt ?? 0
+      const bUpdated = b.sessions[0]?.updatedAt ?? 0
+      if (aUpdated !== bUpdated) return bUpdated - aUpdated
+      return a.label.localeCompare(b.label, 'zh-CN')
+    })
+  }
+
+  if (groupBy === 'status') {
+    return [
+      { id: 'status-running', label: t('sidebar.running'), sessions: running },
+      { id: 'status-settled', label: t('sidebar.settled'), sessions: settled },
+    ].filter((group) => group.sessions.length > 0)
+  }
+
+  if (groupBy === 'date') {
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const startOfToday = today.getTime()
+    const startOfYesterday = startOfToday - 24 * 60 * 60 * 1000
+    const buckets = [
+      {
+        id: 'date-today',
+        label: t('sidebar.today'),
+        sessions: sorted.filter((session) => session.updatedAt >= startOfToday),
+      },
+      {
+        id: 'date-yesterday',
+        label: t('sidebar.yesterday'),
+        sessions: sorted.filter(
+          (session) =>
+            session.updatedAt >= startOfYesterday && session.updatedAt < startOfToday,
+        ),
+      },
+      {
+        id: 'date-earlier',
+        label: t('sidebar.earlier'),
+        sessions: sorted.filter((session) => session.updatedAt < startOfYesterday),
+      },
+    ]
+    return buckets.filter((group) => group.sessions.length > 0)
+  }
+
+  if (groupBy === 'running') {
+    return running.length > 0
+      ? [{ id: 'running', label: t('sidebar.running'), sessions: running }]
+      : []
+  }
+
+  return [{ id: 'all-sessions', label: '', sessions: sorted }]
+}
+
+export function Sidebar() {
+  const { language, t } = useI18n()
+  const [engineBaseUrl, setEngineBaseUrl] = useState<string | null>(null)
+  const sidebarOpen = useAppStore((state) => state.sidebarOpen)
+  const engineStatus = useAppStore((state) => state.engineStatus)
+  const engineVersion = useAppStore((state) => state.engineVersion)
+  const retryEngine = useAppStore((state) => state.retryEngine)
+  const settingsMode = useAppStore((state) => state.settingsMode)
+  const activeSessionId = useAppStore((state) => state.activeSessionId)
+  const projects = useAppStore((state) => state.projects)
+  const sessions = useAppStore((state) => state.sessions)
+  const sidebarGroupBy = useAppStore((state) => state.sidebarGroupBy)
+  const sidebarRows = useAppStore((state) => state.sidebarRows)
+  const showPullRequests = useAppStore((state) => state.showPullRequests)
+  const showSettledChats = useAppStore((state) => state.showSettledChats)
+  const pullRequests = useAppStore((state) => state.pullRequests)
+  const pullRequestsLoading = useAppStore((state) => state.pullRequestsLoading)
+  const githubStatus = useAppStore((state) => state.githubStatus)
+  const refreshGitHubStatus = useAppStore((state) => state.refreshGitHubStatus)
+  const refreshPullRequests = useAppStore((state) => state.refreshPullRequests)
+  const openPullRequest = useAppStore((state) => state.openPullRequest)
+  const selectedProjectPath = useAppStore(
+    (state) =>
+      state.projects.find((project) => project.id === state.selectedProjectId)?.path ??
+      state.projects[0]?.path,
+  )
+  const newChat = useAppStore((state) => state.newChat)
+  const openSession = useAppStore((state) => state.openSession)
+  const openSearch = useAppStore((state) => state.openSearch)
+  const openSettings = useAppStore((state) => state.openSettings)
+  const setSelectedProject = useAppStore((state) => state.setSelectedProject)
+  const chooseProjectDirectory = useAppStore((state) => state.chooseProjectDirectory)
+  const openProjectCreate = useAppStore((state) => state.openProjectCreate)
+  const removeProject = useAppStore((state) => state.removeProject)
+
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [pullRequestsOpen, setPullRequestsOpen] = useState(false)
+  const [projectsMenuOpen, setProjectsMenuOpen] = useState(false)
+
+  useEffect(() => {
+    if (!showPullRequests) {
+      setPullRequestsOpen(false)
+      return
+    }
+    void refreshGitHubStatus()
+    void refreshPullRequests(selectedProjectPath)
+  }, [refreshGitHubStatus, refreshPullRequests, selectedProjectPath, showPullRequests])
+
+  useEffect(() => {
+    let cancelled = false
+    if (window.zcode?.engine) {
+      void window.zcode.engine.status().then((status) => {
+        if (!cancelled) setEngineBaseUrl(status.baseUrl ?? 'http://127.0.0.1:4096')
+      })
+    } else {
+      setEngineBaseUrl('http://127.0.0.1:4096')
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [engineStatus])
+
+  const visibleSessions = useMemo(
+    () =>
+      sessions.filter((session) => showSettledChats || isSessionRunning(session)),
+    [ sessions, showSettledChats],
+  )
+
+  const groups = useMemo(
+    () => groupSessions(visibleSessions, projects, sidebarGroupBy, t),
+    [projects, sidebarGroupBy, t, visibleSessions],
+  )
+
+  const projectForSession = (session: ChatSession) =>
+    projects.find((project) => project.id === session.projectId)
+
+  const toggleGroup = (groupId: string) => {
+    setCollapsedGroups((current) => ({ ...current, [groupId]: !current[groupId] }))
+  }
+
+  const startChatInProject = (projectId: string) => {
+    newChat()
+    setSelectedProject(projectId)
+  }
+
+  const confirmRemoveProject = (project: Project) => {
+    if (!window.confirm(t('sidebar.removeProjectConfirm', { project: project.name }))) {
+      return
+    }
+    removeProject(project.id)
+  }
+
+  const sectionLabel =
+    sidebarGroupBy === 'project'
+      ? t('sidebar.projects')
+      : sidebarGroupBy === 'running'
+        ? t('sidebar.running')
+        : t('sidebar.sessions')
+  const sectionCount =
+    sidebarGroupBy === 'project'
+      ? projects.length
+      : groups.reduce((count, group) => count + group.sessions.length, 0)
+
+  const hasVisibleSession = groups.some((group) => group.sessions.length > 0)
+
+  return (
+    <motion.aside
+      initial={false}
+      animate={{ width: sidebarOpen ? 240 : 0, opacity: sidebarOpen ? 1 : 0 }}
+      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      aria-hidden={!sidebarOpen}
+      className={cn(
+        'relative flex h-full shrink-0 flex-col overflow-hidden border-r border-line bg-sidebar',
+        !sidebarOpen && 'pointer-events-none',
+      )}
+    >
+      <div className="flex h-full w-[240px] flex-col">
+        {settingsMode ? (
+          <SettingsSidebarNav />
+        ) : (
+          <>
+            <div className="flex items-center gap-3 px-3 pb-3 pl-4 pt-4">
+              <PixelDino className="h-[30px] w-auto shrink-0" />
+              <div className="min-w-0">
+                <div className="text-[16px] font-semibold tracking-[-0.018em] text-primary">
+                  Z code
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void retryEngine()}
+                  title={`${t('sidebar.engine')} · ${engineBaseUrl ?? '127.0.0.1:4096'} · ${t('sidebar.engineRetryHint')}`}
+                  className="mt-0.5 flex h-[20px] items-center gap-1.5 rounded-[5px] text-[13.5px] text-muted-fg transition-colors hover:text-primary"
+                >
+                  <span
+                    className={cn(
+                      'h-[6px] w-[6px] shrink-0 rounded-full',
+                      engineStatus === 'online'
+                        ? 'bg-online shadow-[0_0_0_3px_var(--status-online-soft)]'
+                        : engineStatus === 'checking'
+                          ? 'animate-soft-pulse bg-placeholder'
+                          : 'bg-faint',
+                    )}
+                  />
+                  <span className="truncate">
+                    {engineStatus === 'online'
+                      ? `${t('sidebar.engineShortOnline')}${engineVersion ? ` · v${engineVersion}` : ''}`
+                      : engineStatus === 'checking'
+                        ? t('sidebar.engineShortChecking')
+                        : t('sidebar.engineShortOffline')}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-0.5 px-2.5 pb-2 pt-2">
+              <button
+                type="button"
+                onClick={newChat}
+                className={cn(
+                  'group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
+                  activeSessionId === null
+                    ? 'bg-[var(--accent-soft)] text-primary'
+                    : 'text-secondary hover:bg-soft hover:text-primary',
+                )}
+              >
+                <SquarePen
+                  size={14.5}
+                  strokeWidth={1.7}
+                  className={cn(activeSessionId === null ? 'text-primary' : 'text-secondary')}
+                />
+                <span>{t('app.newChat')}</span>
+                <Kbd className="ml-auto">{'\u2318'}N</Kbd>
+              </button>
+
+              <button
+                type="button"
+                onClick={openSearch}
+                className="group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+              >
+                <Search size={14.5} strokeWidth={1.7} />
+                <span>{t('app.search')}</span>
+                <Kbd className="ml-auto">{'\u2318'}K</Kbd>
+              </button>
+
+              {showPullRequests && (
+                <button
+                  type="button"
+                  onClick={() => setPullRequestsOpen((open) => !open)}
+                  aria-expanded={pullRequestsOpen}
+                  className={cn(
+                    'group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
+                    pullRequestsOpen
+                      ? 'bg-soft text-primary'
+                      : 'text-secondary hover:bg-soft hover:text-primary',
+                  )}
+                >
+                  <GitPullRequest size={14.5} strokeWidth={1.7} />
+                  <span>{t('sidebar.pullRequests')}</span>
+                  <span className="ml-auto rounded-[4px] border border-line-soft px-1.5 py-px font-mono text-[13px] text-muted-fg">
+                    {pullRequestsLoading ? '··' : pullRequests.length}
+                  </span>
+                </button>
+              )}
+
+              {showPullRequests && (
+                <AnimatePresence initial={false}>
+                  {pullRequestsOpen && (
+                    <motion.div
+                      initial={{ height: 0, opacity: 0 }}
+                      animate={{ height: 'auto', opacity: 1 }}
+                      exit={{ height: 0, opacity: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className="overflow-hidden"
+                    >
+                      <div className="ml-[25px] space-y-0.5 border-l border-line pl-2.5 pt-1">
+                        {pullRequestsLoading ? (
+                          <div className="px-2 py-2 text-[13.5px] text-muted-fg">
+                            {t('sidebar.pullRequestsLoading')}
+                          </div>
+                        ) : pullRequests.length === 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => openSettings('github')}
+                            className="w-full rounded-[6px] px-2 py-2 text-left text-[13.5px] text-muted-fg transition-colors hover:bg-soft hover:text-secondary"
+                          >
+                            {githubStatus?.connected
+                              ? t('sidebar.pullRequestsEmpty')
+                              : t('sidebar.pullRequestsUnavailable')}
+                          </button>
+                        ) : (
+                          pullRequests.map((pullRequest) => (
+                            <button
+                              key={pullRequest.number}
+                              type="button"
+                              onClick={() => void openPullRequest(pullRequest.url)}
+                              className="group w-full rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-soft"
+                              title={`#${pullRequest.number} · ${pullRequest.branch}`}
+                            >
+                              <div className="flex items-center gap-1.5 text-[14px] text-secondary group-hover:text-primary">
+                                <span className="font-mono text-[13.5px] text-muted-fg">
+                                  #{pullRequest.number}
+                                </span>
+                                <span className="truncate">{pullRequest.title}</span>
+                              </div>
+                              <div className="mt-0.5 truncate text-[13.5px] text-muted-fg">
+                                {pullRequest.branch}
+                              </div>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              )}
+            </div>
+
+            <div className="mx-3 h-px shrink-0 bg-line" />
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-3">
+              <div className="flex items-center justify-between px-2 pb-2">
+                <span className="text-[13.5px] font-semibold uppercase tracking-[0.13em] text-muted-fg">
+                  {sectionLabel}
+                </span>
+                <div className="flex items-center gap-1">
+                  <span className="font-mono text-[13px] text-muted-fg">
+                    {sectionCount.toString().padStart(2, '0')}
+                  </span>
+                  {sidebarGroupBy === 'project' && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setProjectsMenuOpen((open) => !open)}
+                        aria-label={t('sidebar.projectActions')}
+                        title={t('sidebar.projectActions')}
+                        className="flex h-5 w-5 items-center justify-center rounded-[5px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
+                      >
+                        <Plus size={13} strokeWidth={2} />
+                      </button>
+                      <Popover
+                        open={projectsMenuOpen}
+                        onClose={() => setProjectsMenuOpen(false)}
+                        align="right"
+                        className="w-[244px]"
+                      >
+                        <MenuLabel>{t('sidebar.projects')}</MenuLabel>
+                        <MenuItem
+                          title={t('sidebar.addLocalFolder')}
+                          description={t('sidebar.addLocalFolderDesc')}
+                          icon={<FolderPlus size={13} strokeWidth={1.7} />}
+                          onClick={() => {
+                            setProjectsMenuOpen(false)
+                            void chooseProjectDirectory()
+                          }}
+                        />
+                        <MenuSeparator />
+                        <MenuItem
+                          title={t('sidebar.newProject')}
+                          description={t('sidebar.newProjectDesc')}
+                          icon={<FolderGit2 size={13} strokeWidth={1.7} />}
+                          onClick={() => {
+                            setProjectsMenuOpen(false)
+                            openProjectCreate()
+                          }}
+                        />
+                      </Popover>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {projects.length === 0 && sidebarGroupBy === 'project' && (
+                <div className="px-2 py-8 text-center">
+                  <div className="text-[14px] text-muted-fg">
+                    {t('sidebar.noProjects')}
+                  </div>
+                  <div className="mt-1 text-[13px] leading-5 text-faint">
+                    {t('sidebar.noProjectsHint')}
+                  </div>
+                  <div className="mt-4 flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void chooseProjectDirectory()}
+                      className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+                    >
+                      <FolderPlus size={13} strokeWidth={1.8} />
+                      {t('sidebar.addFolder')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={openProjectCreate}
+                      className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-transparent text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+                    >
+                      <FolderGit2 size={13} strokeWidth={1.8} />
+                      {t('sidebar.newProject')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {groups.length === 0 && sidebarGroupBy !== 'project' && (
+                <div className="px-2 py-7 text-center">
+                  <div className="text-[14px] text-muted-fg">
+                    {t('sidebar.noSessions')}
+                  </div>
+                  <div className="mt-1 text-[13.5px] text-muted-fg">
+                    {t('sidebar.adjustView')}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                {groups.map((group) => {
+                  const collapsed = collapsedGroups[group.id] ?? false
+                  return (
+                    <div key={group.id}>
+                      {group.label && (
+                        <div className="group/group flex items-center">
+                          <button
+                            type="button"
+                            onClick={() => toggleGroup(group.id)}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1.5 py-1.5 text-left text-[14px] font-medium text-secondary transition-colors hover:text-primary"
+                            title={group.project?.path ?? group.label}
+                          >
+                            <motion.span
+                              animate={{ rotate: collapsed ? -90 : 0 }}
+                              transition={{ duration: 0.15 }}
+                              className="flex text-muted-fg"
+                            >
+                              <ChevronDown size={12} strokeWidth={1.8} />
+                            </motion.span>
+                            <span className="truncate">{group.label}</span>
+                            <span className="font-mono text-[13px] font-normal text-muted-fg">
+                              {group.sessions.length}
+                            </span>
+                          </button>
+                          {group.project && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => startChatInProject(group.project!.id)}
+                                aria-label={t('sidebar.newChatInProject', {
+                                  project: group.project.name,
+                                })}
+                                title={t('sidebar.newChatInProject', {
+                                  project: group.project.name,
+                                })}
+                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
+                              >
+                                <Plus size={12.5} strokeWidth={1.8} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => confirmRemoveProject(group.project!)}
+                                aria-label={t('sidebar.removeProject', {
+                                  project: group.project.name,
+                                })}
+                                title={t('sidebar.removeProject', {
+                                  project: group.project.name,
+                                })}
+                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
+                              >
+                                <X size={12} strokeWidth={1.8} />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      <AnimatePresence initial={false}>
+                        {!collapsed && (
+                          <motion.div
+                            initial={{ height: 0, opacity: 0 }}
+                            animate={{ height: 'auto', opacity: 1 }}
+                            exit={{ height: 0, opacity: 0 }}
+                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                            className="overflow-hidden"
+                          >
+                            <div className="space-y-px pb-0.5 pt-0.5">
+                              {group.sessions.map((session) => {
+                                const active = session.id === activeSessionId
+                                const running = isSessionRunning(session)
+                                const project = projectForSession(session)
+
+                                return (
+                                  <motion.div
+                                    key={session.id}
+                                    layout
+                                    transition={{ type: 'spring', stiffness: 500, damping: 40 }}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => openSession(session.id)}
+                                      className={cn(
+                                        'group/session relative flex w-full flex-col rounded-[var(--radius-control)] px-2 py-[8px] text-left text-[14px] transition-colors duration-150',
+                                        active
+                                          ? 'bg-[var(--accent-soft)] text-primary'
+                                          : 'text-secondary hover:bg-soft hover:text-primary',
+                                      )}
+                                    >
+                                      <span className="flex w-full items-center gap-2">
+                                        <MessageSquare
+                                          size={12}
+                                          strokeWidth={1.65}
+                                          className={cn(
+                                            'shrink-0',
+                                            active ? 'text-primary' : 'text-muted-fg',
+                                          )}
+                                        />
+                                        <span className="truncate">{session.title}</span>
+                                        {running && (
+                                          <span className="ml-auto h-[5px] w-[5px] shrink-0 animate-soft-pulse rounded-full bg-accent" />
+                                        )}
+                                      </span>
+
+                                      {sidebarRows === 'two-lines' && (
+                                        <motion.span
+                                          initial={{ opacity: 0 }}
+                                          animate={{ opacity: 1 }}
+                                          className="mt-1 truncate pl-[20px] text-[13.5px] text-muted-fg"
+                                        >
+                                          {project?.name ?? t('app.unnamedProject')}
+                                          <span className="mx-1 text-ghost">·</span>
+                                          {formatRelative(session.updatedAt, language)}
+                                        </motion.span>
+                                      )}
+                                    </button>
+                                  </motion.div>
+                                )
+                              })}
+
+                              {group.sessions.length === 0 && (
+                                <div className="px-[26px] py-1.5 text-[14px] text-muted-fg">
+                                  {t('sidebar.noConversations')}
+                                </div>
+                              )}
+                            </div>
+                          </motion.div>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  )
+                })}
+              </div>
+
+              {groups.length > 0 && !hasVisibleSession && (
+                <div className="px-2 pt-4 text-center text-[13.5px] text-muted-fg">
+                  {showSettledChats
+                    ? t('sidebar.noRunning')
+                    : t('sidebar.settledHidden')}
+                </div>
+              )}
+            </div>
+
+            <div className="flex h-[54px] shrink-0 items-center border-t border-line px-2.5">
+              <button
+                type="button"
+                onClick={() => openSettings()}
+                aria-label={t('sidebar.openSettings')}
+                title={t('sidebar.settingsTitle')}
+                className="flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary active:scale-[0.99]"
+              >
+                <Settings size={16} strokeWidth={1.7} />
+                {t('common.settings')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </motion.aside>
+  )
+}

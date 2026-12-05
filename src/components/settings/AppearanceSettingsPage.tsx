@@ -1,0 +1,366 @@
+import { useEffect, useState } from 'react'
+import {
+  Footprints,
+  Monitor,
+  Moon,
+  Palette,
+  RotateCcw,
+  Sparkles,
+  Sun,
+  Type,
+} from 'lucide-react'
+import { useI18n } from '../../i18n/useI18n'
+import { useAppStore } from '../../store/useAppStore'
+import type {
+  ChatWidth,
+  FontScale,
+  MotionPreference,
+  RadiusStyle,
+  ThemeMode,
+} from '../../types'
+import { Switch } from '../ui/Controls'
+import {
+  SettingsCard,
+  SettingsPageHeader,
+  SettingsRow,
+  SettingsSegment,
+} from './SettingsUI'
+
+const accentPresets = [
+  { value: '#6B6CEB', key: 'settings.appearance.accentIndigo' as const },
+  { value: '#0A84FF', key: 'settings.appearance.accentBlue' as const },
+  { value: '#10B981', key: 'settings.appearance.accentGreen' as const },
+  { value: '#F59E0B', key: 'settings.appearance.accentAmber' as const },
+  { value: '#F43F5E', key: 'settings.appearance.accentCoral' as const },
+  { value: '#8B5CF6', key: 'settings.appearance.accentViolet' as const },
+  { value: '#71717A', key: 'settings.appearance.accentTitanium' as const },
+  { value: '#111113', key: 'settings.appearance.accentMono' as const },
+]
+
+const appearanceDefaults = {
+  themeMode: 'dark' as ThemeMode,
+  accentColor: '#6B6CEB',
+  backgroundOpacity: 100,
+  vibrancy: false,
+  fontScale: 'standard' as FontScale,
+  radiusStyle: 'standard' as RadiusStyle,
+  chatWidth: 'standard' as ChatWidth,
+  motionPreference: 'full' as MotionPreference,
+  showChatDino: true,
+}
+
+export function AppearanceSettingsPage() {
+  const { t } = useI18n()
+  const preferences = useAppStore((state) => state.preferences)
+  const updatePreferences = useAppStore((state) => state.updatePreferences)
+  const [hexDraft, setHexDraft] = useState(preferences.accentColor)
+  const [resetPulse, setResetPulse] = useState(false)
+
+  useEffect(() => {
+    setHexDraft(preferences.accentColor)
+  }, [preferences.accentColor])
+
+  const themeOptions: Array<{ value: ThemeMode; label: string }> = [
+    { value: 'system', label: t('settings.appearance.themeModeSystem') },
+    { value: 'light', label: t('settings.appearance.themeModeLight') },
+    { value: 'dark', label: t('settings.appearance.themeModeDark') },
+  ]
+
+  const scaleOptions: Array<{ value: FontScale; label: string }> = [
+    { value: 'compact', label: t('settings.appearance.scaleCompact') },
+    { value: 'standard', label: t('settings.appearance.scaleStandard') },
+    { value: 'comfortable', label: t('settings.appearance.scaleComfortable') },
+    { value: 'large', label: t('settings.appearance.scaleLarge') },
+  ]
+
+  const radiusOptions: Array<{ value: RadiusStyle; label: string }> = [
+    { value: 'sharp', label: t('settings.appearance.radiusSharp') },
+    { value: 'standard', label: t('settings.appearance.radiusStandard') },
+    { value: 'rounded', label: t('settings.appearance.radiusRounded') },
+  ]
+
+  const chatWidthOptions: Array<{ value: ChatWidth; label: string }> = [
+    { value: 'compact', label: t('settings.appearance.chatWidthCompact') },
+    { value: 'standard', label: t('settings.appearance.chatWidthStandard') },
+    { value: 'wide', label: t('settings.appearance.chatWidthWide') },
+  ]
+
+  const motionOptions: Array<{ value: MotionPreference; label: string }> = [
+    { value: 'full', label: t('settings.appearance.motionFull') },
+    { value: 'reduced', label: t('settings.appearance.motionReduced') },
+  ]
+
+  const setAccent = (value: string) => {
+    if (!/^#[0-9a-f]{6}$/i.test(value)) return
+    setHexDraft(value.toUpperCase())
+    updatePreferences({ accentColor: value.toUpperCase() })
+  }
+
+  const resetAppearance = () => {
+    updatePreferences(appearanceDefaults)
+    setResetPulse(true)
+    window.setTimeout(() => setResetPulse(false), 1600)
+  }
+
+  return (
+    <div>
+      <SettingsPageHeader
+        title={t('settings.appearance.title')}
+        description={t('settings.appearance.description')}
+      />
+
+      <div className="space-y-4">
+        <SettingsCard
+          icon={Monitor}
+          title={t('settings.appearance.themeTitle')}
+          description={t('settings.appearance.themeDescription')}
+        >
+          <div className="p-4">
+            <SettingsSegment
+              options={themeOptions}
+              value={preferences.themeMode}
+              onChange={(themeMode) => updatePreferences({ themeMode })}
+              layoutId="settings-theme-mode"
+              className="w-full"
+            />
+            <div className="mt-4 grid grid-cols-3 gap-2.5">
+              {[
+                { mode: 'system', icon: Monitor, label: t('settings.appearance.themeModeSystem') },
+                { mode: 'light', icon: Sun, label: t('settings.appearance.themeModeLight') },
+                { mode: 'dark', icon: Moon, label: t('settings.appearance.themeModeDark') },
+              ].map(({ mode, icon: Icon, label }) => {
+                const active = preferences.themeMode === mode
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    data-theme-preview={mode}
+                    onClick={() => updatePreferences({ themeMode: mode as ThemeMode })}
+                    className={
+                      active
+                        ? 'rounded-[var(--radius-card)] border border-line-focus bg-elevated p-3 text-left shadow-[var(--shadow-card)]'
+                        : 'rounded-[var(--radius-card)] border border-line bg-surface p-3 text-left transition-colors hover:bg-hover'
+                    }
+                  >
+                    <div className="flex items-center gap-2 text-[13px] font-medium text-primary">
+                      <Icon size={14} strokeWidth={1.8} />
+                      {label}
+                    </div>
+                    <div
+                      className={
+                        mode === 'light'
+                          ? 'mt-3 h-10 rounded-[6px] border border-[var(--preview-light-line)] bg-[var(--preview-light-surface)]'
+                          : mode === 'dark'
+                            ? 'mt-3 h-10 rounded-[6px] border border-[var(--preview-dark-line)] bg-[var(--preview-dark-surface)]'
+                            : 'theme-preview-system mt-3 h-10 rounded-[6px] border border-line-strong'
+                      }
+                    />
+                  </button>
+                )
+              })}
+            </div>
+            <p className="mt-4 text-[12.5px] text-muted-fg">
+              {t('settings.appearance.previewTitle') ?? 'Preview'}
+            </p>
+            <div className="mt-2 rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3.5">
+              <div className="text-[14px] font-medium text-primary">
+                {t('settings.appearance.previewPrimary')}
+              </div>
+              <div className="mt-1 text-[13px] text-secondary">
+                {t('settings.appearance.previewSecondary')}
+              </div>
+              <div className="mt-1 text-[12.5px] text-muted-fg">
+                {t('settings.appearance.previewMuted')}
+              </div>
+            </div>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={Palette}
+          title={t('settings.appearance.accentTitle')}
+          description={t('settings.appearance.accentDescription')}
+        >
+          <div className="p-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {accentPresets.map((preset) => {
+                const active =
+                  preferences.accentColor.toUpperCase() === preset.value.toUpperCase()
+                return (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    title={t(preset.key)}
+                    aria-label={t(preset.key)}
+                    onClick={() => setAccent(preset.value)}
+                    className={
+                      active
+                        ? 'relative flex h-8 w-8 items-center justify-center rounded-full border-2 border-line-focus p-[3px]'
+                        : 'relative flex h-8 w-8 items-center justify-center rounded-full border border-line p-[3px] transition-colors hover:border-line-focus'
+                    }
+                  >
+                    <span
+                      className="h-full w-full rounded-full"
+                      style={{ backgroundColor: preset.value }}
+                    />
+                  </button>
+                )
+              })}
+            </div>
+            <div className="mt-4 flex items-center gap-2.5">
+              <label className="text-[12.5px] font-medium text-secondary">
+                {t('settings.appearance.customColor')}
+              </label>
+              <input
+                type="color"
+                value={
+                  /^#[0-9a-f]{6}$/i.test(preferences.accentColor)
+                    ? preferences.accentColor
+                    : '#6B6CEB'
+                }
+                onChange={(event) => setAccent(event.target.value)}
+                aria-label={t('settings.appearance.customColor')}
+                className="h-8 w-10 cursor-pointer rounded-[6px] border border-line bg-transparent p-0.5"
+              />
+              <input
+                value={hexDraft}
+                onChange={(event) => {
+                  const value = event.target.value
+                  setHexDraft(value)
+                  if (/^#[0-9a-f]{6}$/i.test(value)) setAccent(value)
+                }}
+                onBlur={() => {
+                  if (!/^#[0-9a-f]{6}$/i.test(hexDraft)) {
+                    setHexDraft(preferences.accentColor)
+                  }
+                }}
+                aria-label={t('settings.appearance.hexColor')}
+                spellCheck={false}
+                className="h-8 w-[108px] rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 font-mono text-[12.5px] text-primary outline-none focus:border-line-focus"
+              />
+            </div>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={Sparkles}
+          title={t('settings.appearance.backgroundTitle')}
+          description={t('settings.appearance.backgroundDescription')}
+        >
+          <div className="divide-y divide-line">
+            <SettingsRow
+              title={t('settings.appearance.opacity')}
+              description={`${preferences.backgroundOpacity}%`}
+            >
+              <input
+                type="range"
+                min={65}
+                max={100}
+                step={1}
+                value={preferences.backgroundOpacity}
+                onChange={(event) =>
+                  updatePreferences({ backgroundOpacity: Number(event.target.value) })
+                }
+                aria-label={t('settings.appearance.opacity')}
+                className="h-2 w-[220px] cursor-pointer"
+                style={{ accentColor: 'var(--accent-primary)' }}
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t('settings.appearance.vibrancy')}
+              description={t('settings.appearance.vibrancyDescription')}
+            >
+              <Switch
+                checked={preferences.vibrancy}
+                onChange={(vibrancy) => updatePreferences({ vibrancy })}
+                label={t('settings.appearance.vibrancy')}
+              />
+            </SettingsRow>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={Type}
+          title={t('settings.appearance.scaleTitle')}
+          description={t('settings.appearance.scaleDescription')}
+        >
+          <div className="divide-y divide-line">
+            <SettingsRow title={t('settings.appearance.scaleTitle')}>
+              <SettingsSegment
+                options={scaleOptions}
+                value={preferences.fontScale}
+                onChange={(fontScale) => updatePreferences({ fontScale })}
+                layoutId="settings-font-scale"
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t('settings.appearance.radiusTitle')}
+              description={t('settings.appearance.radiusDescription')}
+            >
+              <SettingsSegment
+                options={radiusOptions}
+                value={preferences.radiusStyle}
+                onChange={(radiusStyle) => updatePreferences({ radiusStyle })}
+                layoutId="settings-radius-style"
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t('settings.appearance.chatWidthTitle')}
+              description={t('settings.appearance.chatWidthDescription')}
+            >
+              <SettingsSegment
+                options={chatWidthOptions}
+                value={preferences.chatWidth}
+                onChange={(chatWidth) => updatePreferences({ chatWidth })}
+                layoutId="settings-chat-width"
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t('settings.appearance.motionTitle')}
+              description={t('settings.appearance.motionDescription')}
+            >
+              <SettingsSegment
+                options={motionOptions}
+                value={preferences.motionPreference}
+                onChange={(motionPreference) =>
+                  updatePreferences({ motionPreference })
+                }
+                layoutId="settings-motion-preference"
+              />
+            </SettingsRow>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard icon={Footprints} title={t('settings.appearance.showChatDino')}>
+          <div className="divide-y divide-line">
+            <SettingsRow
+              title={t('settings.appearance.showChatDino')}
+              description={t('settings.appearance.showChatDinoDescription')}
+            >
+              <Switch
+                checked={preferences.showChatDino}
+                onChange={(showChatDino) => updatePreferences({ showChatDino })}
+                label={t('settings.appearance.showChatDino')}
+              />
+            </SettingsRow>
+            <SettingsRow
+              title={t('settings.appearance.reset')}
+              description={t('settings.appearance.resetDescription')}
+            >
+              <button
+                type="button"
+                onClick={resetAppearance}
+                className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <RotateCcw size={13} strokeWidth={1.8} />
+                {resetPulse
+                  ? t('settings.appearance.resetDone')
+                  : t('settings.appearance.reset')}
+              </button>
+            </SettingsRow>
+          </div>
+        </SettingsCard>
+      </div>
+    </div>
+  )
+}

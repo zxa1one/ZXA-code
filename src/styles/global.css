@@ -1,0 +1,167 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  html {
+    background: transparent;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: transparent;
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--border-color);
+  }
+
+  button,
+  [role='button'] {
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  input,
+  textarea {
+    font: inherit;
+  }
+
+  textarea {
+    resize: none;
+  }
+
+  ::placeholder {
+    color: var(--text-placeholder);
+    opacity: 1;
+  }
+
+  ::selection {
+    background: var(--selection-background);
+    color: var(--text-primary);
+  }
+
+  :focus-visible {
+    outline: 1px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Never expose bright, native scrollbars. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    min-height: 36px;
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background: var(--scrollbar-thumb);
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+}
+
+@layer utilities {
+  .window-titlebar {
+    -webkit-app-region: drag;
+  }
+
+  /* Reserve the native macOS traffic-light area in the Electron shell. */
+  .is-electron[data-platform='darwin'] .window-titlebar {
+    padding-left: 86px;
+  }
+
+  .window-titlebar button,
+  .window-titlebar [role='button'],
+  .window-titlebar input {
+    -webkit-app-region: no-drag;
+  }
+
+  .no-drag {
+    -webkit-app-region: no-drag;
+  }
+
+  .workspace-ambient {
+    background:
+      radial-gradient(56rem 32rem at 50% -8%, var(--ambient-light), transparent 68%),
+      radial-gradient(40rem 28rem at 88% 106%, var(--ambient-accent), transparent 72%);
+  }
+
+  .theme-preview-system {
+    background: linear-gradient(
+      90deg,
+      var(--preview-light-surface) 0%,
+      var(--preview-light-line) 48%,
+      var(--preview-dark-surface) 100%
+    );
+  }
+
+  .composer-inset {
+    box-shadow: inset 0 1px 0 var(--highlight-inset);
+  }
+
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .typing-dot {
+    animation: typing-dot 1.2s ease-in-out infinite;
+  }
+
+  .typing-dot:nth-child(2) {
+    animation-delay: 140ms;
+  }
+
+  .typing-dot:nth-child(3) {
+    animation-delay: 280ms;
+  }
+}
+
+@keyframes typing-dot {
+  0%,
+  70%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  35% {
+    opacity: 0.9;
+    transform: translateY(-2px);
+  }
+}
