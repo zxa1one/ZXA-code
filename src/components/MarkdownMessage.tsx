@@ -295,11 +295,23 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   )
 }
 
+export function answerPlainText(content: string) {
+  const inline = (text: string) => text.replace(/`([^`\n]+)`|\*\*([^*\n]+)\*\*/g, (_, code, bold) => code ?? bold)
+  return parseMarkdown(content).map((block) => {
+    if (block.type === 'code') return block.code
+    if (block.type === 'rule') return ''
+    if (block.type === 'ordered-list' || block.type === 'unordered-list') {
+      return block.items.map((item, index) => `${block.type === 'ordered-list' ? `${index + 1}.` : '•'} ${inline(item)}`).join('\n')
+    }
+    return inline(block.text)
+  }).filter(Boolean).join('\n\n')
+}
+
 export function MarkdownMessage({ content, onOpenLocation }: { content: string; onOpenLocation?: OpenLocation }) {
   const blocks = useMemo(() => parseMarkdown(content), [content])
 
   return (
-    <div className="min-w-0 text-[14px] leading-[1.72] text-primary">
+    <div data-answer-copy="" className="min-w-0 text-[14px] leading-[1.72] text-primary">
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading': {

@@ -84,6 +84,7 @@ export interface ChatSession {
   directory: string
   messages: ChatMessage[]
   messagesLoaded: boolean
+  pinned?: boolean
   busy: boolean
 }
 

@@ -1,0 +1,33 @@
+import { useMemo } from 'react'
+import { defaultContextTokens, estimateTextTokens } from '../../../electron/engine/core/context'
+import type { ChatMessage } from '../../types'
+import { useI18n } from '../../i18n/useI18n'
+import { composerKey, emptyDraft } from '../../lib/composer'
+import { useAppStore } from '../../store/useAppStore'
+
+const noMessages: ChatMessage[] = []
+const messageTokens = (message: ChatMessage) => estimateTextTokens(message.content) +
+  (message.pastes ?? []).reduce((total, paste) => total + estimateTextTokens(paste.text), 0)
+
+export function ContextRemaining({ messages = noMessages }: { messages?: ChatMessage[] }) {
+  const { language, t } = useI18n()
+  const model = useAppStore((state) => state.models.find(({ id }) => id === state.selectedModelId))
+  const draft = useAppStore((state) => state.drafts[composerKey(state.activeSessionId, state.selectedProjectId)] ?? emptyDraft)
+  const used = useMemo(() => {
+    const index = messages.findLastIndex(({ metrics }) => metrics?.context?.providerId === model?.providerID &&
+      metrics?.context?.modelId === model?.modelID && metrics?.context !== undefined)
+    const snapshot = messages[index]?.metrics?.context
+    const preceding = snapshot ? snapshot.inputTokens + snapshot.outputTokens : 0
+    return messages.slice(index + 1).reduce((total, message) => total + messageTokens(message), preceding)
+  }, [messages, model?.modelID, model?.providerID])
+  if (!model) return null
+  const contextLimit = model.contextLimit && model.contextLimit > 0 ? model.contextLimit : undefined
+  const capacity = contextLimit ?? defaultContextTokens
+  const draftTokens = estimateTextTokens(draft.text) + draft.pastes.reduce((total, paste) => total + estimateTextTokens(paste.text), 0)
+  const available = Math.max(0, capacity - used - draftTokens)
+  const number = new Intl.NumberFormat(language)
+  return <><span className="mx-2 text-ghost" aria-hidden="true">·</span><span className="shrink-0 tabular-nums" data-context-remaining=""
+    title={t(contextLimit ? 'workspace.contextHelp' : 'workspace.contextFallback')}>
+    {t('workspace.contextRemaining', { available: number.format(available), capacity: number.format(capacity) })}
+  </span></>
+}

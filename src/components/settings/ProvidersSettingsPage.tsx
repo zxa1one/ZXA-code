@@ -15,6 +15,7 @@ import {
   Save,
   Settings2,
   ShieldCheck,
+  Trash2,
   Waves,
   Wifi,
   X,
@@ -30,6 +31,7 @@ import { useAppStore } from '../../store/useAppStore'
 import { Switch } from '../ui/Controls'
 import { SettingsPageHeader } from './SettingsUI'
 import { MotionButton } from '../ui/MotionButton'
+import { ConfirmDialog } from '../ui/ConfirmDialog'
 
 type ActionState =
   | { kind: 'idle' }
@@ -148,6 +150,7 @@ function ProviderCard({
   modelCount,
   onToggle,
   onConfigure,
+  onDelete,
 }: {
   icon: LucideIcon
   title: string
@@ -158,6 +161,7 @@ function ProviderCard({
   modelCount: number
   onToggle: () => void
   onConfigure: () => void
+  onDelete: () => void
 }) {
   const { t } = useI18n()
   const reducedMotion = useAppStore(
@@ -214,10 +218,19 @@ function ProviderCard({
         <span className="font-mono text-[12px] text-muted-fg">
           {t('settings.providers.modelsEnabled', { count: modelCount })}
         </span>
-        <span className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-elevated px-2.5 text-[12px] text-secondary transition-colors group-hover:bg-hover group-hover:text-primary">
-          <Settings2 size={12} strokeWidth={1.8} />
-          {t('settings.providers.configure')}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <MotionButton type="button" aria-label={t('settings.providers.remove', { name: title })}
+            title={t('settings.providers.remove', { name: title })}
+            onClick={(event) => { event.stopPropagation(); onDelete() }}
+            onKeyDown={(event) => event.stopPropagation()}
+            className="grid h-7 w-8 place-items-center rounded-[var(--radius-control)] border border-line text-muted-fg hover:bg-hover hover:text-[var(--danger)]">
+            <Trash2 size={13} />
+          </MotionButton>
+          <span className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-elevated px-2.5 text-[12px] text-secondary transition-colors group-hover:bg-hover group-hover:text-primary">
+            <Settings2 size={12} strokeWidth={1.8} />
+            {t('settings.providers.configure')}
+          </span>
+        </div>
       </div>
     </motion.div>
   )
@@ -719,12 +732,20 @@ export function ProvidersSettingsPage() {
   const [providers, setProviders] = useState<Record<string, ProviderConfigRecord>>({})
   const [draft, setDraft] = useState<ProviderEditorDraft | null>(null)
   const [configLoading, setConfigLoading] = useState(true)
+  const [removedPresets, setRemovedPresets] = useState<string[]>([])
+  const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string }>()
+  const [removing, setRemoving] = useState(false)
+  const [failure, setFailure] = useState('')
+
+  const applySnapshot = ({ data }: Awaited<ReturnType<typeof localConfigApi.read>>) => {
+    setProviders((data.providers ?? {}) as Record<string, ProviderConfigRecord>)
+    const presetIds = (data.preferences as { removedProviderPresets?: unknown } | undefined)?.removedProviderPresets
+    setRemovedPresets(Array.isArray(presetIds) ? presetIds.filter((id) => id === ALIYUN_PROVIDER_ID || id === 'deepseek') : [])
+  }
 
   const reloadConfig = async () => {
     try {
-      const snapshot = await localConfigApi.read()
-      const next = (snapshot.data.providers ?? {}) as Record<string, ProviderConfigRecord>
-      setProviders(next)
+      applySnapshot(await localConfigApi.read())
     } catch {
       setProviders({})
     } finally {
@@ -736,6 +757,45 @@ export function ProvidersSettingsPage() {
     void reloadConfig()
     void refreshModels().catch(() => undefined)
   }, [engineStatus])
+
+  const removeProvider = async (target: { id: string; name: string }) => {
+    if (removing) return
+    setFailure('')
+    setRemoving(true)
+    const { id } = target
+    const presets = id === ALIYUN_PROVIDER_ID || id === 'deepseek' ? [...new Set([...removedPresets, id])] : removedPresets
+    try {
+      const previous = useAppStore.getState().preferences
+      const defaultWasRemoved = previous.defaultModelId.startsWith(`${id}/`)
+      applySnapshot(await localConfigApi.update({
+        providers: { [id]: null },
+        preferences: { removedProviderPresets: presets, ...(defaultWasRemoved ? { defaultModelId: '', defaultThinkingId: '' } : {}) },
+      }))
+      useAppStore.getState().updatePreferences({
+        disabledProviderIds: previous.disabledProviderIds.filter((providerId) => providerId !== id),
+        hiddenModelIds: previous.hiddenModelIds.filter((modelId) => !modelId.startsWith(`${id}/`)),
+        ...(defaultWasRemoved ? { defaultModelId: '', defaultThinkingId: '' } : {}),
+      })
+      setRemoveTarget(undefined)
+      await refreshModels()
+    } catch (error) {
+      setRemoveTarget(undefined)
+      setFailure(engineErrorMessage(error))
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  const restorePreset = async (id: string) => {
+    setFailure('')
+    try {
+      applySnapshot(await localConfigApi.update({ preferences: {
+        removedProviderPresets: removedPresets.filter((item) => item !== id),
+      } }))
+    } catch (error) {
+      setFailure(engineErrorMessage(error))
+    }
+  }
 
   const online = engineStatus === 'online'
   const enabled = (providerID: string) =>
@@ -837,7 +897,7 @@ export function ProvidersSettingsPage() {
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <ProviderCard
+        {!removedPresets.includes(ALIYUN_PROVIDER_ID) && <ProviderCard
           icon={Cloud}
           title={t('settings.providers.openaiCompatTitle')}
           description={
@@ -851,9 +911,10 @@ export function ProvidersSettingsPage() {
           modelCount={aliyunModels}
           onToggle={() => toggleProviderEnabled(ALIYUN_PROVIDER_ID)}
           onConfigure={openAliyun}
-        />
+          onDelete={() => setRemoveTarget({ id: ALIYUN_PROVIDER_ID, name: t('settings.providers.openaiCompatTitle') })}
+        />}
 
-        <ProviderCard
+        {!removedPresets.includes('deepseek') && <ProviderCard
           icon={Waves}
           title="DeepSeek"
           description={t('settings.providers.deepseekDescription')}
@@ -863,7 +924,8 @@ export function ProvidersSettingsPage() {
           modelCount={countFor('deepseek')}
           onToggle={() => toggleProviderEnabled('deepseek')}
           onConfigure={openDeepSeek}
-        />
+          onDelete={() => setRemoveTarget({ id: 'deepseek', name: 'DeepSeek' })}
+        />}
 
         {customProviders.map(([providerID, config]) => (
           <ProviderCard
@@ -877,6 +939,7 @@ export function ProvidersSettingsPage() {
             modelCount={countFor(providerID)}
             onToggle={() => toggleProviderEnabled(providerID)}
             onConfigure={() => openCustom(providerID, config)}
+            onDelete={() => setRemoveTarget({ id: providerID, name: providerDisplayName(providerID, config) })}
           />
         ))}
 
@@ -892,6 +955,19 @@ export function ProvidersSettingsPage() {
           {t('settings.providers.credentialsDescription')}
         </p>
       </div>
+
+      {removedPresets.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
+        {removedPresets.map((id) => <MotionButton type="button" key={id} onClick={() => void restorePreset(id)}
+          className="rounded-md px-2 py-1 text-[12px] text-secondary hover:bg-hover">
+          {t('settings.providers.restorePreset', { name: id === 'deepseek' ? 'DeepSeek' : t('settings.providers.openaiCompatTitle') })}
+        </MotionButton>)}
+      </div>}
+      {failure && <p role="alert" className="mt-2 text-sm text-warning">{failure}</p>}
+      <ConfirmDialog open={Boolean(removeTarget)} danger
+        title={t('settings.providers.remove', { name: removeTarget?.name ?? '' })}
+        description={t('settings.providers.removeHelp')} confirmLabel={t('settings.providers.confirmRemove')}
+        onCancel={() => { if (!removing) setRemoveTarget(undefined) }}
+        onConfirm={() => { if (removeTarget) void removeProvider(removeTarget) }} />
 
       <ProviderEditorModal
         draft={draft}

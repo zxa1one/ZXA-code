@@ -19,8 +19,8 @@ export interface StoredSession extends Omit<SessionInfo, 'busy'> {
 }
 
 export function sessionInfo(session: StoredSession, busy = false): SessionInfo {
-  const { id, projectId, directory, title, updatedAt } = session
-  return { id, projectId, directory, title, updatedAt, busy }
+  const { id, projectId, directory, title, updatedAt, pinned } = session
+  return { id, projectId, directory, title, updatedAt, ...(pinned ? { pinned } : {}), busy }
 }
 
 export class Sessions {

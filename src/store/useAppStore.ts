@@ -297,6 +297,7 @@ function normaliseSessions(
         title: session.title?.trim() || old?.title || 'New chat',
         updatedAt: session.updatedAt,
         directory,
+        pinned: session.pinned,
         messages: old?.messages ?? [],
         messagesLoaded: old?.messagesLoaded ?? false,
         busy: running.has(session.id) || session.busy,
@@ -383,6 +384,8 @@ interface AppState {
   abortGeneration: () => Promise<void>
   retryLastGeneration: () => Promise<void>
   deleteSession: (sessionId: string) => Promise<boolean>
+  updateSession: (sessionId: string, patch: { title?: string; pinned?: boolean }) => Promise<boolean>
+  reportError: (message: string) => void
   revertTurn: (sessionId: string, turnId: string) => Promise<boolean>
   replyPermission: (
     requestID: string,
@@ -1154,6 +1157,20 @@ export const useAppStore = create<AppState>((set, get) => {
         void drainQueue(session.id)
       } catch (error) {
         set({ lastError: formatEngineError(error) })
+      }
+    },
+
+    reportError: (message) => set({ lastError: message }),
+    updateSession: async (sessionId, patch) => {
+      try {
+        const updated = await getEngine().session.update(sessionId, patch)
+        sessionListRevision++
+        set((state) => ({ sessions: state.sessions.map((session) => session.id === sessionId
+          ? { ...session, title: updated.title, pinned: updated.pinned } : session) }))
+        return true
+      } catch (error) {
+        set({ lastError: formatEngineError(error) })
+        return false
       }
     },
 

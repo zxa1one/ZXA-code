@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import type { ChatSession } from '../types'
 import { useAppStore } from '../store/useAppStore'
 import { ChatThread } from './ChatThread'
+import { ContextRemaining } from './chat/ContextRemaining'
 import { Composer } from './Composer'
 import { NewChatHero } from './NewChatHero'
 
@@ -68,6 +69,20 @@ export function Workspace() {
   const editingQueue = useAppStore((state) => Boolean(state.activeSessionId && state.draftEdits[state.activeSessionId]?.queueId))
   const isNewChat = activeSessionId === null
 
+  useEffect(() => {
+    const copyAnswer = (event: ClipboardEvent) => {
+      const selection = window.getSelection()
+      if (!event.clipboardData || !selection?.rangeCount || selection.isCollapsed) return
+      const ancestor = selection.getRangeAt(0).commonAncestorContainer
+      const element = ancestor instanceof Element ? ancestor : ancestor.parentElement
+      if (!element?.closest('[data-answer-copy]')) return
+      event.clipboardData.setData('text/plain', selection.toString())
+      event.preventDefault()
+    }
+    document.addEventListener('copy', copyAnswer, true)
+    return () => document.removeEventListener('copy', copyAnswer, true)
+  }, [])
+
   return (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <div className="workspace-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
@@ -115,7 +130,7 @@ export function Workspace() {
               <Composer />
             </motion.div>
 
-            <div className="flex h-[19px] items-center justify-center pt-2 text-center text-[12.5px] tracking-[0.01em] text-muted-fg">
+            <div className="flex min-h-[19px] flex-wrap items-center justify-center gap-y-0.5 pt-2 text-center text-[12.5px] tracking-[0.01em] text-muted-fg">
               <span>
                 <span className="font-mono text-[12px]">Enter</span> {t(editingQueue ? 'composer.saveQueued' : activeSession?.busy ? 'composer.queueSend' : 'workspace.send')}
               </span>
@@ -127,6 +142,7 @@ export function Workspace() {
               <span>
                 <span className="font-mono text-[12.5px]">@</span> {t('workspace.referenceFile')}
               </span>
+              <ContextRemaining messages={activeSession?.messages} />
             </div>
           </div>
         </div>

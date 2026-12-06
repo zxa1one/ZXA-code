@@ -10,8 +10,8 @@ import { KeyboardSettingsPage } from './KeyboardSettingsPage'
 import { ModelsSettingsPage } from './ModelsSettingsPage'
 import { PermissionsSettingsPage } from './PermissionsSettingsPage'
 import { ProjectsSettingsPage } from './ProjectsSettingsPage'
-import { ProvidersSettingsPage } from './ProvidersSettingsPage'
 
+const ProvidersSettingsPage = lazy(() => import('./ProvidersSettingsPage').then((module) => ({ default: module.ProvidersSettingsPage })))
 const McpSkillsSettingsPage = lazy(() => import('./McpSkillsSettingsPage').then((module) => ({ default: module.McpSkillsSettingsPage })))
 
 export function SettingsView() {
@@ -35,7 +35,11 @@ export function SettingsView() {
               {settingsPage === 'general' && <GeneralSettingsPage />}
               {settingsPage === 'appearance' && <AppearanceSettingsPage />}
               {settingsPage === 'keyboard' && <KeyboardSettingsPage />}
-              {settingsPage === 'providers' && <ProvidersSettingsPage />}
+              {settingsPage === 'providers' && (
+                <Suspense fallback={<p role="status" className="text-[13px] text-muted-fg">{t('settings.providers.status.loading')}</p>}>
+                  <ProvidersSettingsPage />
+                </Suspense>
+              )}
               {settingsPage === 'models' && <ModelsSettingsPage />}
               {settingsPage === 'permissions' && <PermissionsSettingsPage />}
               {settingsPage === 'mcp-skills' && (

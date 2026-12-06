@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle } from 'lucide-react'
@@ -13,6 +14,8 @@ export function ConfirmDialog({
   confirmLabel,
   cancelLabel,
   danger = false,
+  children,
+  confirmDisabled,
   onConfirm,
   onCancel,
 }: {
@@ -22,15 +25,18 @@ export function ConfirmDialog({
   confirmLabel: string
   cancelLabel?: string
   danger?: boolean
+  children?: ReactNode
+  confirmDisabled?: boolean
   onConfirm: () => void
   onCancel: () => void
 }) {
   const { t } = useI18n()
+  const dialogRef = useRef<HTMLDivElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) return
-    const timer = window.setTimeout(() => confirmRef.current?.focus(), 50)
+    const timer = window.setTimeout(() => (dialogRef.current?.querySelector<HTMLElement>('[data-initial-focus]') ?? confirmRef.current)?.focus(), 50)
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -61,6 +67,7 @@ export function ConfirmDialog({
               }}
             >
               <motion.div
+                ref={dialogRef}
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="confirm-dialog-title"
@@ -93,6 +100,7 @@ export function ConfirmDialog({
                     </p>
                   </div>
                 </div>
+                {children && <div className="px-4 pb-3">{children}</div>}
                 <div className="flex items-center justify-end gap-2 border-t border-line bg-muted px-4 py-3">
                   <MotionButton
                     type="button"
@@ -105,8 +113,9 @@ export function ConfirmDialog({
                     ref={confirmRef}
                     type="button"
                     onClick={onConfirm}
+                    disabled={confirmDisabled}
                     className={cn(
-                      'flex h-8 items-center rounded-[var(--radius-control)] px-3 text-[12.5px] font-medium transition-colors',
+                      'flex h-8 items-center rounded-[var(--radius-control)] px-3 text-[12.5px] font-medium transition-colors disabled:opacity-50',
                       danger
                         ? 'bg-[var(--danger)] text-[var(--danger-contrast)] hover:bg-[var(--danger-hover)]'
                         : 'bg-accent-primary text-[var(--text-on-accent)] hover:opacity-90',

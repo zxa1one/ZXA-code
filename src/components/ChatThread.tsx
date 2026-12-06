@@ -10,7 +10,7 @@ import { formatClock } from '../lib/format'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatMessage, ChatSession, PendingPermission, TimeFormat } from '../types'
-import { InlineText, MarkdownMessage } from './MarkdownMessage'
+import { answerPlainText, InlineText, MarkdownMessage } from './MarkdownMessage'
 import { DiffPreview, TurnActivity } from './chat/ActivityTimeline'
 import { PromptPills } from './chat/PromptPills'
 import { Kbd } from './ui/Controls'
@@ -153,7 +153,7 @@ const AssistantMessage = memo(function AssistantMessage({
                 })
               : t('chat.turnTokensUnknown')}
           </span>}
-          {response && <CopyButton value={response} label={t('chat.copyReply')} />}
+          {response && <CopyButton value={answerPlainText(response)} label={t('chat.copyReply')} />}
           {message.checkpoint === 'available' && (
             <MotionButton type="button" disabled={busy || reverting} onClick={() => setConfirmRevert(true)} className={quietButton}>
               <Undo2 size={12} />

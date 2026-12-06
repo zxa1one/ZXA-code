@@ -110,6 +110,7 @@ export class ZEngine {
   readonly approvals = new ApprovalGate()
   readonly #active = new Map<string, ActiveTurn>()
   readonly #maintenance = new Set<string>()
+  readonly #deleting = new Set<string>()
   readonly #emit: (event: EngineEvent) => void
   #closed = false
 
@@ -139,7 +140,8 @@ export class ZEngine {
   }
 
   async dataInfo() {
-    return { directory: this.directory, usagePath: this.telemetry.usagePath, summary: await this.telemetry.summary() }
+    const [summary, maxRounds] = await Promise.all([this.telemetry.summary(), this.config.maxRounds()])
+    return { directory: this.directory, usagePath: this.telemetry.usagePath, summary, maxRounds }
   }
 
   async createSession(input: { projectId: string; directory: string; title: string }) {
@@ -150,7 +152,7 @@ export class ZEngine {
   }
 
   async listSessions() {
-    return (await this.sessions.list()).filter(({ id }) => !this.#maintenance.has(id) || this.#active.has(id)).map(
+    return (await this.sessions.list()).filter(({ id }) => !this.#deleting.has(id) || this.#active.has(id)).map(
       (session) => sessionInfo(this.#active.get(session.id)?.session ?? session, this.#active.has(session.id)),
     )
   }
@@ -279,16 +281,49 @@ export class ZEngine {
     return true
   }
 
+  async updateSession(id: string, patch: { title?: string; pinned?: boolean }) {
+    identifier(id)
+    if (this.#active.has(id) || this.#maintenance.has(id)) throw new Error('Conversation is busy.')
+    if (!patch || (patch.title !== undefined && (typeof patch.title !== 'string' || !patch.title.trim() || patch.title.trim().length > 120)) ||
+        (patch.pinned !== undefined && typeof patch.pinned !== 'boolean')) throw new Error('Invalid conversation details.')
+    this.#maintenance.add(id)
+    try {
+      const session = await this.sessions.get(id)
+      if (patch.title !== undefined) session.title = patch.title.trim()
+      if (patch.pinned !== undefined) session.pinned = patch.pinned
+      await this.sessions.save(session)
+      return sessionInfo(session)
+    } finally {
+      this.#maintenance.delete(id)
+    }
+  }
+
+  async transcript(id: string, language: EngineLanguage) {
+    const { session, messages } = await this.getSession(id)
+    const zh = language === 'zh-CN'
+    const dialogue = messages.flatMap((message) => {
+      const text = message.role === 'user' ? assemblePromptText(message.content, message.pastes) : message.content
+      if (!text.trim() || message.status === 'streaming') return []
+      const speaker = message.role === 'user' ? (zh ? '你' : 'You') : 'Z code'
+      return [`## ${speaker}
+
+${text.trim()}`]
+    })
+    return [`# ${session.title.replace(/[\r\n]+/g, ' ')}`, ...dialogue].join('\n\n') + '\n'
+  }
+
   async deleteSession(id: string) {
     identifier(id)
     if (this.#maintenance.has(id)) throw new Error('Conversation is busy.')
     this.#maintenance.add(id)
+    this.#deleting.add(id)
     try {
       await this.abort(id)
       await Promise.all([this.checkpoints.removeSession(id), this.commandLogs.removeSession(id)])
       await this.sessions.delete(id)
     } finally {
       this.#maintenance.delete(id)
+      this.#deleting.delete(id)
     }
   }
 

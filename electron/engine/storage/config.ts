@@ -4,6 +4,7 @@ import type { ConfigSnapshot, ModelInfo, ModelRef, ProviderInfo } from '../contr
 import { endpoint } from '../core/provider.js'
 import type { ProviderConnection } from '../core/provider.js'
 import { EngineError } from '../core/errors.js'
+import { normalizeRequestBudget } from '../core/request-budget.js'
 import { missing, readJSON, serialQueue, writeJSON } from './files.js'
 
 interface ModelConfig {
@@ -195,7 +196,6 @@ export class ConfigStore {
   }
 
   async maxRounds() {
-    const raw = (await this.#read()).preferences?.maxRounds
-    return typeof raw === 'number' && Number.isInteger(raw) ? Math.max(1, Math.min(raw, 100)) : 25
+    return normalizeRequestBudget((await this.#read()).preferences?.maxRounds)
   }
 }

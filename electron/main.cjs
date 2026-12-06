@@ -324,7 +324,7 @@ function buildApplicationMenu() {
 }
 
 function registerIpcHandlers() {
-  registerEngineIpc(ipcMain, shell, engine, assertTrustedSender)
+  registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, (options) => dialog.showSaveDialog(mainWindow, options))
 
   ipcMain.handle('zcode:dialog:select-directory', async (event, options) => {
     assertTrustedSender(event)

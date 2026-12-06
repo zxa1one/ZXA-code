@@ -93,10 +93,16 @@ const mock = createServer(async (request, response) => {
     choice({ content: 'Extension finished.' }, 'stop')
   } else if (typeof message === 'string' && message.startsWith('Use a skill')) {
     choice({ content: 'Skill loaded.' }, 'stop')
+  } else if (typeof message === 'string' && message.endsWith('只输出改写后的正文')) {
+    choice({ content: '**改写正文**\n\n保持原意，保留 `HBase`。' }, 'stop')
   } else if (message === 'Run a failing check') {
     choice({ tool_calls: [tool(0, 'call_failed', 'run_command', { command: 'printf fixture-failure >&2; exit 7' })] }, 'tool_calls')
   } else if (last.tool_call_id === 'call_failed') {
     choice({ content: 'Check reported a failure.' }, 'stop')
+  } else if (message === 'Read with the saved budget') {
+    choice({ tool_calls: [tool(0, 'call_budget_read', 'read_file', { path: 'sample.txt' })] }, 'tool_calls')
+  } else if (last.tool_call_id === 'call_budget_read') {
+    choice({ content: 'Read finished within the budget.' }, 'stop')
   } else if (last.tool_call_id === 'call_list') {
     choice({ reasoning_content: 'Narrowing the search', tool_calls: [
       tool(0, 'call_search', 'search_text', { query: 'original' }),
@@ -191,6 +197,12 @@ try {
     return !button.disabled && button.getClientRects().length > 0 && labels.some((value) => ${partial ? 'value.includes(' : 'value === ('}${JSON.stringify(label)}))
   })`
   const click = (label, partial) => until(() => evaluate(`(() => { const button = ${selector(label, partial)}; if (!button) return false; button.click(); return true })()`), label)
+  const openSessionMenu = () => evaluate(`(() => {
+    const row = document.querySelector('aside button[aria-haspopup="menu"]')
+    if (!row) throw new Error('Conversation row is missing')
+    const bounds = row.getBoundingClientRect()
+    row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: bounds.left + 16, clientY: bounds.top + 12 }))
+  })()`)
   const waitText = (text) => until(() => evaluate(`document.body?.innerText.includes(${JSON.stringify(text)})`), text)
   const fill = (query, value) => evaluate(`(() => {
     const node = document.querySelector(${JSON.stringify(query)})
@@ -561,8 +573,74 @@ try {
   await click('General')
   await click('简体中文')
   await click('返回')
+  const budgetField = 'input[aria-label="单轮模型请求上限"]'
+  const openBudget = async (value) => {
+    await click('打开设置')
+    await click('数据与引擎')
+    await until(() => evaluate(`document.querySelector(${JSON.stringify(budgetField)})?.value === '${value}'`), 'persisted request limit')
+  }
+  const saveBudget = async (value) => {
+    await fill(budgetField, String(value))
+    await click('保存')
+    await waitText('请求上限已保存')
+    assert.equal((await evaluate('window.zEngine.data.info()')).maxRounds, value)
+  }
+  await openBudget(25)
+  await saveBudget(2)
+  await click('返回')
+  const budgetStart = requests.length
+  await fill('textarea', 'Read with the saved budget')
+  await key('Enter')
+  await waitText('Read finished within the budget.')
+  await waitText('本轮达到 2 次模型请求上限')
+  assert.equal(requests.length - budgetStart, 2)
+  assert.equal(advertised.at(-1), undefined)
+  assert.match(requests.at(-1).at(-1).content, /original/)
+  await openBudget(2)
+  await saveBudget(25)
+  await click('返回')
+  const contextLabel = () => evaluate("document.querySelector('[data-context-remaining]')?.textContent")
+  const beforeDraftContext = await contextLabel()
+  await fill('textarea', '实验记录说明了服务部署过程。这个段落有原始事实和格式，请保留实验名称和结果。只输出改写后的正文')
+  assert.notEqual(await contextLabel(), beforeDraftContext)
+  await key('Enter')
+  await waitText('保持原意，保留')
+  assert.equal(advertised.at(-1), undefined)
+  assert.match(requests.at(-1)[0].content, /return only the finished rewritten text/)
+  const copiedSelection = await evaluate(`(() => {
+    const content = [...document.querySelectorAll('[data-answer-copy]')].at(-1)
+    const range = document.createRange()
+    range.selectNodeContents(content)
+    const selection = getSelection()
+    selection.removeAllRanges()
+    selection.addRange(range)
+    const clipboardData = new DataTransfer()
+    const automaticallyCopied = document.dispatchEvent(new ClipboardEvent('copy', { clipboardData, cancelable: true, bubbles: true }))
+    selection.removeAllRanges()
+    return { automaticallyCopied, types: Array.from(clipboardData.types), text: clipboardData.getData('text/plain') }
+  })()`)
+  assert.equal(copiedSelection.automaticallyCopied, false)
+  assert.deepEqual(copiedSelection.types, ['text/plain'])
+  assert.match(copiedSelection.text, /保持原意/)
   const [{ id }] = await evaluate('window.zEngine.session.list()')
-  await click('删除对话', true)
+  await openSessionMenu()
+  await click('重命名')
+  await fill('[role="dialog"] input[aria-label="重命名"]', 'Smoke renamed')
+  await click('保存')
+  await waitText('Smoke renamed')
+  await until(() => evaluate('!document.querySelector("[role=dialog]")'), 'rename dialog closed')
+  await openSessionMenu()
+  await click('置顶')
+  await until(() => evaluate('window.zEngine.session.list().then(([item]) => item?.title === "Smoke renamed" && item.pinned)'), 'pin persisted')
+  await openSessionMenu()
+  await click('复制对话')
+  await waitText('已复制对话')
+  assert.match(await evaluate('window.smokeCopiedPrompt'), /# Smoke renamed/)
+  await openSessionMenu()
+  await click('取消置顶')
+  await until(() => evaluate('window.zEngine.session.list().then(([item]) => item && !item.pinned)'), 'unpin persisted')
+  await openSessionMenu()
+  await click('删除对话')
   await click('彻底删除')
   await until(() => evaluate('window.zEngine.session.list().then((list) => list.length === 0)'), 'deleted session')
   await assert.rejects(stat(path.join(home, '.zcode', 'sessions', `${id}.json`)), { code: 'ENOENT' })
@@ -663,11 +741,19 @@ try {
   await click('Remove smoke')
   await click('Remove')
   await waitText('No MCP servers configured')
+  await click('Providers')
+  await click('Remove DeepSeek')
+  await click('Confirm provider removal')
+  await waitText('Restore the DeepSeek preset')
+  await click('Restore the DeepSeek preset')
+  await clickElement('button[aria-label^="Remove 自定义"], button[aria-label^="Remove Custom"]')
+  await click('Confirm provider removal')
+  await until(() => evaluate('window.zEngine.providers.catalog().then(({ models }) => models.length === 0)'), 'removed provider models')
   if (process.env.ZCODE_SMOKE_SCREENSHOT) {
     const screenshot = await call('Page.captureScreenshot', { format: 'png', fromSurface: true })
     await writeFile(process.env.ZCODE_SMOKE_SCREENSHOT, Buffer.from(screenshot.data, 'base64'))
   }
-  console.log('Packaged Z code passed keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
+  console.log('Packaged Z code passed request budget and chat recap, keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
 } catch (error) {
   console.error('Mock events:', events, 'model requests:', requests.length)
   throw error

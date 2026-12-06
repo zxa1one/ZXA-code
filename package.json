@@ -1,7 +1,7 @@
 {
   "name": "z-code",
   "private": true,
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Z code — local-first macOS coding app powered by Z Engine",
   "author": "Z code",
   "type": "module",

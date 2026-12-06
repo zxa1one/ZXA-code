@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { ZEngine } from '../dist-electron/index.js'
+import { isProseRewrite } from '../dist-electron/core/rewrite.js'
+import { ConfigStore } from '../dist-electron/storage/config.js'
 import { Telemetry } from '../dist-electron/storage/telemetry.js'
 
 async function temporary(t) {
@@ -60,6 +63,103 @@ function waiter(events, callback, timeout = 3000) {
     }, 5)
   })
 }
+
+test('rewrite-only routing recognizes supplied prose and preserves file-edit and analysis requests', () => {
+  const report = '实验过程记录包含部署操作、观察结果、遇到的问题和解决步骤。这个段落要保留实验里的具体操作和数字。大改一下，本意保持不变'
+  assert.equal(isProseRewrite({ text: report }), true)
+  assert.equal(isProseRewrite({ text: '只输出改写后的正文' }), true)
+  assert.equal(isProseRewrite({ text: report + '，并分析实验结果。' }), false)
+  assert.equal(isProseRewrite({ text: report, references: ['report.md'] }), false)
+  assert.equal(isProseRewrite({ text: 'Rewrite the file in the project. Then run tests and provide results.' }), false)
+})
+
+test('the request budget defaults to 25 and preserves the configured 1–100 range', async (t) => {
+  const config = new ConfigStore(await temporary(t))
+  assert.equal(await config.maxRounds(), 25)
+  for (const [value, expected] of [[42, 42], [0, 1], [101, 100], [2.5, 25]]) {
+    await config.update({ preferences: { maxRounds: value } })
+    assert.equal(await config.maxRounds(), expected)
+  }
+})
+
+test('tool turns reserve the final request and recover from work outside the project', async (t) => {
+  const read = (file) => ({ name: 'read_file', arguments: { path: file } })
+  const write = (file) => ({ name: 'write_file', arguments: { path: file, content: 'unexpected' } })
+
+  for (const scenario of [
+    {
+      name: 'recaps after reading within the two-request budget',
+      limit: 2, steps: [[read('sample.txt')], 'The sample is readable.'],
+      reason: 'budget-recap', done: 'The sample is readable.',
+    },
+    {
+      name: 'uses a local recap when the model attempts a tool on the last request',
+      limit: 2, steps: [[read('sample.txt')], [write('unexpected.txt')]],
+      reason: 'budget-recap', done: '本轮完成 1 次工具调用，0 次未成功。',
+    },
+    {
+      name: 'allows the model to correct a single blocked path',
+      limit: 8, steps: [[read('../another/sample.txt')], [read('sample.txt')], 'Read the local sample.'],
+      done: 'Read the local sample.',
+    },
+    {
+      name: 'ends repeated workspace denials early and skips the remaining calls in the batch',
+      limit: 8, steps: [[read('../another/sample.txt')], [read('../another/README.md'), write('unexpected.txt')], 'Select the project with the source.'],
+      reason: 'workspace-recap', done: 'Select the project with the source.',
+    },
+  ]) await t.test(scenario.name, async (t) => {
+    const data = await temporary(t)
+    const project = await temporary(t)
+    await writeFile(path.join(project, 'sample.txt'), 'sample from the project\n')
+    const events = []
+    const requests = []
+    const engine = new ZEngine(data, (event) => events.push(event))
+    t.after(() => engine.dispose())
+    const server = createServer(async (request, response) => {
+      let body = ''
+      for await (const chunk of request) body += chunk
+      const index = requests.push(JSON.parse(body)) - 1
+      const step = scenario.steps[index]
+      if (step === undefined) { response.writeHead(500).end(); return }
+      const delta = Array.isArray(step) ? { tool_calls: step.map((call, i) => ({
+        index: i, id: `call_${index}_${i}`, function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+      })) } : { content: step }
+      sendSse(response, [{ choices: [{ delta, finish_reason: Array.isArray(step) ? 'tool_calls' : 'stop' }] },
+        { choices: [], usage: { prompt_tokens: 4, completion_tokens: 1 } }])
+    })
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => { server.closeAllConnections(); server.close() })
+    await engine.config.update({ preferences: { maxRounds: scenario.limit }, providers: { local: {
+      settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` }, models: { mock: {} },
+    } } })
+    assert.equal((await engine.dataInfo()).maxRounds, scenario.limit)
+    const { id } = await engine.createSession({ projectId: 'project', directory: project, title: 'Bounded read' })
+    await engine.prompt(id, {
+      text: 'Read the sample', messageId: 'request', turnId: 'reply', model: { providerID: 'local', id: 'mock' },
+      mode: 'full-access', language: 'zh-CN',
+    })
+    const finish = await waiter(events, (event) => event.type === 'turn-finish' || event.type === 'turn-error')
+    assert.equal(finish.type, 'turn-finish')
+    assert.equal(requests.length, scenario.steps.length)
+    assert.ok(finish.message.content.startsWith(scenario.done))
+    assert.equal(finish.message.metrics.usage.totalTokens, requests.length * 5)
+    assert.equal(finish.message.parts.find(({ type }) => type === 'notice')?.id, scenario.reason)
+    const final = requests.at(-1)
+    if (scenario.reason) {
+      assert.equal(final.tools, undefined)
+      assert.match(final.messages[0].content, /best final answer from the evidence already available/)
+    } else {
+      assert.ok(final.tools.some(({ function: tool }) => tool.name === 'read_file'))
+    }
+    if (scenario.reason === 'workspace-recap') {
+      assert.ok(final.messages.some(({ content }) => /Tool skipped after repeated workspace boundary errors/.test(content)))
+    } else {
+      assert.ok(final.messages.some(({ role, content }) => role === 'tool' && content.includes('sample from the project')))
+    }
+    await assert.rejects(stat(path.join(project, 'unexpected.txt')), { code: 'ENOENT' })
+  })
+})
 
 test('engine probes without a project, runs an approved turn, reverts snapshots, aborts HTTP, and deletes sessions', async (t) => {
   const data = await temporary(t)
@@ -193,6 +293,30 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal(await engine.resolveSessionFile(id, 'sample.js'), file)
   await assert.rejects(engine.resolveSessionFile(id, '../outside.txt'), /outside/)
   assert.equal((await engine.dataInfo()).summary.today.totalTokens, 20)
+  assert.deepEqual(finish.message.metrics.context, { providerId: 'local', modelId: 'mock', inputTokens: 3, outputTokens: 2 })
+  await engine.updateSession(id, { title: 'Renamed', pinned: true })
+  assert.equal((await reloaded.listSessions())[0].title, 'Renamed')
+  assert.equal((await reloaded.listSessions())[0].pinned, true)
+  await assert.rejects(engine.updateSession(id, { title: ' ' }), /Invalid conversation/)
+  const handlers = new Map()
+  const { registerEngineIpc } = createRequire(import.meta.url)('../electron/engine-ipc.cjs')
+  const exported = path.join(data, 'shared.md')
+  let cancelExport = true
+  registerEngineIpc({ handle: (name, handler) => handlers.set(name, handler) }, {}, engine, () => {}, async () => ({
+    canceled: cancelExport, filePath: exported,
+  }))
+  assert.equal(await handlers.get('zengine:session:export')({}, id, 'en'), false)
+  await assert.rejects(stat(exported), { code: 'ENOENT' })
+  cancelExport = false
+  assert.equal(await handlers.get('zengine:session:export')({}, id, 'en'), true)
+  const transcript = await readFile(exported, 'utf8')
+  assert.match(transcript, /^# Renamed/)
+  assert.match(transcript, /Done[.]/)
+  assert.match(transcript, /log one/)
+  assert.doesNotMatch(transcript, /test-key|Fixture tool narration|printf verified/)
+  await engine.config.update({ providers: { local: null } })
+  assert.equal((await engine.config.catalog()).models.length, 0)
+  assert.equal(await engine.config.connection('local'), undefined)
   await engine.deleteSession(id)
   assert.deepEqual(await engine.listSessions(), [])
   await assert.rejects(stat(path.join(data, 'sessions', `${id}.json`)), { code: 'ENOENT' })

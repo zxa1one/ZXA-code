@@ -1,6 +1,7 @@
+const { writeFile } = require('node:fs/promises')
 const { openSourceFile } = require('./editor.cjs')
 
-function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender) {
+function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDialog) {
   const open = async (file) => {
     const error = await shell.openPath(file)
     if (error) throw new Error(error)
@@ -14,6 +15,19 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender) {
     'session:prompt': (id, input) => engine.prompt(id, input),
     'session:abort': (id) => engine.abort(id),
     'session:delete': (id) => engine.deleteSession(id),
+    'session:update': (id, patch) => engine.updateSession(id, patch),
+    'session:transcript': (id, language) => engine.transcript(id, language),
+    'session:export': async (id, language) => {
+      const transcript = await engine.transcript(id, language)
+      const result = await saveDialog({
+        title: language === 'zh-CN' ? '分享对话' : 'Share conversation',
+        defaultPath: 'Z code.md',
+        filters: [{ name: 'Markdown', extensions: ['md'] }],
+      })
+      if (result.canceled || !result.filePath) return false
+      await writeFile(result.filePath, transcript, { encoding: 'utf8', mode: 0o600 })
+      return true
+    },
     'session:replyApproval': (id, requestId, decision) => engine.approvals.reply(id, requestId, decision),
     'session:revertTurn': (id, turnId, language) => engine.revertTurn(id, turnId, language),
     'session:draft': (id, messageId) => engine.draft(id, messageId),

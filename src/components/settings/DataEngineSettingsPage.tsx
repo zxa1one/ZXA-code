@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Database, FileJson2, FolderOpen, Server } from 'lucide-react'
+import { requestBudget } from '../../../electron/engine/core/request-budget'
 import { useI18n } from '../../i18n/useI18n'
 import { engineErrorMessage, getEngine } from '../../services/zEngine'
 import type { TokenSummary } from '../../services/zEngine'
@@ -19,6 +20,8 @@ export function DataEngineSettingsPage() {
   const [notice, setNotice] = useState<string | null>(null)
   const [usagePath, setUsagePath] = useState('~/.zcode/token-usage.jsonl')
   const [summary, setSummary] = useState<TokenSummary>()
+  const [savedLimit, setSavedLimit] = useState<number>()
+  const [limitDraft, setLimitDraft] = useState('')
 
   useEffect(() => {
     if (!window.zEngine) return
@@ -33,6 +36,8 @@ export function DataEngineSettingsPage() {
     void engine.data.info().then((info) => {
       if (!active) return
       setUsagePath(info.usagePath)
+      setSavedLimit(info.maxRounds)
+      setLimitDraft(String(info.maxRounds))
       if (!updated) setSummary(info.summary)
     }).catch((error) => {
       if (active) setNotice(engineErrorMessage(error))
@@ -55,6 +60,8 @@ export function DataEngineSettingsPage() {
   }
   const desktop = Boolean(window.zEngine)
   const numbers = new Intl.NumberFormat(language)
+  const limit = Number(limitDraft)
+  const validLimit = Number.isInteger(limit) && limit >= requestBudget.min && limit <= requestBudget.max
 
   return (
     <div>
@@ -75,6 +82,25 @@ export function DataEngineSettingsPage() {
           <div className="divide-y divide-line">
             <SettingsRow title={t('settings.dataEngine.version')}>
               <span className="font-mono text-[13px] text-secondary">{engineVersion ? `Z Engine v${engineVersion}` : '—'}</span>
+            </SettingsRow>
+            <SettingsRow title={t('settings.dataEngine.requestLimit')} description={t('settings.dataEngine.requestLimitHelp', requestBudget)}>
+              <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+                event.preventDefault()
+                if (!validLimit || savedLimit === limit) return
+                void execute(async () => {
+                  await getEngine().config.update({ preferences: { maxRounds: limit } })
+                  setSavedLimit(limit)
+                  setLimitDraft(String(limit))
+                }, t('settings.dataEngine.requestLimitSaved'))
+              }}>
+                <input type="number" min={requestBudget.min} max={requestBudget.max} step={1} required
+                  aria-label={t('settings.dataEngine.requestLimit')} value={limitDraft}
+                  onChange={(event) => setLimitDraft(event.target.value)} disabled={busy || savedLimit === undefined}
+                  className="h-9 w-20 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[14px] tabular-nums text-primary" />
+                <MotionButton type="submit" disabled={busy || savedLimit === undefined || !validLimit || savedLimit === limit} className={buttonClass}>
+                  {t('common.save')}
+                </MotionButton>
+              </form>
             </SettingsRow>
             <SettingsRow title={t('settings.dataEngine.todayTokens')}>
               <span className="font-mono tabular-nums text-[13px] text-secondary">

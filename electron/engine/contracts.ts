@@ -99,6 +99,7 @@ export interface SessionInfo {
   directory: string
   title: string
   updatedAt: number
+  pinned?: boolean
   busy: boolean
 }
 
@@ -147,6 +148,7 @@ export interface TurnMetrics {
   durationMs: number
   usage?: TokenCounts
   usageComplete: boolean
+  context?: { providerId: string; modelId: string; inputTokens: number; outputTokens: number }
 }
 
 export interface TokenSummary {
@@ -211,6 +213,9 @@ export interface EngineBridge {
     prompt: (id: string, input: PromptInput) => Promise<void>
     abort: (id: string) => Promise<boolean>
     delete: (id: string) => Promise<void>
+    update: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<SessionInfo>
+    transcript: (id: string, language: EngineLanguage) => Promise<string>
+    export: (id: string, language: EngineLanguage) => Promise<boolean>
     replyApproval: (id: string, requestId: string, decision: 'allow' | 'reject') => Promise<boolean>
     revertTurn: (id: string, turnId: string, language?: EngineLanguage) => Promise<void>
     draft: (id: string, messageId: string) => Promise<PromptContent>
@@ -231,7 +236,7 @@ export interface EngineBridge {
     openFile: () => Promise<string>
   }
   data: {
-    info: () => Promise<{ directory: string; usagePath: string; summary: TokenSummary }>
+    info: () => Promise<{ directory: string; usagePath: string; summary: TokenSummary; maxRounds: number }>
     openFolder: () => Promise<string>
   }
 }

@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   ChevronDown,
+  Copy,
+  Pencil,
+  Pin,
+  PinOff,
+  Share2,
+  Trash2,
   FolderGit2,
   FolderPlus,
   GitPullRequest,
@@ -16,6 +22,8 @@ import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import { formatRelative } from '../lib/format'
 import { rowMotion } from '../lib/motion'
+import { getEngine, engineErrorMessage } from '../services/zEngine'
+import { ContextMenu } from './ui/ContextMenu'
 import { githubIssueKey } from '../services/github'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatSession, Project } from '../types'
@@ -43,7 +51,7 @@ function groupSessions(
   groupBy: ReturnType<typeof useAppStore.getState>['sidebarGroupBy'],
   t: ReturnType<typeof useI18n>['t'],
 ): SidebarGroup[] {
-  const sorted = [...sessions].sort((a, b) => b.updatedAt - a.updatedAt)
+  const sorted = [...sessions].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt)
   const running = sorted.filter(isSessionRunning)
   const settled = sorted.filter((session) => !isSessionRunning(session))
 
@@ -66,8 +74,8 @@ function groupSessions(
       })
     }
     return projectGroups.sort((a, b) => {
-      const aUpdated = a.sessions[0]?.updatedAt ?? 0
-      const bUpdated = b.sessions[0]?.updatedAt ?? 0
+      const aUpdated = Math.max(0, ...a.sessions.map(({ updatedAt }) => updatedAt))
+      const bUpdated = Math.max(0, ...b.sessions.map(({ updatedAt }) => updatedAt))
       if (aUpdated !== bUpdated) return bUpdated - aUpdated
       return a.label.localeCompare(b.label, 'zh-CN')
     })
@@ -150,6 +158,39 @@ export function Sidebar() {
   const openProjectCreate = useAppStore((state) => state.openProjectCreate)
   const removeProject = useAppStore((state) => state.removeProject)
   const deleteSession = useAppStore((state) => state.deleteSession)
+
+  const updateSession = useAppStore((state) => state.updateSession)
+  const reportError = useAppStore((state) => state.reportError)
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement }>()
+  const [rename, setRename] = useState<{ id: string; title: string }>()
+  const [actionStatus, setActionStatus] = useState('')
+  const selectedMenuSession = sessions.find(({ id }) => id === menu?.id)
+  const closeMenu = useCallback(() => {
+    menu?.trigger.focus({ preventScroll: true })
+    setMenu(undefined)
+  }, [menu])
+  const confirmRename = async () => {
+    if (rename?.title.trim() && await updateSession(rename.id, { title: rename.title })) setRename(undefined)
+  }
+  const copyOrShare = async (id: string, operation: 'copy' | 'share') => {
+    setActionStatus('')
+    try {
+      const session = getEngine().session
+      if (operation === 'share') {
+        if (await session.export(id, language)) setActionStatus(t('sidebar.exported'))
+      } else {
+        await navigator.clipboard.writeText(await session.transcript(id, language))
+        setActionStatus(t('sidebar.copied'))
+      }
+    } catch (error) {
+      reportError(engineErrorMessage(error))
+    }
+  }
+  useEffect(() => {
+    if (!actionStatus) return
+    const id = window.setTimeout(() => setActionStatus(''), 2300)
+    return () => window.clearTimeout(id)
+  }, [actionStatus])
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [pullRequestsOpen, setPullRequestsOpen] = useState(false)
@@ -550,9 +591,21 @@ export function Sidebar() {
                                     <MotionButton
                                       type="button"
                                       onClick={() => openSession(session.id)}
+                                      aria-haspopup="menu"
+                                      aria-expanded={menu?.id === session.id}
+                                      onContextMenu={(event) => {
+                                        event.preventDefault()
+                                        setMenu({ id: session.id, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
+                                      }}
+                                      onKeyDown={(event) => {
+                                        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+                                        event.preventDefault()
+                                        const rect = event.currentTarget.getBoundingClientRect()
+                                        setMenu({ id: session.id, x: rect.left, y: rect.bottom, trigger: event.currentTarget })
+                                      }}
                                       {...rowMotion}
                                       className={cn(
-                                        'relative flex w-full flex-col rounded-[var(--radius-control)] py-[8px] pl-2 pr-8 text-left text-[14px] transition-colors duration-150',
+                                        'relative flex w-full flex-col rounded-[var(--radius-control)] py-[8px] pl-2 pr-2 text-left text-[14px] transition-colors duration-150',
                                         active
                                           ? 'text-primary'
                                           : 'text-secondary hover:bg-soft hover:text-primary',
@@ -575,6 +628,7 @@ export function Sidebar() {
                                           )}
                                         />
                                         <span className="truncate">{session.title}</span>
+                                        {session.pinned && <Pin size={12} className="ml-auto shrink-0 text-muted-fg" aria-label={t('sidebar.pinned')} />}
                                         {running && (
                                           <span className="ml-auto h-[5px] w-[5px] shrink-0 animate-soft-pulse rounded-full bg-accent" />
                                         )}
@@ -591,22 +645,6 @@ export function Sidebar() {
                                           {formatRelative(session.updatedAt, language)}
                                         </motion.span>
                                       )}
-                                    </MotionButton>
-                                    <MotionButton
-                                      type="button"
-                                      onClick={(event) => {
-                                        event.stopPropagation()
-                                        setDeleteTarget(session)
-                                      }}
-                                      aria-label={t('sidebar.deleteConversation', {
-                                        title: session.title,
-                                      })}
-                                      title={t('sidebar.deleteConversation', {
-                                        title: session.title,
-                                      })}
-                                      className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 scale-75 items-center justify-center rounded-[5px] text-muted-fg opacity-0 transition-colors duration-150 hover:bg-hover hover:text-[var(--danger)] focus-visible:scale-100 focus-visible:opacity-100 group-hover/session:scale-100 group-hover/session:opacity-100"
-                                    >
-                                      <X size={12} strokeWidth={1.8} />
                                     </MotionButton>
                                   </motion.div>
                                 )
@@ -650,6 +688,29 @@ export function Sidebar() {
           </>
         )}
       </div>
+      {actionStatus && <p role="status" className="absolute bottom-12 left-3 rounded-md border border-line bg-elevated px-2 py-1 text-[12px] text-secondary">{actionStatus}</p>}
+      <ContextMenu anchor={selectedMenuSession && menu ? menu : undefined} onClose={closeMenu} label={t('sidebar.conversationActions')}
+        actions={selectedMenuSession ? [
+          { label: t('sidebar.rename'), icon: Pencil, disabled: selectedMenuSession.busy, run: () => setRename(selectedMenuSession) },
+          { label: t(selectedMenuSession.pinned ? 'sidebar.unpin' : 'sidebar.pin'), icon: selectedMenuSession.pinned ? PinOff : Pin,
+            disabled: selectedMenuSession.busy, run: () => void updateSession(selectedMenuSession.id, { pinned: !selectedMenuSession.pinned }) },
+          { label: t('sidebar.share'), icon: Share2, run: () => void copyOrShare(selectedMenuSession.id, 'share') },
+          { label: t('sidebar.copyConversation'), icon: Copy, run: () => void copyOrShare(selectedMenuSession.id, 'copy') },
+          { label: t('sidebar.deleteMenu'), icon: Trash2, danger: true, run: () => setDeleteTarget(selectedMenuSession) },
+        ] : []} />
+      <ConfirmDialog open={Boolean(rename)} title={t('sidebar.rename')} description={t('sidebar.renameHelp')}
+        confirmLabel={t('common.save')} confirmDisabled={!rename?.title.trim()}
+        onCancel={() => setRename(undefined)}
+        onConfirm={() => void confirmRename()}>
+        {rename && <form onSubmit={(event) => {
+          event.preventDefault()
+          void confirmRename()
+        }}>
+          <input data-initial-focus aria-label={t('sidebar.rename')} maxLength={120} value={rename.title}
+            onFocus={(event) => event.currentTarget.select()} onChange={(event) => setRename({ ...rename, title: event.target.value })}
+            className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-[14px] text-primary" />
+        </form>}
+      </ConfirmDialog>
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={t('sidebar.deleteConversationTitle')}
