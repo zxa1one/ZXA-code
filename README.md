@@ -2,6 +2,11 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v3.3.0 · 2026-12-06
+
+- 补齐 Windows 发行链路：Electron 主进程按 `win32` / `darwin` 分支处理标题栏、托盘与编辑器启动，安装包使用 NSIS（x64 + arm64）与 Windows 专用图标。
+- 推送 `v*` 标签后由 GitHub Actions 在 `windows-latest` 上构建安装包，并附加到对应的 GitHub Release，可直接下载安装无需登录。
+
 ## v3.2.0 · 2026-12-06 21:58
 
 - 重构对话 Markdown 渲染内核为 `react-markdown` + `remark-gfm`，完整支持斜体、多级嵌套列表、GFM 表格、删除线、链接与四级标题，保留 `file:line` 点击跳转编辑器和纯文本复制能力。
@@ -39,7 +44,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/Z code.app`
-- `release/Z.code-3.2.0-arm64.dmg`
+- `release/Z.code-3.3.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -51,8 +56,8 @@ npm run dist:win
 
 产物：
 
-- `release/Z.code-3.0.0-x64-setup.exe`
-- `release/Z.code-3.0.0-arm64-setup.exe`
+- `release/Z.code-3.3.0-x64-setup.exe`
+- `release/Z.code-3.3.0-arm64-setup.exe`
 - `release/win-unpacked/Z code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
