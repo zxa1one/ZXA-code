@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { Upload } from 'lucide-react'
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import type { ChatSession } from '../types'
 import { useAppStore } from '../store/useAppStore'
 import { ChatThread } from './ChatThread'
 import { ContextRemaining } from './chat/ContextRemaining'
+import { SelectionQuotePopover } from './chat/SelectionQuotePopover'
 import { Composer } from './Composer'
 import { NewChatHero } from './NewChatHero'
 
@@ -59,7 +61,9 @@ function ScrollingThread({ session }: { session: ChatSession }) {
 }
 
 export function Workspace() {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
+  const [draggingFiles, setDraggingFiles] = useState(false)
+  const dragDepth = useRef(0)
   const activeSessionId = useAppStore((state) => state.activeSessionId)
   const activeSession = useAppStore((state) =>
     state.activeSessionId
@@ -84,8 +88,61 @@ export function Workspace() {
   }, [])
 
   return (
-    <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
+    <main
+      className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas"
+      onDragEnter={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('Files')) return
+        event.preventDefault()
+        dragDepth.current += 1
+        setDraggingFiles(true)
+      }}
+      onDragOver={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('Files')) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDragLeave={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('Files')) return
+        event.preventDefault()
+        dragDepth.current = Math.max(0, dragDepth.current - 1)
+        if (dragDepth.current === 0) setDraggingFiles(false)
+      }}
+      onDrop={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('Files')) return
+        event.preventDefault()
+        dragDepth.current = 0
+        setDraggingFiles(false)
+        const files = Array.from(event.dataTransfer.files ?? [])
+        if (files.length) {
+          window.dispatchEvent(new CustomEvent('zcode:composer-files', { detail: { files } }))
+        }
+      }}
+    >
       <div className="workspace-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
+      <SelectionQuotePopover />
+      <AnimatePresence>
+        {draggingFiles && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14 }}
+            className="pointer-events-none absolute inset-3 z-40 flex items-center justify-center rounded-[16px] border-2 border-dashed border-accent-primary/70 bg-canvas/85 backdrop-blur-[2px]"
+          >
+            <div className="flex flex-col items-center gap-2 text-center">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full border border-line-strong bg-elevated text-accent-primary">
+                <Upload size={20} />
+              </span>
+              <p className="text-[14.5px] font-medium text-primary">
+                {language === 'zh-CN' ? '松开鼠标，将文件或图片添加到对话框分析' : 'Drop files or images here to analyze'}
+              </p>
+              <p className="text-[12.5px] text-muted-fg">
+                {language === 'zh-CN' ? '支持图片、代码、文本与 PDF（最多 4 个，单个 ≤ 10MB）' : 'Supports images, code, text, and PDFs (up to 4 files, 10MB each)'}
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
         <AnimatePresence initial={false} mode="wait">

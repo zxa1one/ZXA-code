@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
 import { EngineNotice } from './components/EngineNotice'
 import { ProjectCreateDialog } from './components/ProjectCreateDialog'
+import { PreviewPanel } from './components/PreviewPanel'
 import { RightPanel } from './components/RightPanel'
 import { SearchPalette } from './components/SearchPalette'
 import { SettingsView } from './components/settings/SettingsView'
@@ -250,6 +251,7 @@ export default function App() {
           ) : (
             <>
               <Workspace />
+              <PreviewPanel />
               <RightPanel />
             </>
           )}

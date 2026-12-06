@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type {
-  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, PromptContent, PromptInput, ProviderProbe,
+  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, PromptContent, PromptInput, ProviderProbe,
 } from './contracts.js'
 import { assemblePromptText, MAX_FILE_REFERENCES, MAX_PROMPT_LENGTH } from './composer.js'
 import { aborted, EngineError, errorDetails, localize } from './core/errors.js'
@@ -22,7 +22,7 @@ import { Telemetry } from './storage/telemetry.js'
 import { identifier } from './storage/files.js'
 import { mutateWorkspace } from './tools/index.js'
 import type { GitHubBridge } from './tools/index.js'
-import { workspaceRoot } from './tools/workspace.js'
+import { decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
 export const VERSION = '1.1'
@@ -328,6 +328,45 @@ ${text.trim()}`]
       this.#maintenance.delete(id)
       this.#deleting.delete(id)
     }
+  }
+
+  async readSessionFilePreview(id: string, relativePath: string): Promise<FilePreview> {
+    const file = await this.resolveSessionFile(id, relativePath)
+    const ext = path.extname(file).toLowerCase()
+    const imageMimes: Record<string, string> = {
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.gif': 'image/gif',
+      '.webp': 'image/webp',
+      '.bmp': 'image/bmp',
+      '.ico': 'image/x-icon',
+    }
+    if (ext in imageMimes) {
+      const state = await readState(file, 8 * 1024 * 1024)
+      if (!state) throw new Error(`File not found: ${relativePath}`)
+      return {
+        kind: 'image',
+        path: relativePath,
+        size: state.bytes.length,
+        dataUri: `data:${imageMimes[ext]};base64,${state.bytes.toString('base64')}`,
+      }
+    }
+    const state = await readState(file, 2 * 1024 * 1024)
+    if (!state) throw new Error(`File not found: ${relativePath}`)
+    let content: string
+    try {
+      content = decodeText(state.bytes)
+    } catch {
+      return { kind: 'binary', path: relativePath, size: state.bytes.length }
+    }
+    const maxChars = 400_000
+    const truncated = content.length > maxChars
+    const body = truncated ? content.slice(0, maxChars) : content
+    if (ext === '.html' || ext === '.htm') return { kind: 'html', path: relativePath, size: state.bytes.length, content: body, truncated }
+    if (ext === '.svg') return { kind: 'svg', path: relativePath, size: state.bytes.length, content: body, truncated }
+    if (ext === '.md' || ext === '.mdx') return { kind: 'markdown', path: relativePath, size: state.bytes.length, content: body, truncated }
+    return { kind: 'code', path: relativePath, size: state.bytes.length, language: ext.replace(/^\./, '') || 'text', content: body, truncated }
   }
 
   async revertTurn(id: string, turnId: string, language: EngineLanguage = 'en-US') {

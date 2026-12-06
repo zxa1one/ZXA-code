@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { ArrowUp, Check, Paperclip, Square } from 'lucide-react'
+import { ArrowUp, Check, MessageSquareQuote, Paperclip, Square, X } from 'lucide-react'
 import type { AttachedFile } from '../../electron/engine/contracts'
 import { MAX_SELECTED_SKILLS } from '../../electron/engine/ecosystem/types'
 import type { SkillSelection } from '../../electron/engine/ecosystem/types'
@@ -41,6 +41,7 @@ export function Composer() {
   const [highlight, setHighlight] = useState(0)
   const caretAfterUpdate = useRef<number | undefined>(undefined)
   const [reading, setReading] = useState(false)
+  const [quotedText, setQuotedText] = useState<string | null>(null)
 
   const sessionId = useAppStore((state) => state.activeSessionId)
   const key = useAppStore((state) => composerKey(state.activeSessionId, state.selectedProjectId))
@@ -64,7 +65,7 @@ export function Composer() {
   const options = mention?.type === 'skill' ? skillSuggestions.skills : fileSuggestions.files
   const loading = mention?.type === 'skill' ? skillSuggestions.loading : fileSuggestions.loading
   const selection = Math.min(highlight, Math.max(0, options.length - 1))
-  const canSubmit = hasDraftContent(draft) && !reading && !(!sessionId && creating) &&
+  const canSubmit = (hasDraftContent(draft) || Boolean(quotedText?.trim())) && !reading && !(!sessionId && creating) &&
     (Boolean(editing?.queueId) || Boolean(online && directory && hasModel))
   const submitLabel = editing?.queueId ? t('composer.saveQueued')
     : streaming ? t('composer.queueSend') : online ? t('composer.send') : t('composer.engineOffline')
@@ -83,8 +84,29 @@ export function Composer() {
 
   useEffect(() => {
     setMention(null)
+    setQuotedText(null)
     if (editing) textarea.current?.focus()
   }, [key, editing])
+
+  useEffect(() => {
+    const onQuote = (event: Event) => {
+      const detail = (event as CustomEvent<{ text?: string }>).detail
+      const text = detail?.text?.trim()
+      if (!text) return
+      setQuotedText(text)
+      window.requestAnimationFrame(() => textarea.current?.focus())
+    }
+    const onDropFiles = (event: Event) => {
+      const detail = (event as CustomEvent<{ files?: FileList | File[] }>).detail
+      if (detail?.files?.length) void addFiles(detail.files)
+    }
+    window.addEventListener('zcode:composer-quote', onQuote)
+    window.addEventListener('zcode:composer-files', onDropFiles)
+    return () => {
+      window.removeEventListener('zcode:composer-quote', onQuote)
+      window.removeEventListener('zcode:composer-files', onDropFiles)
+    }
+  })
 
   useEffect(() => {
     if (!streaming) return
@@ -134,14 +156,38 @@ export function Composer() {
   const submit = () => {
     if (!canSubmit || composing.current) return
     setMention(null)
+    if (quotedText?.trim()) {
+      const quoteBlock = quotedText
+        .trim()
+        .split('\n')
+        .map((line) => `> ${line}`)
+        .join('\n')
+      const prefix = `${quoteBlock}\n\n`
+      updateDraft(key, (current) => ({
+        ...current,
+        text: `${prefix}${current.text}`,
+        pastes: movePasteOffsets(current.pastes, 0, 0, prefix.length),
+      }))
+      setQuotedText(null)
+    }
     submitDraft(key)
     window.requestAnimationFrame(() => textarea.current?.focus())
   }
 
-  const addFiles = async (files: FileList | null) => {
+  const addFiles = async (files: FileList | File[] | null) => {
     if (!files?.length) return
-    const selected = Array.from(files).filter((file) => file.size <= MAX_FILE_BYTES)
-      .slice(0, Math.max(0, MAX_FILES - draft.files.length))
+    const list = Array.from(files)
+    const remaining = Math.max(0, MAX_FILES - draft.files.length)
+    if (!remaining) {
+      useAppStore.setState({ lastError: t('composer.attachmentHint', { max: MAX_FILES }) })
+      return
+    }
+    const oversized = list.some((file) => file.size > MAX_FILE_BYTES)
+    const selected = list.filter((file) => file.size <= MAX_FILE_BYTES).slice(0, remaining)
+    if (!selected.length) {
+      if (oversized) useAppStore.setState({ lastError: t('composer.attachmentFailed') })
+      return
+    }
     setReading(true)
     try {
       const next = await Promise.all(selected.map(readAttachment))
@@ -189,6 +235,22 @@ export function Composer() {
             </MotionButton>
           </div>
         )}
+        {quotedText && (
+          <div className="mx-3 mt-2.5 flex items-start gap-2 rounded-[8px] border border-line-strong bg-elevated/90 px-2.5 py-2 text-[12.5px] leading-5 text-secondary">
+            <MessageSquareQuote size={13.5} className="mt-0.5 shrink-0 text-accent-primary" />
+            <p className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-[12.5px] text-secondary">
+              {quotedText}
+            </p>
+            <MotionButton
+              type="button"
+              onClick={() => setQuotedText(null)}
+              aria-label="Remove quote"
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-muted-fg hover:bg-hover hover:text-primary"
+            >
+              <X size={12} />
+            </MotionButton>
+          </div>
+        )}
         <PromptPills pastes={draft.pastes} references={draft.references} skills={draft.skills} attachments={draft.files.map(({ name }) => name)}
           className="px-3.5 pt-2.5"
           onChangePaste={(id, text) => updateDraft(key, (current) => ({
@@ -226,6 +288,12 @@ export function Composer() {
             refreshMention(value, selectionStart, selectionEnd)
           }}
           onPaste={(event) => {
+            const pastedFiles = Array.from(event.clipboardData.files ?? [])
+            if (pastedFiles.length) {
+              event.preventDefault()
+              void addFiles(pastedFiles)
+              return
+            }
             const text = event.clipboardData.getData('text/plain')
             if (!isLongPaste(text)) return
             event.preventDefault()

@@ -36,6 +36,7 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
       const file = await engine.resolveSessionFile(sessionId, location?.path)
       await openSourceFile(shell, file, location, editor)
     },
+    'workspace:readPreview': (sessionId, relativePath) => engine.readSessionFilePreview(sessionId, relativePath),
     'workspace:commandLog': (sessionId, turnId, partId) => engine.commandLogs.preview(sessionId, turnId, partId),
     'workspace:openCommandLog': async (sessionId, turnId, partId) => {
       await open(await engine.commandLogs.existingPath(sessionId, turnId, partId))

@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Eye,
   FolderGit2,
   PanelLeft,
   PanelRight,
@@ -11,6 +12,7 @@ import { getSettingsPageLabel } from '../data/settingsNavigation'
 import { useI18n } from '../i18n/useI18n'
 import { modKey } from '../lib/platform'
 import { useAppStore } from '../store/useAppStore'
+import { extractGeneratedFiles, usePreviewStore } from './PreviewPanel'
 import { IconButton } from './ui/Controls'
 import { MotionButton } from './ui/MotionButton'
 
@@ -39,6 +41,13 @@ export function TopBar() {
 
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)
   const toggleRightPanel = useAppStore((state) => state.toggleRightPanel)
+  const previewOpen = usePreviewStore((state) => state.open)
+  const togglePreview = usePreviewStore((state) => state.toggle)
+  const generatedCount = useAppStore((state) => {
+    if (!state.activeSessionId) return 0
+    const session = state.sessions.find((item) => item.id === state.activeSessionId)
+    return extractGeneratedFiles(session?.messages).length
+  })
   const newChat = useAppStore((state) => state.newChat)
   const goBack = useAppStore((state) => state.goBack)
   const goForward = useAppStore((state) => state.goForward)
@@ -98,6 +107,24 @@ export function TopBar() {
         {!settingsMode && (
           <>
             <div className="h-[18px] w-px bg-line" />
+            <MotionButton
+              type="button"
+              onClick={togglePreview}
+              title={language === 'zh-CN' ? '预览生成的文件' : 'Preview generated files'}
+              className={`flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-[12.5px] font-medium transition-colors ${
+                previewOpen
+                  ? 'bg-hover text-primary'
+                  : 'text-secondary hover:bg-hover hover:text-primary'
+              }`}
+            >
+              <Eye size={14.5} strokeWidth={1.8} />
+              <span>{language === 'zh-CN' ? '预览' : 'Preview'}</span>
+              {generatedCount > 0 && (
+                <span className="rounded-full bg-accent-primary/20 px-1.5 py-px font-mono text-[10.5px] text-accent-primary">
+                  {generatedCount}
+                </span>
+              )}
+            </MotionButton>
             <IconButton
               label={
                 rightPanelOpen
@@ -106,7 +133,10 @@ export function TopBar() {
               }
               active={rightPanelOpen}
               icon={<PanelRight size={16} strokeWidth={1.7} />}
-              onClick={toggleRightPanel}
+              onClick={() => {
+                if (!rightPanelOpen && previewOpen) usePreviewStore.getState().close()
+                toggleRightPanel()
+              }}
             />
           </>
         )}

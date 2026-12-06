@@ -197,6 +197,16 @@ export interface ProviderProbe {
   language: EngineLanguage
 }
 
+export interface FilePreview {
+  kind: 'html' | 'markdown' | 'svg' | 'image' | 'code' | 'binary'
+  path: string
+  size: number
+  content?: string
+  dataUri?: string
+  language?: string
+  truncated?: boolean
+}
+
 export interface ConfigSnapshot {
   path: string
   data: Record<string, unknown>
@@ -223,6 +233,7 @@ export interface EngineBridge {
   workspace: {
     searchFiles: (directory: string, query: string) => Promise<string[]>
     openFile: (sessionId: string, location: FileLocation, editor: EditorId) => Promise<void>
+    readPreview: (sessionId: string, relativePath: string) => Promise<FilePreview>
     commandLog: (sessionId: string, turnId: string, partId: string) => Promise<{ text: string; truncated: boolean }>
     openCommandLog: (sessionId: string, turnId: string, partId: string) => Promise<void>
   }

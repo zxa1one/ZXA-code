@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld('zEngine', {
   workspace: {
     searchFiles: engineCall('workspace:searchFiles'),
     openFile: engineCall('workspace:openFile'),
+    readPreview: engineCall('workspace:readPreview'),
     commandLog: engineCall('workspace:commandLog'),
     openCommandLog: engineCall('workspace:openCommandLog'),
   },

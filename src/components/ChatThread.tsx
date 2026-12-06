@@ -302,7 +302,7 @@ export function ChatThread({ session }: { session: ChatSession }) {
   }, [pendingPermissions, replyPermission])
 
   return (
-    <div className="mx-auto w-full max-w-[var(--chat-max-width)] px-5 pb-4 pt-5 sm:px-8">
+    <div data-chat-thread="" className="mx-auto w-full max-w-[var(--chat-max-width)] px-5 pb-4 pt-5 sm:px-8">
       <div className="mb-4 flex items-center gap-2.5">
         <span className="shrink-0 text-[11.5px] text-muted-fg">
           {sessionDayLabel(first?.createdAt ?? session.updatedAt, language, t('chat.today'))}
