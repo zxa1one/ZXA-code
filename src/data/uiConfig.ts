@@ -1,5 +1,4 @@
 import type {
-  AliyunProviderConfig,
   ModelProvider,
   PermissionOption,
 } from '../types'
@@ -27,13 +26,6 @@ export const aliyunBaseUrlPresets = {
   intl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
 } as const
 
-export const defaultAliyunProviderConfig: AliyunProviderConfig = {
-  apiKey: '',
-  baseUrlMode: 'cn',
-  customBaseUrl: '',
-  modelIds: [],
-}
-
 export const permissionModes: PermissionOption[] = [
   {
     id: 'ask',
@@ -43,7 +35,7 @@ export const permissionModes: PermissionOption[] = [
   {
     id: 'auto',
     name: 'Auto-accept edits',
-    description: '自动应用文件编辑，仅高危命令询问',
+    description: '自动应用文件编辑，执行命令前询问',
   },
   {
     id: 'plan',

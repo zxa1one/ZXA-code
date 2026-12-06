@@ -10,6 +10,7 @@ import { useAppStore } from '../../store/useAppStore'
 import type { PermissionModeId } from '../../types'
 import { Kbd } from '../ui/Controls'
 import { Popover } from '../ui/Popover'
+import { MotionButton } from '../ui/MotionButton'
 
 const modeIcons: Record<PermissionModeId, LucideIcon> = {
   ask: Hand,
@@ -57,7 +58,7 @@ export function PermissionPicker() {
 
   return (
     <div className="relative">
-      <button
+      <MotionButton
         type="button"
         onClick={() => setOpen((value) => !value)}
         className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] px-1.5 text-secondary transition-colors hover:bg-hover hover:text-primary"
@@ -75,7 +76,7 @@ export function PermissionPicker() {
           {t(modeCopy[selectedMode.id].nameKey)}
         </span>
         <ChevronDown size={10} strokeWidth={1.8} className="text-muted-fg" />
-      </button>
+      </MotionButton>
 
       <Popover
         open={open}
@@ -101,7 +102,7 @@ export function PermissionPicker() {
             const highPermission = mode.id === 'full'
 
             return (
-              <button
+              <MotionButton
                 key={mode.id}
                 type="button"
                 onClick={() => {
@@ -150,7 +151,7 @@ export function PermissionPicker() {
                     </AnimatePresence>
                   </span>
                 </span>
-              </button>
+              </MotionButton>
             )
           })}
         </div>

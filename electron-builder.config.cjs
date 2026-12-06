@@ -1,11 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
 
-const bundledCliCandidates = [
-  process.env.ZCODE_OPENCODE_CLI,
-  '/Applications/OpenCode.app/Contents/Resources/opencode-cli',
-].filter(Boolean)
-const bundledCli = bundledCliCandidates.find((candidate) => fs.existsSync(candidate))
 const iconPath = path.join(__dirname, 'build', 'icon.icns')
 
 module.exports = {
@@ -16,19 +11,11 @@ module.exports = {
     output: 'release',
     buildResources: 'build',
   },
-  files: ['dist/**/*', 'electron/**/*', 'brand/**/*', 'package.json'],
-  extraResources: bundledCli
-    ? [
-        {
-          from: bundledCli,
-          to: 'opencode-cli',
-        },
-      ]
-    : [],
+  files: ['dist/**/*', 'dist-electron/**/*', 'electron/*.cjs', 'brand/**/*', 'package.json'],
   asar: true,
   npmRebuild: false,
   electronDist: path.join(__dirname, 'node_modules', 'electron', 'dist'),
-  artifactName: '${productName}-${version}-${arch}.${ext}',
+  artifactName: 'Z.code-${version}-${arch}.${ext}',
   mac: {
     category: 'public.app-category.developer-tools',
     target: [
@@ -38,7 +25,8 @@ module.exports = {
       },
     ],
     icon: fs.existsSync(iconPath) ? iconPath : undefined,
-    identity: null,
+    identity: '-',
+    notarize: false,
     hardenedRuntime: false,
     gatekeeperAssess: false,
     darkModeSupport: true,

@@ -3,6 +3,7 @@ import { useI18n } from '../../i18n/useI18n'
 import { useAppStore } from '../../store/useAppStore'
 import { cn } from '../../lib/cn'
 import { SettingsCard, SettingsPageHeader } from './SettingsUI'
+import { MotionButton } from '../ui/MotionButton'
 
 export function ProjectsSettingsPage() {
   const { t } = useI18n()
@@ -26,22 +27,22 @@ export function ProjectsSettingsPage() {
         description={t('settings.projects.hint')}
         action={
           <div className="flex items-center gap-2">
-            <button
+            <MotionButton
               type="button"
               onClick={openProjectCreate}
               className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-transparent px-2.5 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
               <FolderGit2 size={13} strokeWidth={1.8} />
               {t('sidebar.newProject')}
-            </button>
-            <button
+            </MotionButton>
+            <MotionButton
               type="button"
               onClick={() => void chooseProjectDirectory()}
               className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
               <FolderPlus size={13} strokeWidth={1.8} />
               {t('settings.projects.add')}
-            </button>
+            </MotionButton>
           </div>
         }
       >
@@ -52,22 +53,22 @@ export function ProjectsSettingsPage() {
               {t('settings.projects.emptyHint')}
             </p>
             <div className="mt-4 flex items-center justify-center gap-2">
-              <button
+              <MotionButton
                 type="button"
                 onClick={() => void chooseProjectDirectory()}
                 className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <FolderPlus size={13} strokeWidth={1.8} />
                 {t('sidebar.addFolder')}
-              </button>
-              <button
+              </MotionButton>
+              <MotionButton
                 type="button"
                 onClick={openProjectCreate}
                 className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-transparent px-2.5 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <FolderGit2 size={13} strokeWidth={1.8} />
                 {t('sidebar.newProject')}
-              </button>
+              </MotionButton>
             </div>
           </div>
         ) : (
@@ -90,7 +91,7 @@ export function ProjectsSettingsPage() {
                   >
                     <FolderGit2 size={15} strokeWidth={1.7} />
                   </span>
-                  <button
+                  <MotionButton
                     type="button"
                     onClick={() => setSelectedProject(project.id)}
                     className="min-w-0 flex-1 text-left"
@@ -101,13 +102,13 @@ export function ProjectsSettingsPage() {
                     <div className="mt-0.5 truncate font-mono text-[13.5px] text-muted-fg">
                       {project.path}
                     </div>
-                  </button>
+                  </MotionButton>
                   {active && (
                     <span className="shrink-0 rounded-[5px] border border-line-strong bg-elevated px-2 py-1 text-[13px] text-secondary">
                       {t('settings.projects.current')}
                     </span>
                   )}
-                  <button
+                  <MotionButton
                     type="button"
                     onClick={() => {
                       if (
@@ -123,7 +124,7 @@ export function ProjectsSettingsPage() {
                     className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover:opacity-100"
                   >
                     <X size={13} />
-                  </button>
+                  </MotionButton>
                 </div>
               )
             })}

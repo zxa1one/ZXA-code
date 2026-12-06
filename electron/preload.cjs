@@ -31,32 +31,79 @@ contextBridge.exposeInMainWorld('zcode', {
 
   onMenuAction: (callback) => subscribe('zcode:menu-action', callback),
 
-  engine: {
-    request: (input) => ipcRenderer.invoke('zcode:engine:request', input),
-    status: () => ipcRenderer.invoke('zcode:engine:status'),
-    start: () => ipcRenderer.invoke('zcode:engine:start'),
-    restart: () => ipcRenderer.invoke('zcode:engine:restart'),
-    onEvent: (callback) => subscribe('zcode:engine-event', callback),
-    onStatus: (callback) => subscribe('zcode:engine-status', callback),
-  },
-
-  config: {
-    read: () => ipcRenderer.invoke('zcode:config:read'),
-    update: (patch) => ipcRenderer.invoke('zcode:config:update', patch),
-    openFile: () => ipcRenderer.invoke('zcode:config:open'),
-  },
-
-  providers: {
-    test: (input) => ipcRenderer.invoke('zcode:providers:test', input),
-  },
-
   github: {
     status: () => ipcRenderer.invoke('zcode:github:status'),
     connect: (token) => ipcRenderer.invoke('zcode:github:connect', token),
     disconnect: () => ipcRenderer.invoke('zcode:github:disconnect'),
+    repository: (directory) => ipcRenderer.invoke('zcode:github:repository', directory),
     pullRequests: (directory) =>
       ipcRenderer.invoke('zcode:github:pull-requests', directory),
     openRepository: (directory) =>
       ipcRenderer.invoke('zcode:github:open-repository', directory),
+  },
+})
+
+const engineCall = (method) => (...args) => ipcRenderer.invoke(`zengine:${method}`, ...args)
+
+contextBridge.exposeInMainWorld('zEngine', {
+  status: engineCall('status'),
+  onEvent: (callback) => subscribe('zengine:event', callback),
+  session: {
+    list: engineCall('session:list'),
+    create: engineCall('session:create'),
+    get: engineCall('session:get'),
+    prompt: engineCall('session:prompt'),
+    abort: engineCall('session:abort'),
+    delete: engineCall('session:delete'),
+    replyApproval: engineCall('session:replyApproval'),
+    revertTurn: engineCall('session:revertTurn'),
+    draft: engineCall('session:draft'),
+  },
+  workspace: {
+    searchFiles: engineCall('workspace:searchFiles'),
+    openFile: engineCall('workspace:openFile'),
+    commandLog: engineCall('workspace:commandLog'),
+    openCommandLog: engineCall('workspace:openCommandLog'),
+  },
+  providers: {
+    catalog: engineCall('providers:catalog'),
+    probe: engineCall('providers:probe'),
+  },
+  config: {
+    read: engineCall('config:read'),
+    update: engineCall('config:update'),
+    openFile: engineCall('config:openFile'),
+  },
+  ecosystem: {
+    mcp: {
+      list: engineCall('ecosystem:mcp:list'),
+      save: engineCall('ecosystem:mcp:save'),
+      importJson: engineCall('ecosystem:mcp:importJson'),
+      setEnabled: engineCall('ecosystem:mcp:setEnabled'),
+      reconnect: engineCall('ecosystem:mcp:reconnect'),
+      remove: engineCall('ecosystem:mcp:remove'),
+      openConfig: engineCall('ecosystem:mcp:openConfig'),
+    },
+    skills: {
+      list: engineCall('ecosystem:skills:list'),
+      create: engineCall('ecosystem:skills:create'),
+      setEnabled: engineCall('ecosystem:skills:setEnabled'),
+      read: engineCall('ecosystem:skills:read'),
+      open: engineCall('ecosystem:skills:open'),
+      remove: engineCall('ecosystem:skills:remove'),
+      openFolder: engineCall('ecosystem:skills:openFolder'),
+    },
+    hooks: {
+      list: engineCall('ecosystem:hooks:list'),
+      setEnabled: engineCall('ecosystem:hooks:setEnabled'),
+      save: engineCall('ecosystem:hooks:save'),
+      setHookEnabled: engineCall('ecosystem:hooks:setHookEnabled'),
+      remove: engineCall('ecosystem:hooks:remove'),
+      openConfig: engineCall('ecosystem:hooks:openConfig'),
+    },
+  },
+  data: {
+    info: engineCall('data:info'),
+    openFolder: engineCall('data:openFolder'),
   },
 })

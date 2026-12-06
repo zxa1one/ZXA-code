@@ -1,11 +1,50 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
+import type { ChatSession } from '../types'
 import { useAppStore } from '../store/useAppStore'
 import { ChatThread } from './ChatThread'
 import { Composer } from './Composer'
 import { NewChatHero } from './NewChatHero'
+
+function ScrollingThread({ session }: { session: ChatSession }) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const followBottom = useRef(true)
+
+  useLayoutEffect(() => {
+    const container = scrollRef.current
+    const content = contentRef.current
+    if (!container || !content) return
+    followBottom.current = true
+    const follow = () => {
+      if (followBottom.current) container.scrollTop = container.scrollHeight
+    }
+    follow()
+    const observer = new ResizeObserver(follow)
+    observer.observe(content)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [])
+
+  return (
+    <motion.div
+      ref={scrollRef}
+      initial={{ opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+      className="min-h-0 flex-1 overflow-y-auto"
+      onScroll={(event) => {
+        const container = event.currentTarget
+        followBottom.current = container.scrollHeight - container.scrollTop - container.clientHeight < 72
+      }}
+    >
+      <div ref={contentRef}><ChatThread session={session} /></div>
+    </motion.div>
+  )
+}
 
 export function Workspace() {
   const { t } = useI18n()
@@ -15,47 +54,19 @@ export function Workspace() {
       ? state.sessions.find((session) => session.id === state.activeSessionId) ?? null
       : null,
   )
-  const messagesLoading = useAppStore((state) => state.messagesLoading)
-  const scrollRef = useRef<HTMLDivElement>(null)
+  const editingQueue = useAppStore((state) => Boolean(state.activeSessionId && state.draftEdits[state.activeSessionId]?.queueId))
   const isNewChat = activeSessionId === null
-
-  const activityLength =
-    activeSession?.messages.reduce((total, message) => {
-      const partsLength = (message.parts ?? []).reduce((partTotal, part) => {
-        if (part.type === 'text' || part.type === 'reasoning') {
-          return partTotal + part.text.length
-        }
-        if (part.type === 'tool') {
-          const inputLength = typeof part.input === 'string' ? part.input.length : 0
-          return partTotal + inputLength + (part.content?.length ?? 0) + (part.error?.length ?? 0)
-        }
-        return partTotal + part.message.length
-      }, 0)
-      return total + message.content.length + partsLength
-    }, 0) ?? 0
-
-  useEffect(() => {
-    const container = scrollRef.current
-    if (!container || !activeSession) return
-    container.scrollTop = container.scrollHeight
-  }, [activeSession, activityLength, messagesLoading])
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <div className="workspace-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-        {activeSession && (
-          <motion.div
-            ref={scrollRef}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="min-h-0 flex-1 overflow-y-auto"
-          >
-            <ChatThread session={activeSession} />
-          </motion.div>
-        )}
+        <AnimatePresence initial={false} mode="wait">
+          {activeSession && (
+            <ScrollingThread key={activeSession.id} session={activeSession} />
+          )}
+        </AnimatePresence>
 
         <div
           className={cn(
@@ -95,11 +106,11 @@ export function Workspace() {
 
             <div className="flex h-[19px] items-center justify-center pt-2 text-center text-[12.5px] tracking-[0.01em] text-muted-fg">
               <span>
-                <span className="font-mono text-[12.5px]">↵</span> {t('workspace.send')}
+                <span className="font-mono text-[12px]">Enter</span> {t(editingQueue ? 'composer.saveQueued' : activeSession?.busy ? 'composer.queueSend' : 'workspace.send')}
               </span>
               <span className="mx-2 text-ghost">·</span>
               <span>
-                <span className="font-mono text-[12.5px]">⇧↵</span> {t('workspace.newline')}
+                <span className="font-mono text-[12px]">Shift + Enter</span> {t('workspace.newline')}
               </span>
               <span className="mx-2 text-ghost">·</span>
               <span>

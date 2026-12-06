@@ -10,6 +10,7 @@ import {
   Type,
 } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
+import { cardMotion } from '../../lib/motion'
 import { useAppStore } from '../../store/useAppStore'
 import type {
   ChatWidth,
@@ -25,6 +26,7 @@ import {
   SettingsRow,
   SettingsSegment,
 } from './SettingsUI'
+import { MotionButton } from '../ui/MotionButton'
 
 const accentPresets = [
   { value: '#6B6CEB', key: 'settings.appearance.accentIndigo' as const },
@@ -131,11 +133,12 @@ export function AppearanceSettingsPage() {
               ].map(({ mode, icon: Icon, label }) => {
                 const active = preferences.themeMode === mode
                 return (
-                  <button
+                  <MotionButton
                     key={mode}
                     type="button"
                     data-theme-preview={mode}
                     onClick={() => updatePreferences({ themeMode: mode as ThemeMode })}
+                    {...cardMotion}
                     className={
                       active
                         ? 'rounded-[var(--radius-card)] border border-line-focus bg-elevated p-3 text-left shadow-[var(--shadow-card)]'
@@ -155,7 +158,7 @@ export function AppearanceSettingsPage() {
                             : 'theme-preview-system mt-3 h-10 rounded-[6px] border border-line-strong'
                       }
                     />
-                  </button>
+                  </MotionButton>
                 )
               })}
             </div>
@@ -187,7 +190,7 @@ export function AppearanceSettingsPage() {
                 const active =
                   preferences.accentColor.toUpperCase() === preset.value.toUpperCase()
                 return (
-                  <button
+                  <MotionButton
                     key={preset.value}
                     type="button"
                     title={t(preset.key)}
@@ -203,7 +206,7 @@ export function AppearanceSettingsPage() {
                       className="h-full w-full rounded-full"
                       style={{ backgroundColor: preset.value }}
                     />
-                  </button>
+                  </MotionButton>
                 )
               })}
             </div>
@@ -347,7 +350,7 @@ export function AppearanceSettingsPage() {
               title={t('settings.appearance.reset')}
               description={t('settings.appearance.resetDescription')}
             >
-              <button
+              <MotionButton
                 type="button"
                 onClick={resetAppearance}
                 className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
@@ -356,7 +359,7 @@ export function AppearanceSettingsPage() {
                 {resetPulse
                   ? t('settings.appearance.resetDone')
                   : t('settings.appearance.reset')}
-              </button>
+              </MotionButton>
             </SettingsRow>
           </div>
         </SettingsCard>

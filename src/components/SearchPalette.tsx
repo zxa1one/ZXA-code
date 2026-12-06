@@ -14,6 +14,7 @@ import {
 import { useAppStore } from '../store/useAppStore'
 import type { ChatSession } from '../types'
 import { Kbd } from './ui/Controls'
+import { MotionButton } from './ui/MotionButton'
 
 type SearchResult =
   | { type: 'new-chat' }
@@ -155,11 +156,13 @@ export function SearchPalette() {
                   const active = index === activeIndex
                   if (result.type === 'new-chat') {
                     return (
-                      <button
+                      <MotionButton
                         key="new-chat"
                         type="button"
                         onMouseEnter={() => setActiveIndex(index)}
                         onClick={() => selectResult(result)}
+                        whileHover={{ scale: 1.005 }}
+                        whileTap={{ scale: 0.985 }}
                         className={cn(
                           'flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2.5 text-left transition-colors',
                           active ? 'bg-[var(--accent-soft)]' : 'hover:bg-soft',
@@ -170,16 +173,18 @@ export function SearchPalette() {
                         </span>
                         <span className="flex-1 text-[13px] text-primary">{t('app.newChat')}</span>
                         <Kbd>⌘ N</Kbd>
-                      </button>
+                      </MotionButton>
                     )
                   }
 
                   return (
-                    <button
+                    <MotionButton
                       key={result.session.id}
                       type="button"
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => selectResult(result)}
+                      whileHover={{ scale: 1.005 }}
+                      whileTap={{ scale: 0.985 }}
                       className={cn(
                         'flex w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 py-2.5 text-left transition-colors',
                         active ? 'bg-[var(--accent-soft)]' : 'hover:bg-soft',
@@ -204,7 +209,7 @@ export function SearchPalette() {
                           ↵
                         </span>
                       )}
-                    </button>
+                    </MotionButton>
                   )
                 })}
 

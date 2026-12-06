@@ -15,12 +15,16 @@ import {
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import { formatRelative } from '../lib/format'
+import { rowMotion } from '../lib/motion'
+import { githubIssueKey } from '../services/github'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatSession, Project } from '../types'
 import { PixelDino } from './PixelDino'
 import { SettingsSidebarNav } from './settings/SettingsSidebarNav'
+import { ConfirmDialog } from './ui/ConfirmDialog'
 import { Kbd } from './ui/Controls'
 import { MenuItem, MenuLabel, MenuSeparator, Popover } from './ui/Popover'
+import { MotionButton } from './ui/MotionButton'
 
 interface SidebarGroup {
   id: string
@@ -115,7 +119,6 @@ function groupSessions(
 
 export function Sidebar() {
   const { language, t } = useI18n()
-  const [engineBaseUrl, setEngineBaseUrl] = useState<string | null>(null)
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
   const engineStatus = useAppStore((state) => state.engineStatus)
   const engineVersion = useAppStore((state) => state.engineVersion)
@@ -128,17 +131,16 @@ export function Sidebar() {
   const sidebarRows = useAppStore((state) => state.sidebarRows)
   const showPullRequests = useAppStore((state) => state.showPullRequests)
   const showSettledChats = useAppStore((state) => state.showSettledChats)
+  const selectedProjectPath = useAppStore((state) =>
+    state.projects.find(({ id }) => id === state.selectedProjectId)?.path ?? null)
   const pullRequests = useAppStore((state) => state.pullRequests)
-  const pullRequestsLoading = useAppStore((state) => state.pullRequestsLoading)
-  const githubStatus = useAppStore((state) => state.githubStatus)
-  const refreshGitHubStatus = useAppStore((state) => state.refreshGitHubStatus)
+  const pullRequestsMatchProject = useAppStore((state) => state.pullRequestsProject === selectedProjectPath)
+  const fetchingPullRequests = useAppStore((state) => state.pullRequestsLoading)
+  const pullRequestsLoading = Boolean(selectedProjectPath && (fetchingPullRequests || !pullRequestsMatchProject))
+  const pullRequestsError = useAppStore((state) => state.pullRequestsError)
   const refreshPullRequests = useAppStore((state) => state.refreshPullRequests)
   const openPullRequest = useAppStore((state) => state.openPullRequest)
-  const selectedProjectPath = useAppStore(
-    (state) =>
-      state.projects.find((project) => project.id === state.selectedProjectId)?.path ??
-      state.projects[0]?.path,
-  )
+  const pullRequestIssue = !selectedProjectPath ? 'project-required' : pullRequestsMatchProject ? pullRequestsError : null
   const newChat = useAppStore((state) => state.newChat)
   const openSession = useAppStore((state) => state.openSession)
   const openSearch = useAppStore((state) => state.openSearch)
@@ -147,33 +149,20 @@ export function Sidebar() {
   const chooseProjectDirectory = useAppStore((state) => state.chooseProjectDirectory)
   const openProjectCreate = useAppStore((state) => state.openProjectCreate)
   const removeProject = useAppStore((state) => state.removeProject)
+  const deleteSession = useAppStore((state) => state.deleteSession)
 
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [pullRequestsOpen, setPullRequestsOpen] = useState(false)
   const [projectsMenuOpen, setProjectsMenuOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null)
 
   useEffect(() => {
     if (!showPullRequests) {
       setPullRequestsOpen(false)
       return
     }
-    void refreshGitHubStatus()
-    void refreshPullRequests(selectedProjectPath)
-  }, [refreshGitHubStatus, refreshPullRequests, selectedProjectPath, showPullRequests])
-
-  useEffect(() => {
-    let cancelled = false
-    if (window.zcode?.engine) {
-      void window.zcode.engine.status().then((status) => {
-        if (!cancelled) setEngineBaseUrl(status.baseUrl ?? 'http://127.0.0.1:4096')
-      })
-    } else {
-      setEngineBaseUrl('http://127.0.0.1:4096')
-    }
-    return () => {
-      cancelled = true
-    }
-  }, [engineStatus])
+    void refreshPullRequests()
+  }, [refreshPullRequests, selectedProjectPath, showPullRequests])
 
   const visibleSessions = useMemo(
     () =>
@@ -240,10 +229,10 @@ export function Sidebar() {
                 <div className="text-[16px] font-semibold tracking-[-0.018em] text-primary">
                   Z code
                 </div>
-                <button
+                <MotionButton
                   type="button"
                   onClick={() => void retryEngine()}
-                  title={`${t('sidebar.engine')} · ${engineBaseUrl ?? '127.0.0.1:4096'} · ${t('sidebar.engineRetryHint')}`}
+                  title={`${t('sidebar.engine')} · ${t('sidebar.engineRetryHint')}`}
                   className="mt-0.5 flex h-[20px] items-center gap-1.5 rounded-[5px] text-[13.5px] text-muted-fg transition-colors hover:text-primary"
                 >
                   <span
@@ -258,36 +247,47 @@ export function Sidebar() {
                   />
                   <span className="truncate">
                     {engineStatus === 'online'
-                      ? `${t('sidebar.engineShortOnline')}${engineVersion ? ` · v${engineVersion}` : ''}`
+                      ? t('sidebar.zEngineOnline', { version: engineVersion ?? '1.0' })
                       : engineStatus === 'checking'
                         ? t('sidebar.engineShortChecking')
                         : t('sidebar.engineShortOffline')}
                   </span>
-                </button>
+                </MotionButton>
               </div>
             </div>
 
             <div className="space-y-0.5 px-2.5 pb-2 pt-2">
-              <button
+              <MotionButton
                 type="button"
                 onClick={newChat}
+                {...rowMotion}
                 className={cn(
-                  'group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
+                  'group relative flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
                   activeSessionId === null
-                    ? 'bg-[var(--accent-soft)] text-primary'
+                    ? 'text-primary'
                     : 'text-secondary hover:bg-soft hover:text-primary',
                 )}
               >
+                {activeSessionId === null && (
+                  <motion.span
+                    layoutId="sidebar-active-row"
+                    transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                    className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
+                  />
+                )}
                 <SquarePen
                   size={14.5}
                   strokeWidth={1.7}
-                  className={cn(activeSessionId === null ? 'text-primary' : 'text-secondary')}
+                  className={cn(
+                    'relative z-10',
+                    activeSessionId === null ? 'text-primary' : 'text-secondary',
+                  )}
                 />
-                <span>{t('app.newChat')}</span>
-                <Kbd className="ml-auto">{'\u2318'}N</Kbd>
-              </button>
+                <span className="relative z-10">{t('app.newChat')}</span>
+                <Kbd className="relative z-10 ml-auto">{'\u2318'}N</Kbd>
+              </MotionButton>
 
-              <button
+              <MotionButton
                 type="button"
                 onClick={openSearch}
                 className="group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
@@ -295,12 +295,16 @@ export function Sidebar() {
                 <Search size={14.5} strokeWidth={1.7} />
                 <span>{t('app.search')}</span>
                 <Kbd className="ml-auto">{'\u2318'}K</Kbd>
-              </button>
+              </MotionButton>
 
               {showPullRequests && (
-                <button
+                <MotionButton
                   type="button"
-                  onClick={() => setPullRequestsOpen((open) => !open)}
+                  onClick={() => {
+                    if (!pullRequestsOpen && !pullRequestsLoading) void refreshPullRequests()
+                    setPullRequestsOpen(!pullRequestsOpen)
+                  }}
+                  aria-label={t('sidebar.pullRequests')}
                   aria-expanded={pullRequestsOpen}
                   className={cn(
                     'group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
@@ -312,9 +316,9 @@ export function Sidebar() {
                   <GitPullRequest size={14.5} strokeWidth={1.7} />
                   <span>{t('sidebar.pullRequests')}</span>
                   <span className="ml-auto rounded-[4px] border border-line-soft px-1.5 py-px font-mono text-[13px] text-muted-fg">
-                    {pullRequestsLoading ? '··' : pullRequests.length}
+                    {pullRequestsLoading ? '··' : pullRequestsMatchProject ? pullRequests.length : 0}
                   </span>
-                </button>
+                </MotionButton>
               )}
 
               {showPullRequests && (
@@ -332,19 +336,18 @@ export function Sidebar() {
                           <div className="px-2 py-2 text-[13.5px] text-muted-fg">
                             {t('sidebar.pullRequestsLoading')}
                           </div>
-                        ) : pullRequests.length === 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => openSettings('github')}
-                            className="w-full rounded-[6px] px-2 py-2 text-left text-[13.5px] text-muted-fg transition-colors hover:bg-soft hover:text-secondary"
-                          >
-                            {githubStatus?.connected
-                              ? t('sidebar.pullRequestsEmpty')
-                              : t('sidebar.pullRequestsUnavailable')}
-                          </button>
+                        ) : pullRequestIssue === 'not-connected' ? (
+                          <MotionButton type="button" onClick={() => openSettings('github')}
+                            className="w-full rounded-[6px] px-2 py-2 text-left text-[13.5px] text-muted-fg transition-colors hover:bg-soft hover:text-secondary">
+                            {t('sidebar.pullRequestsUnavailable')}
+                          </MotionButton>
+                        ) : pullRequestIssue || pullRequests.length === 0 ? (
+                          <div role="status" className="px-2 py-2 text-[13.5px] text-muted-fg">
+                            {pullRequestIssue ? t(githubIssueKey(pullRequestIssue)) : t('sidebar.pullRequestsEmpty')}
+                          </div>
                         ) : (
                           pullRequests.map((pullRequest) => (
-                            <button
+                            <MotionButton
                               key={pullRequest.number}
                               type="button"
                               onClick={() => void openPullRequest(pullRequest.url)}
@@ -360,7 +363,7 @@ export function Sidebar() {
                               <div className="mt-0.5 truncate text-[13.5px] text-muted-fg">
                                 {pullRequest.branch}
                               </div>
-                            </button>
+                            </MotionButton>
                           ))
                         )}
                       </div>
@@ -383,7 +386,7 @@ export function Sidebar() {
                   </span>
                   {sidebarGroupBy === 'project' && (
                     <div className="relative">
-                      <button
+                      <MotionButton
                         type="button"
                         onClick={() => setProjectsMenuOpen((open) => !open)}
                         aria-label={t('sidebar.projectActions')}
@@ -391,7 +394,7 @@ export function Sidebar() {
                         className="flex h-5 w-5 items-center justify-center rounded-[5px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
                       >
                         <Plus size={13} strokeWidth={2} />
-                      </button>
+                      </MotionButton>
                       <Popover
                         open={projectsMenuOpen}
                         onClose={() => setProjectsMenuOpen(false)}
@@ -433,22 +436,22 @@ export function Sidebar() {
                     {t('sidebar.noProjectsHint')}
                   </div>
                   <div className="mt-4 flex flex-col gap-1.5">
-                    <button
+                    <MotionButton
                       type="button"
                       onClick={() => void chooseProjectDirectory()}
                       className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
                     >
                       <FolderPlus size={13} strokeWidth={1.8} />
                       {t('sidebar.addFolder')}
-                    </button>
-                    <button
+                    </MotionButton>
+                    <MotionButton
                       type="button"
                       onClick={openProjectCreate}
                       className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-transparent text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
                     >
                       <FolderGit2 size={13} strokeWidth={1.8} />
                       {t('sidebar.newProject')}
-                    </button>
+                    </MotionButton>
                   </div>
                 </div>
               )}
@@ -471,7 +474,7 @@ export function Sidebar() {
                     <div key={group.id}>
                       {group.label && (
                         <div className="group/group flex items-center">
-                          <button
+                          <MotionButton
                             type="button"
                             onClick={() => toggleGroup(group.id)}
                             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1.5 py-1.5 text-left text-[14px] font-medium text-secondary transition-colors hover:text-primary"
@@ -488,10 +491,10 @@ export function Sidebar() {
                             <span className="font-mono text-[13px] font-normal text-muted-fg">
                               {group.sessions.length}
                             </span>
-                          </button>
+                          </MotionButton>
                           {group.project && (
                             <>
-                              <button
+                              <MotionButton
                                 type="button"
                                 onClick={() => startChatInProject(group.project!.id)}
                                 aria-label={t('sidebar.newChatInProject', {
@@ -503,8 +506,8 @@ export function Sidebar() {
                                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
                               >
                                 <Plus size={12.5} strokeWidth={1.8} />
-                              </button>
-                              <button
+                              </MotionButton>
+                              <MotionButton
                                 type="button"
                                 onClick={() => confirmRemoveProject(group.project!)}
                                 aria-label={t('sidebar.removeProject', {
@@ -516,7 +519,7 @@ export function Sidebar() {
                                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
                               >
                                 <X size={12} strokeWidth={1.8} />
-                              </button>
+                              </MotionButton>
                             </>
                           )}
                         </div>
@@ -542,18 +545,27 @@ export function Sidebar() {
                                     key={session.id}
                                     layout
                                     transition={{ type: 'spring', stiffness: 500, damping: 40 }}
+                                    className="group/session relative"
                                   >
-                                    <button
+                                    <MotionButton
                                       type="button"
                                       onClick={() => openSession(session.id)}
+                                      {...rowMotion}
                                       className={cn(
-                                        'group/session relative flex w-full flex-col rounded-[var(--radius-control)] px-2 py-[8px] text-left text-[14px] transition-colors duration-150',
+                                        'relative flex w-full flex-col rounded-[var(--radius-control)] py-[8px] pl-2 pr-8 text-left text-[14px] transition-colors duration-150',
                                         active
-                                          ? 'bg-[var(--accent-soft)] text-primary'
+                                          ? 'text-primary'
                                           : 'text-secondary hover:bg-soft hover:text-primary',
                                       )}
                                     >
-                                      <span className="flex w-full items-center gap-2">
+                                      {active && (
+                                        <motion.span
+                                          layoutId="sidebar-active-row"
+                                          transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                                          className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
+                                        />
+                                      )}
+                                      <span className="relative z-10 flex w-full items-center gap-2">
                                         <MessageSquare
                                           size={12}
                                           strokeWidth={1.65}
@@ -572,14 +584,30 @@ export function Sidebar() {
                                         <motion.span
                                           initial={{ opacity: 0 }}
                                           animate={{ opacity: 1 }}
-                                          className="mt-1 truncate pl-[20px] text-[13.5px] text-muted-fg"
+                                          className="relative z-10 mt-1 truncate pl-[20px] text-[13.5px] text-muted-fg"
                                         >
                                           {project?.name ?? t('app.unnamedProject')}
                                           <span className="mx-1 text-ghost">·</span>
                                           {formatRelative(session.updatedAt, language)}
                                         </motion.span>
                                       )}
-                                    </button>
+                                    </MotionButton>
+                                    <MotionButton
+                                      type="button"
+                                      onClick={(event) => {
+                                        event.stopPropagation()
+                                        setDeleteTarget(session)
+                                      }}
+                                      aria-label={t('sidebar.deleteConversation', {
+                                        title: session.title,
+                                      })}
+                                      title={t('sidebar.deleteConversation', {
+                                        title: session.title,
+                                      })}
+                                      className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 scale-75 items-center justify-center rounded-[5px] text-muted-fg opacity-0 transition-colors duration-150 hover:bg-hover hover:text-[var(--danger)] focus-visible:scale-100 focus-visible:opacity-100 group-hover/session:scale-100 group-hover/session:opacity-100"
+                                    >
+                                      <X size={12} strokeWidth={1.8} />
+                                    </MotionButton>
                                   </motion.div>
                                 )
                               })}
@@ -608,20 +636,35 @@ export function Sidebar() {
             </div>
 
             <div className="flex h-[54px] shrink-0 items-center border-t border-line px-2.5">
-              <button
+              <MotionButton
                 type="button"
                 onClick={() => openSettings()}
                 aria-label={t('sidebar.openSettings')}
                 title={t('sidebar.settingsTitle')}
-                className="flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary active:scale-[0.99]"
+                className="flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <Settings size={16} strokeWidth={1.7} />
                 {t('common.settings')}
-              </button>
+              </MotionButton>
             </div>
           </>
         )}
       </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={t('sidebar.deleteConversationTitle')}
+        description={t('sidebar.deleteConversationDescription', {
+          title: deleteTarget?.title ?? '',
+        })}
+        confirmLabel={t('sidebar.deleteConversationConfirm')}
+        danger
+        onConfirm={() => {
+          const target = deleteTarget
+          setDeleteTarget(null)
+          if (target) void deleteSession(target.id)
+        }}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </motion.aside>
   )
 }

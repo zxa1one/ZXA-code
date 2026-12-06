@@ -2,9 +2,11 @@ import { Fragment, useMemo, useRef, useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 import { Highlight } from 'prism-react-renderer'
 import type { Language, PrismTheme } from 'prism-react-renderer'
+import type { FileLocation } from '../../electron/engine/contracts'
 import { useI18n } from '../i18n/useI18n'
+import { MotionButton } from './ui/MotionButton'
 
-type InlineToken = string
+type OpenLocation = (location: FileLocation) => void
 
 type Block =
   | { type: 'paragraph'; text: string }
@@ -110,8 +112,18 @@ function parseMarkdown(source: string): Block[] {
   return blocks
 }
 
-function InlineText({ text }: { text: string }) {
-  const tokens = useMemo<InlineToken[]>(
+function parseLocation(text: string): FileLocation | undefined {
+  const match = /^(?![a-z][\w+.-]*:\/\/)(.+?):([1-9]\d*)(?::([1-9]\d*))?$/iu.exec(text)
+  if (!match || !/[./\\]/.test(match[1]) && !/^[A-Z][\w-]*$/.test(match[1])) return
+  const line = Number(match[2])
+  const column = match[3] ? Number(match[3]) : undefined
+  if (!Number.isSafeInteger(line) || (column !== undefined && !Number.isSafeInteger(column))) return
+  return { path: match[1], line, column }
+}
+
+export function InlineText({ text, onOpenLocation }: { text: string; onOpenLocation?: OpenLocation }) {
+  const { t } = useI18n()
+  const tokens = useMemo(
     () => text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).filter(Boolean),
     [text],
   )
@@ -120,12 +132,26 @@ function InlineText({ text }: { text: string }) {
     <>
       {tokens.map((token, index) => {
         if (token.startsWith('`') && token.endsWith('`')) {
+          const code = token.slice(1, -1)
+          const location = onOpenLocation && parseLocation(code)
+          if (location) {
+            return (
+              <button
+                key={index} type="button" onClick={() => onOpenLocation?.(location)}
+                title={t('markdown.openLocation', { location: code })}
+                aria-label={t('markdown.openLocation', { location: code })}
+                className="inline rounded bg-[var(--chat-pill-surface)] px-1 text-left font-mono text-[0.91em] text-[var(--chat-link)] underline decoration-[var(--chat-link)]/30 underline-offset-2 hover:bg-hover [overflow-wrap:anywhere]"
+              >
+                {code}
+              </button>
+            )
+          }
           return (
             <code
               key={`${token}-${index}`}
-              className="mx-0.5 rounded-[4px] border border-line bg-surface px-1.5 py-[1px] font-mono text-[13px] text-primary"
+              className="rounded-[4px] bg-[var(--chat-pill-surface)] px-1.5 py-[1px] font-mono text-[0.91em] text-primary [overflow-wrap:anywhere]"
             >
-              {token.slice(1, -1)}
+              {code}
             </code>
           )
         }
@@ -226,9 +252,9 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
     <div className="my-3 overflow-hidden rounded-[var(--radius-control)] border border-line-strong bg-sidebar">
       <div className="flex h-[31px] items-center justify-between border-b border-line bg-surface pl-3 pr-1.5">
         <span className="font-mono text-[12.5px] uppercase tracking-[0.08em] text-muted-fg">
-          {language || 'code'}
+          {language || t('markdown.code')}
         </span>
-        <button
+        <MotionButton
           type="button"
           onClick={copyCode}
           aria-label={t('markdown.copyCode')}
@@ -236,7 +262,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         >
           {copied ? <Check size={10.5} /> : <Copy size={10.5} />}
           {copied ? t('chat.copied') : t('chat.copy')}
-        </button>
+        </MotionButton>
       </div>
       <Highlight
         theme={codeTheme}
@@ -262,11 +288,11 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   )
 }
 
-export function MarkdownMessage({ content }: { content: string }) {
+export function MarkdownMessage({ content, onOpenLocation }: { content: string; onOpenLocation?: OpenLocation }) {
   const blocks = useMemo(() => parseMarkdown(content), [content])
 
   return (
-    <div className="min-w-0 text-[14px] leading-[1.8] text-primary">
+    <div className="min-w-0 text-[14px] leading-[1.72] text-primary">
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading': {
@@ -278,14 +304,14 @@ export function MarkdownMessage({ content }: { content: string }) {
                   : 'mt-3 text-[13px] font-semibold text-primary'
             return (
               <p key={index} className={className}>
-                <InlineText text={block.text} />
+                <InlineText text={block.text} onOpenLocation={onOpenLocation} />
               </p>
             )
           }
           case 'paragraph':
             return (
               <p key={index} className="mt-2 whitespace-pre-wrap break-words first:mt-0">
-                <InlineText text={block.text} />
+                <InlineText text={block.text} onOpenLocation={onOpenLocation} />
               </p>
             )
           case 'unordered-list':
@@ -295,7 +321,7 @@ export function MarkdownMessage({ content }: { content: string }) {
                   <li key={itemIndex} className="flex gap-2.5">
                     <span className="mt-[9px] h-[3px] w-[3px] shrink-0 rounded-full bg-faint" />
                     <span className="min-w-0 break-words">
-                      <InlineText text={item} />
+                      <InlineText text={item} onOpenLocation={onOpenLocation} />
                     </span>
                   </li>
                 ))}
@@ -310,7 +336,7 @@ export function MarkdownMessage({ content }: { content: string }) {
                       {itemIndex + 1}.
                     </span>
                     <span className="min-w-0 break-words">
-                      <InlineText text={item} />
+                      <InlineText text={item} onOpenLocation={onOpenLocation} />
                     </span>
                   </li>
                 ))}
@@ -322,7 +348,7 @@ export function MarkdownMessage({ content }: { content: string }) {
                 key={index}
                 className="my-3 rounded-r-[6px] border-l-2 border-line-strong bg-muted px-3 py-2 text-[13.5px] leading-[1.75] text-secondary"
               >
-                <InlineText text={block.text} />
+                <InlineText text={block.text} onOpenLocation={onOpenLocation} />
               </blockquote>
             )
           case 'code':

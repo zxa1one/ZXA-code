@@ -1,82 +1,64 @@
-import { useState } from 'react'
-import { Database, FileJson2, RefreshCw, RotateCw, Server } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Database, FileJson2, FolderOpen, Server } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
-import { opencodeApi } from '../../services/opencode'
+import { engineErrorMessage, getEngine } from '../../services/zEngine'
+import type { TokenSummary } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
 import { cn } from '../../lib/cn'
 import { SettingsCard, SettingsPageHeader, SettingsRow } from './SettingsUI'
+import { MotionButton } from '../ui/MotionButton'
+
+const buttonClass = 'flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50'
 
 export function DataEngineSettingsPage() {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
   const engineStatus = useAppStore((state) => state.engineStatus)
   const engineVersion = useAppStore((state) => state.engineVersion)
-  const engineBaseUrl = useAppStore((state) => state.engineBaseUrl)
   const refreshEngineData = useAppStore((state) => state.refreshEngineData)
-  const retryEngine = useAppStore((state) => state.retryEngine)
-  const clearCachedSessions = useAppStore((state) => state.clearCachedSessions)
-  const [busy, setBusy] = useState<'restart' | 'clear' | 'reload' | null>(null)
+  const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [usagePath, setUsagePath] = useState('~/.zcode/token-usage.jsonl')
+  const [summary, setSummary] = useState<TokenSummary>()
 
-  const restart = async () => {
+  useEffect(() => {
+    if (!window.zEngine) return
+    let active = true
+    let updated = false
+    const engine = getEngine()
+    const unsubscribe = engine.onEvent((event) => {
+      if (event.type !== 'token-usage') return
+      updated = true
+      setSummary(event.summary)
+    })
+    void engine.data.info().then((info) => {
+      if (!active) return
+      setUsagePath(info.usagePath)
+      if (!updated) setSummary(info.summary)
+    }).catch((error) => {
+      if (active) setNotice(engineErrorMessage(error))
+    })
+    return () => { active = false; unsubscribe() }
+  }, [])
+
+  const execute = async (operation: () => Promise<unknown>, success?: string) => {
     if (busy) return
-    setBusy('restart')
+    setBusy(true)
     setNotice(null)
     try {
-      if (window.zcode?.engine?.restart) {
-        await window.zcode.engine.restart()
-      }
-      await retryEngine()
-      await refreshEngineData()
+      await operation()
+      if (success) setNotice(success)
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
+      setNotice(engineErrorMessage(error))
     } finally {
-      setBusy(null)
+      setBusy(false)
     }
   }
-
-  const clearCache = async () => {
-    if (busy) return
-    const confirmed = window.confirm(t('settings.dataEngine.confirmClear'))
-    if (!confirmed) return
-    setBusy('clear')
-    try {
-      await window.zcode?.clearCache?.()
-      clearCachedSessions()
-      setNotice(t('settings.dataEngine.cleared'))
-    } finally {
-      setBusy(null)
-    }
-  }
-
-  const openConfig = async () => {
-    try {
-      await window.zcode?.config?.openFile?.()
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  const reloadConfig = async () => {
-    if (busy) return
-    setBusy('reload')
-    setNotice(null)
-    try {
-      await opencodeApi.reloadConfig()
-      await refreshEngineData()
-      setNotice(t('settings.dataEngine.reloaded'))
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : String(error))
-    } finally {
-      setBusy(null)
-    }
-  }
+  const desktop = Boolean(window.zEngine)
+  const numbers = new Intl.NumberFormat(language)
 
   return (
     <div>
-      <SettingsPageHeader
-        title={t('settings.dataEngine.title')}
-        description={t('settings.dataEngine.description')}
-      />
+      <SettingsPageHeader title={t('settings.dataEngine.title')} description={t('settings.dataEngine.description')} />
 
       <div className="space-y-4">
         <SettingsCard
@@ -84,112 +66,63 @@ export function DataEngineSettingsPage() {
           title={t('settings.dataEngine.engineTitle')}
           description={t('settings.dataEngine.engineDescription')}
           action={
-            <span
-              className={cn(
-                'flex items-center gap-1.5 rounded-[5px] border border-line px-2 py-1 text-[13px]',
-                engineStatus === 'online' ? 'text-secondary' : 'text-muted-fg',
-              )}
-            >
-              <span
-                className={cn(
-                  'h-[6px] w-[6px] rounded-full',
-                  engineStatus === 'online'
-                    ? 'bg-online'
-                    : engineStatus === 'checking'
-                      ? 'animate-soft-pulse bg-placeholder'
-                      : 'bg-faint',
-                )}
-              />
-              {engineStatus === 'online'
-                ? t('settings.engineOnline')
-                : engineStatus === 'checking'
-                  ? t('settings.engineChecking')
-                  : t('settings.engineOffline')}
+            <span className="flex items-center gap-1.5 rounded-[5px] border border-line px-2 py-1 text-[13px] text-secondary">
+              <span className={cn('h-[6px] w-[6px] rounded-full', engineStatus === 'online' ? 'bg-online' : 'bg-faint')} />
+              {engineStatus === 'online' ? t('settings.engineOnline') : t('settings.engineOffline')}
             </span>
           }
         >
           <div className="divide-y divide-line">
-            <SettingsRow title={t('settings.dataEngine.address')}>
-              <span className="font-mono text-[13px] text-secondary">
-                {engineBaseUrl ?? '127.0.0.1:4096'}
-              </span>
-            </SettingsRow>
             <SettingsRow title={t('settings.dataEngine.version')}>
-              <span className="font-mono text-[13px] text-secondary">
-                {engineVersion ?? t('settings.dataEngine.unknown')}
+              <span className="font-mono text-[13px] text-secondary">{engineVersion ? `Z Engine v${engineVersion}` : '—'}</span>
+            </SettingsRow>
+            <SettingsRow title={t('settings.dataEngine.todayTokens')}>
+              <span className="font-mono tabular-nums text-[13px] text-secondary">
+                {summary ? numbers.format(summary.today.totalTokens) : '—'}
               </span>
             </SettingsRow>
-            <SettingsRow title={t('settings.dataEngine.restart')}>
-              <button
-                type="button"
-                onClick={() => void restart()}
-                disabled={Boolean(busy)}
-                className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
-              >
-                <RotateCw size={13} className={busy === 'restart' ? 'animate-spin' : ''} />
-                {busy === 'restart'
-                  ? t('settings.dataEngine.restarting')
-                  : t('settings.dataEngine.restart')}
-              </button>
+            <SettingsRow title={t('settings.dataEngine.usageLog')}>
+              <span className="max-w-[360px] break-all text-right font-mono text-[12px] text-secondary">{usagePath}</span>
             </SettingsRow>
           </div>
         </SettingsCard>
 
-        <SettingsCard
-          icon={FileJson2}
-          title={t('settings.dataEngine.configTitle')}
-          description={t('settings.dataEngine.configDescription')}
-        >
+        <SettingsCard icon={FileJson2} title={t('settings.dataEngine.configTitle')} description={t('settings.dataEngine.configDescription')}>
           <div className="flex flex-wrap gap-2 p-4">
-            <button
-              type="button"
-              onClick={() => void openConfig()}
-              className="flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary"
-            >
+            <MotionButton type="button" disabled={busy || !desktop} className={buttonClass}
+              onClick={() => void execute(() => getEngine().data.openFolder())}>
+              <FolderOpen size={14} strokeWidth={1.8} />
+              {t('settings.dataEngine.openFolder')}
+            </MotionButton>
+            <MotionButton type="button" disabled={busy || !desktop} className={buttonClass}
+              onClick={() => void execute(() => getEngine().config.openFile())}>
               <FileJson2 size={14} strokeWidth={1.8} />
               {t('settings.dataEngine.openConfig')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void reloadConfig()}
-              disabled={Boolean(busy)}
-              className="flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
-            >
-              <RefreshCw
-                size={14}
-                strokeWidth={1.8}
-                className={busy === 'reload' ? 'animate-spin' : ''}
-              />
-              {busy === 'reload'
-                ? t('settings.dataEngine.reloading')
-                : t('settings.dataEngine.reloadConfig')}
-            </button>
+            </MotionButton>
           </div>
         </SettingsCard>
 
-        <SettingsCard
-          icon={Database}
-          title={t('settings.dataEngine.cacheTitle')}
-          description={t('settings.dataEngine.cacheDescription')}
-        >
+        <SettingsCard icon={Database} title={t('settings.dataEngine.cacheTitle')} description={t('settings.dataEngine.cacheDescription')}>
           <div className="p-4">
-            <button
+            <MotionButton
               type="button"
-              onClick={() => void clearCache()}
-              disabled={Boolean(busy)}
-              className="flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
+              onClick={() => {
+                if (!window.confirm(t('settings.dataEngine.confirmClear'))) return
+                void execute(async () => {
+                  await window.zcode?.clearCache()
+                  await refreshEngineData()
+                }, t('settings.dataEngine.cleared'))
+              }}
+              disabled={busy || !desktop}
+              className={buttonClass}
             >
               <Database size={14} strokeWidth={1.8} />
               {t('settings.dataEngine.clearCache')}
-            </button>
+            </MotionButton>
           </div>
         </SettingsCard>
 
-        {notice && (
-          <div className="rounded-[var(--radius-control)] border border-line bg-muted px-3.5 py-2.5 text-[13px] text-secondary">
-            {notice}
-          </div>
-        )}
+        {notice && <div role="status" className="rounded-[var(--radius-control)] border border-line bg-muted px-3.5 py-2.5 text-[13px] text-secondary">{notice}</div>}
       </div>
     </div>
   )

@@ -4,11 +4,11 @@
 
 ## 1. 产品定位
 
-面向 macOS 桌面的本地 AI 编程客户端，产品名为 **Z code**，以 Electron 桌面应用交付，底层使用本地 OpenCode 引擎。
+面向 macOS 桌面的本地 AI 编程客户端，产品名为 **Z code**，以 Electron 桌面应用交付，内置 Z Engine。
 
 - 技术栈：Vite、React、TypeScript、Tailwind CSS、framer-motion、lucide-react、zustand、Electron、electron-builder。
 - 界面语言：默认简体中文，支持 English；在 `Settings → General → Language` 切换，主界面、应用内菜单、设置页、空状态与提示文案同步更新。`Plan mode`、`MCP`、`Git Worktrees` 等开发者术语可保留英文或使用中英双语。
-- 模型能力来源：仅通过本地 OpenCode 服务与本机 API Key 驱动。
+- 模型能力来源：Z Engine 使用本机保存的 API Key 连接所选模型提供方。
 - 视觉关键词：极低饱和度、中性炭黑、细腻亮边、克制、安静、桌面原生感。
 
 ## 2. 绝对禁止项
@@ -18,7 +18,7 @@
 1. **品牌图标固定为白恐龙黑底 20×21 像素图案。禁止使用其他动物吉祥物、山羊插画、卡通角色或拟人化品牌形象。** 图标必须由纯 `<rect>` 与 `shape-rendering="crispEdges"` 构成，像素为纯白 `#FFFFFF`，背景为纯黑 `#000000`，不得使用渐变、模糊或手绘曲线。
 2. **禁止登录、注册、云端账号、第三方账号授权入口。** 禁止 Sign in / Log in / Sign up / Account / 个人头像等入口。
 3. **禁止任何鉴权弹窗、云同步提示、订阅升级弹窗。** 不允许用登录按钮替代左下角的本地引擎状态。
-4. **禁止将 API Key、模型凭据或会话内容上传到云端。** 前端只与本地 OpenCode 服务通信。
+4. **凭据和会话历史在本机持久化。** 渲染进程通过 IPC 请求 Z Engine，模型请求只发往用户配置的提供方。
 5. **禁止高饱和渐变、霓虹发光、彩色大面积铺底。** 彩色只用于明确的语义状态。
 6. **禁止厚重模糊阴影或玻璃拟态。** 层级主要依靠 1px 亮边、深色差和细微内高光区分。
 
@@ -148,7 +148,7 @@
 - `Appearance` 页提供字体大小 / 对比度预览，并预留主题（即将支持）卡片。
 - `Keyboard` 页只列出真实生效的快捷键。
 - `Permissions` 页管理默认权限模式与文件修改 / 命令执行 / 高危操作确认。
-- `MCP & skills` 页直接读写本机 `opencode.json` 的 MCP Servers 与 Skills 路径。
+- `MCP & skills` 页管理 `~/.zcode/mcp.json` 的服务连接、全局与项目技能、以及 `~/.zcode/hooks.json` 的生命周期钩子。技能启用状态存放在 `~/.zcode/config.json`。
 - `Projects` 页管理本地工作区目录；`GitHub` 页支持 gh CLI 检测与 Keychain PAT 连接；`Data & engine` 页展示服务地址/端口、重启引擎、打开/重载配置与清理本地缓存。
 - 语言切换必须立即生效并持久化到本机；不得刷新页面或重启应用。
 - `Providers` 页提供阿里云百炼 / Coding Plan、DeepSeek 与自定义 OpenAI 兼容接口的 API Key、Base URL、模型 ID 与端点测试。
@@ -161,7 +161,7 @@
   - `stiffness: 380`
   - `damping: 34`
 - 居中标题与项目选择按钮同时淡出，不要使用夸张的位移、旋转或弹性回弹。
-- 消息流随输入框下移而平滑展开；正文由真实 OpenCode SSE 事件逐字驱动。
+- 消息流随输入框下移而平滑展开；正文由 Z Engine 转发的流式 IPC 事件驱动。
 - 所有浮层（Popover、模型选择器、权限模式、设置下拉、思考档位菜单等）统一使用：
   - `initial: { opacity: 0, scale: 0.96 }`
   - `animate: { opacity: 1, scale: 1 }`
@@ -180,7 +180,7 @@
 - 所有界面颜色必须通过 `src/styles/tokens.css` 变量管理；字体、对比度、开关颜色与阴影均不得散落硬编码色值。
 - 所有浮层动效参数统一维护在 `src/lib/motion.ts`，不允许各组件自行定义不同的弹出曲线。
 - 设置偏好与阿里云提供方配置仅保存在本机；API Key 只能进入本地引擎凭据存储，不得写入前端 localStorage。
-- Provider 连通性测试必须由本地 OpenCode 发起真实模型请求，并在界面明确提示可能产生 token 消耗。
+- Provider 连通性测试由 Z Engine 发起。有模型 ID 时测试模型回复，并提示可能产生 Token 用量。也可通过端点的模型列表接口检查连通性。
 - Electron 封装必须保留顶部拖拽区和 `trafficLightPosition` 空间；原生菜单、菜单栏图标与窗口标题统一使用 `Z code`。
 - 所有界面静态文案必须来自 `src/i18n/translations.ts`，不得在组件中散落中英文字符串；翻译键在 zh-CN 与 en 中必须一一对应。
 - 应用图标、菜单栏图标与 favicon 必须由 `brand/dino-pixels.json` 的同一点阵生成，禁止另绘或修改像素图案。
@@ -196,30 +196,11 @@
 - 禁止渐变、描边柔和化、模糊或 AI 生成的曲线；SVG 必须使用 `<rect>` 并设置 `shape-rendering="crispEdges"`。
 - Electron 构建使用 `build/icon.icns`；开发态 Dock 使用 `build/icon.png`；浏览器使用 `public/favicon.svg`；菜单栏使用 Template PNG。
 
-## 10. 本地 OpenCode 引擎集成
+## 10. Z Engine 集成
 
-### 连接与认证
-
-- 当前实测 CLI：`OpenCode v2.4.4`；`opencode serve` 默认端口 `127.0.0.1:4096`。
-- 健康检查使用真实接口 `GET /api/info`，禁止用写死的在线灯代替。
-- 服务使用 Basic Auth：用户名为 `opencode`，密码通过 `OPENCODE_SERVER_PASSWORD` 注入。
-- 开发环境由 Vite `/opencode-api` 代理注入认证并转发 SSE；不得把服务密码打进客户端 bundle。
-- 侧边栏状态灯每 5 秒检测一次；绿灯为已连接，灰灯为未启动，并提供可点击的重新检测入口。
-
-### 真实会话
-
-- 项目 `directory` 必须作为 `POST /api/session` 的 `location.directory`。
-- 消息通过 `POST /api/session/:id/prompt` 发送，订阅 `GET /api/event` 的 SSE 事件渲染。
-- 支持 `session.text.*`、`session.reasoning.*`、`session.tool.*`、`session.execution.*` 与 `permission.*` 事件。
-- AI 思考必须以可折叠卡片呈现；工具调用必须以独立状态卡呈现，展示 input / output / error。
-- Markdown 代码块必须使用低饱和语法高亮，并提供一键复制。
-- 权限审批卡必须出现在消息流内，提供允许、始终允许、拒绝与快捷确认。
-- 四档 UI 权限映射到 OpenCode `agent` 与 session `permissions`，不得只做视觉切换。
-
-### Provider 与配置
-
-- 模型和 Provider 列表必须实时读取 `/api/model` 与 `/api/provider`，优先归类阿里云百炼/Qwen、DeepSeek 与其他 OpenAI 兼容通道。
-- API Key 通过本地 OpenCode integration/credential API 保存，不进入前端缓存。
-- Base URL 与自定义模型写入本机 `~/.config/opencode/opencode.json`，并触发配置重载。浏览器开发模式使用仅限开发环境的桥接；Electron 必须使用主进程 IPC。
-- 发布版/Electron 必须用主进程 IPC 或受保护的本地桥接替代 Vite dev middleware。
-- SSE、工具调用、权限确认与配置写入失败时，必须向用户显示可读的当前语言错误，而非静默失败。
+- Z Engine 随 Electron 主进程启动，侧边栏显示引擎在线状态和版本。
+- `window.zEngine` 提供类型化会话与设置方法。IPC 推送思考、正文、工具、审批、快照及本轮结束事件。
+- AI 思考使用可折叠卡片，工具卡展示输入、输出、错误和红绿 Diff。审批卡保留允许、拒绝与键盘快捷操作。
+- 四档权限由主进程执行。计划模式只读取文件，自动接受编辑模式仍需逐次审批命令。
+- 提供方 Base URL、凭据和模型列表保存在 `~/.zcode/config.json`。连通性测试、拉取模型及保存均独立于项目目录。
+- 本地数据页展示 Token 日志路径与今日用量，支持打开引擎数据目录。会话与快照分别保存在 `sessions/` 和 `checkpoints/`。

@@ -9,6 +9,7 @@ import {
 } from '../lib/motion'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
+import { MotionButton } from './ui/MotionButton'
 
 export function EngineNotice() {
   const { t } = useI18n()
@@ -41,14 +42,14 @@ export function EngineNotice() {
             <p className="min-w-0 flex-1 text-[12.5px] leading-[1.6] text-secondary">
               {error}
             </p>
-            <button
+            <MotionButton
               type="button"
               onClick={dismiss}
               aria-label={t('app.close')}
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
             >
               <X size={11} />
-            </button>
+            </MotionButton>
           </div>
         </motion.div>
       )}

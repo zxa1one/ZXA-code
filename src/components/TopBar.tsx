@@ -11,6 +11,7 @@ import { getSettingsPageLabel } from '../data/settingsNavigation'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
 import { IconButton } from './ui/Controls'
+import { MotionButton } from './ui/MotionButton'
 
 export function TopBar() {
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
@@ -68,15 +69,15 @@ export function TopBar() {
 
       <div className="mx-2.5 h-[18px] w-px bg-line" />
 
-      <button
+      <MotionButton
         type="button"
         onClick={newChat}
         title={t('topbar.newChatTitle')}
-        className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-all duration-150 hover:bg-hover hover:text-primary active:scale-[0.98]"
+        className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors duration-150 hover:bg-hover hover:text-primary"
       >
         <SquarePen size={15} strokeWidth={1.8} />
         <span className="hidden sm:inline">{t('topbar.new')}</span>
-      </button>
+      </MotionButton>
 
       <div className="ml-auto flex min-w-0 items-center gap-3 pl-5">
         <div className="flex min-w-0 items-center gap-1.5 text-[13px]">

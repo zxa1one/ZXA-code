@@ -1,0 +1,248 @@
+import path from 'node:path'
+import { finished } from 'node:stream/promises'
+import type { ToolSchema } from '../core/provider.js'
+import { headTail } from '../core/context.js'
+import { EngineError } from '../core/errors.js'
+import { dangerousCommand, permissionFor, readOnlyTools } from '../core/permissions.js'
+import type { ApprovalGate, ToolName } from '../core/permissions.js'
+import type { CommandCompletion, PendingPermission, PermissionMode, ToolActivity } from '../contracts.js'
+import type { Hooks } from '../ecosystem/hooks.js'
+import type { Skills } from '../ecosystem/skills.js'
+import type { SkillSelection } from '../ecosystem/types.js'
+import type { Checkpoints } from '../safety/checkpoint.js'
+import { serialQueue } from '../storage/files.js'
+import type { CommandLogs } from '../storage/command-logs.js'
+import { diffStatistics, editText, unifiedDiff } from './edit_file.js'
+import { listDir, readFileLines, searchText } from './read.js'
+import { runCommand } from './run_command.js'
+import { decodeText, inside, MAX_EDIT_BYTES, readState, resolveTarget } from './workspace.js'
+
+const filePath = { type: 'string', description: 'Absolute or workspace-relative path inside the project.' }
+const text = { type: 'string' }
+const integer = { type: 'integer' }
+const schemas: Record<ToolName, ToolSchema['function']> = {
+  list_dir: {
+    name: 'list_dir', description: 'List a directory tree. Common generated and Git directories are skipped.',
+    parameters: { type: 'object', properties: { path: filePath, depth: integer }, additionalProperties: false },
+  },
+  read_file: {
+    name: 'read_file', description: 'Read up to 400 numbered lines of a UTF-8 file. Line numbers are inclusive and start at 1.',
+    parameters: { type: 'object', properties: { path: filePath, start_line: integer, end_line: integer }, required: ['path'], additionalProperties: false },
+  },
+  search_text: {
+    name: 'search_text', description: 'Search UTF-8 text in the project for a literal string or JavaScript regular expression.',
+    parameters: { type: 'object', properties: { path: filePath, query: text, regex: { type: 'boolean' }, max_results: integer }, required: ['query'], additionalProperties: false },
+  },
+  read_skill: {
+    name: 'read_skill', description: 'Load an enabled skill’s full SKILL.md and reference paths. To read a listed reference, provide its skill-relative path.',
+    parameters: { type: 'object', properties: { name: text, path: text }, required: ['name'], additionalProperties: false },
+  },
+  write_file: {
+    name: 'write_file', description: 'Write a complete UTF-8 file, creating parent directories. Prefer edit_file for targeted changes.',
+    parameters: { type: 'object', properties: { path: filePath, content: text }, required: ['path', 'content'], additionalProperties: false },
+  },
+  edit_file: {
+    name: 'edit_file', description: 'Replace a unique snippet. Read the file first, include enough exact surrounding lines, and keep the original indentation.',
+    parameters: { type: 'object', properties: { path: filePath, old_text: text, new_text: text }, required: ['path', 'old_text', 'new_text'], additionalProperties: false },
+  },
+  run_command: {
+    name: 'run_command', description: 'Run a shell command in the project. Defaults to a 60-second timeout. Use it to verify work. Make source edits with file tools.',
+    parameters: { type: 'object', properties: { command: text, timeout_seconds: integer }, required: ['command'], additionalProperties: false },
+  },
+}
+
+export function toolDefinitions(mode: PermissionMode, skillsAvailable = false): ToolSchema[] {
+  const definitions = mode === 'plan'
+    ? [...readOnlyTools, ...(skillsAvailable ? ['read_skill' as const] : [])].map((name) => schemas[name])
+    : Object.values(schemas).filter(({ name }) => name !== 'read_skill' || skillsAvailable)
+  return definitions.map((definition) => ({ type: 'function', function: definition }))
+}
+
+export const mutateWorkspace = serialQueue()
+
+export function toolActivity(name: string, input: Record<string, unknown>, root: string): ToolActivity | undefined {
+  const target = typeof input.path === 'string' ? input.path : '.'
+  const absolute = path.resolve(root, target)
+  const relative = inside(root, absolute) ? path.relative(root, absolute) || '.' : target
+  switch (name) {
+    case 'list_dir': return { category: 'explore', kind: 'list', targetPath: relative }
+    case 'read_file': return { category: 'explore', kind: 'read', targetPath: relative }
+    case 'search_text': return { category: 'explore', kind: 'search', targetPath: relative, query: typeof input.query === 'string' ? input.query : undefined }
+    case 'edit_file':
+    case 'write_file': return { category: 'edit', filePath: relative }
+    case 'run_command': return { category: 'command', command: typeof input.command === 'string' ? input.command : '', cwd: root }
+  }
+}
+
+interface ToolContext {
+  root: string
+  engineDirectory: string
+  sessionId: string
+  turnId: string
+  partId: string
+  signal: AbortSignal
+  mode: PermissionMode
+  checkpoints: Checkpoints
+  commandLogs: CommandLogs
+  approvals: ApprovalGate
+  hooks: Hooks
+  skills: Skills
+  selectedSkills?: SkillSelection[]
+  onApproval: (request: PendingPermission) => void
+  onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void
+  onCheckpoint: () => void
+  onCommandComplete: (result: (CommandCompletion & { logAvailable: boolean }) | undefined) => void
+}
+
+interface ToolResult {
+  output: string
+  diff?: string
+  error?: string
+  activity?: ToolActivity
+}
+
+function string(input: Record<string, unknown>, key: string, fallback?: string) {
+  const value = input[key] ?? fallback
+  if (typeof value !== 'string') throw new Error(`Tool parameter "${key}" must be a string.`)
+  return value
+}
+
+function boundedInteger(value: unknown, fallback: number, min: number, max: number) {
+  if (value === undefined) return fallback
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new Error('Expected an integer tool parameter.')
+  return Math.max(min, Math.min(value, max))
+}
+
+function assertEditableTarget(directory: string, file: string) {
+  const normalize = (location: string) => process.platform === 'darwin' ? location.normalize('NFC').toLowerCase() : location
+  // Editing locked engine configuration could otherwise start an MCP server or
+  // change lifecycle hooks when the workspace contains the user data directory.
+  if (inside(normalize(directory), normalize(file))) throw new EngineError(
+    'engine-data-boundary',
+    '请通过设置管理全局引擎配置。文件工具不能修改 Z Engine 的数据目录。',
+    'Manage global engine configuration in Settings. File tools cannot modify the Z Engine data directory.',
+  )
+}
+
+export async function executeTool(tool: string, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
+  const { signal, root } = context
+  signal.throwIfAborted()
+  if (!Object.hasOwn(schemas, tool)) throw new Error(`Unknown tool: ${tool}`)
+  const name = tool as ToolName
+  const command = name === 'run_command' ? string(input, 'command') : ''
+  const decision = permissionFor(context.mode, name, command)
+  if (decision === 'deny') {
+    throw new Error(name === 'run_command' && dangerousCommand(command)
+      ? 'Blocked by the destructive system command rule.' : `Permission mode ${context.mode} blocks ${name}.`)
+  }
+
+  const approve = async (resources: string[], diff?: string) => {
+    if (decision !== 'ask') return
+    const allowed = await context.approvals.wait({
+      sessionID: context.sessionId,
+      action: name,
+      resources,
+      diff: diff ? headTail(diff, 48_000) : undefined,
+    }, signal, context.onApproval)
+    if (!allowed) throw new Error('The user rejected the operation. Do not retry it without their direction.')
+    signal.throwIfAborted()
+  }
+
+  switch (name) {
+    case 'list_dir':
+      return { output: await listDir(root, string(input, 'path', '.'), boundedInteger(input.depth, 2, 1, 5), signal) }
+    case 'read_file': {
+      const start = boundedInteger(input.start_line, 1, 1, Number.MAX_SAFE_INTEGER - 400)
+      const end = boundedInteger(input.end_line, start + 399, start, start + 399)
+      const file = await resolveTarget(root, string(input, 'path'))
+      const targetPath = path.relative(root, file)
+      return {
+        output: await readFileLines(root, targetPath, start, end, signal),
+        activity: { category: 'explore', kind: 'read', targetPath },
+      }
+    }
+    case 'search_text': {
+      const query = string(input, 'query')
+      if (!query || query.length > 2000) throw new Error('Search query must contain between 1 and 2000 characters.')
+      return { output: await searchText({
+        root, directory: string(input, 'path', '.'), query, regex: input.regex === true,
+        limit: boundedInteger(input.max_results, 50, 1, 150),
+      }, signal) }
+    }
+    case 'read_skill':
+      return { output: await context.skills.readByName(
+        string(input, 'name'), root, input.path === undefined ? undefined : string(input, 'path'), context.selectedSkills,
+      ) }
+    case 'run_command': {
+      if (!command.trim() || command.length > 24_000) throw new Error('Command is empty or exceeds 24,000 characters.')
+      await approve([command])
+      await resolveTarget(root, '.')
+      const timeoutMs = boundedInteger(input.timeout_seconds, 60, 1, 600) * 1000
+      const pre = await context.hooks.run('pre_command', { ...context, command })
+      if (pre.blocked) return { output: '', error: pre.blocked }
+      signal.throwIfAborted()
+      const capture = await context.commandLogs.capture(context.sessionId, context.turnId, context.partId).catch(() => undefined)
+      const captureDone = capture && finished(capture, { cleanup: true }).then(() => true, () => false)
+      let completion: CommandCompletion | undefined
+      try {
+        return await runCommand(command, root, signal, context.onOutput, timeoutMs, {
+          capture,
+          onComplete: (result) => { completion = result },
+        })
+      } finally {
+        capture?.end()
+        const logAvailable = Boolean(await captureDone)
+        context.onCommandComplete(completion ? { ...completion, logAvailable } : undefined)
+      }
+    }
+    case 'write_file':
+    case 'edit_file': {
+      const requested = string(input, 'path')
+      const file = await resolveTarget(root, requested, name === 'write_file')
+      assertEditableTarget(context.engineDirectory, file)
+      const relative = path.relative(root, file)
+      const before = await readState(file)
+      const original = before ? decodeText(before.bytes) : null
+      let updated: string
+      let diff: string
+      if (name === 'edit_file') {
+        if (original === null) throw new Error(`File not found: ${relative}`)
+        const edit = editText(relative, original, string(input, 'old_text'), string(input, 'new_text'))
+        updated = edit.updated
+        diff = edit.diff
+      } else {
+        updated = string(input, 'content')
+        if (Buffer.byteLength(updated) > MAX_EDIT_BYTES) throw new Error('Updated file exceeds the 4 MiB limit.')
+        diff = unifiedDiff(relative, original, updated)
+      }
+      if (Buffer.byteLength(updated) > MAX_EDIT_BYTES) throw new Error('Updated file exceeds the 4 MiB limit.')
+      if (updated === original) return {
+        output: `No changes to ${relative}.`,
+        activity: { category: 'edit', filePath: relative, additions: 0, deletions: 0 },
+      }
+      await approve([relative], diff)
+      await mutateWorkspace(async () => {
+        signal.throwIfAborted()
+        const target = await resolveTarget(root, requested, true)
+        if (target !== file) throw new Error(`Target path changed while preparing the edit: ${relative}`)
+        const state = await readState(target)
+        if (state?.mode !== before?.mode || (state && before && !state.bytes.equals(before.bytes))) {
+          throw new Error(`File changed while preparing the edit: ${relative}. Read it again before retrying.`)
+        }
+        await context.checkpoints.write(
+          context.sessionId, context.turnId, root, file, before, Buffer.from(updated), signal, context.onCheckpoint,
+        )
+        const post = await context.hooks.run('post_edit', { ...context, file })
+        if (post.ran) {
+          const after = await context.checkpoints.refreshAfterHook(context.sessionId, context.turnId, root, file)
+          diff = unifiedDiff(relative, original, after ? decodeText(after.bytes) : null)
+        }
+      })
+      return {
+        output: `Updated ${relative}.\n${headTail(diff)}`,
+        activity: { category: 'edit', filePath: relative, ...diffStatistics(diff) },
+        diff,
+      }
+    }
+  }
+}

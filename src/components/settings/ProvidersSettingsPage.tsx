@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence, motion } from 'framer-motion'
 import type { LucideIcon } from 'lucide-react'
 import {
-  Check,
   CheckCircle2,
-  ChevronDown,
   Cloud,
   Cpu,
   Eye,
@@ -13,6 +13,7 @@ import {
   Plug,
   Plus,
   Save,
+  Settings2,
   ShieldCheck,
   Waves,
   Wifi,
@@ -22,455 +23,800 @@ import {
 import { aliyunBaseUrlPresets } from '../../data/uiConfig'
 import type { MessageKey } from '../../i18n/translations'
 import { useI18n } from '../../i18n/useI18n'
-import {
-  ALIYUN_INTEGRATION_ID,
-  ALIYUN_PROVIDER_ID,
-  EngineApiError,
-  localConfigApi,
-  opencodeApi,
-  probeAliyunModel,
-} from '../../services/opencode'
 import { cn } from '../../lib/cn'
+import { cardMotion } from '../../lib/motion'
+import { ALIYUN_PROVIDER_ID, engineErrorMessage, getEngine, localConfigApi } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
-import type { AliyunProviderConfig } from '../../types'
-import { Popover } from '../ui/Popover'
-import { SettingsCard, SettingsPageHeader } from './SettingsUI'
+import { Switch } from '../ui/Controls'
+import { SettingsPageHeader } from './SettingsUI'
+import { MotionButton } from '../ui/MotionButton'
 
 type ActionState =
   | { kind: 'idle' }
-  | { kind: 'saving' }
-  | { kind: 'testing' }
+  | { kind: 'working'; message: string }
   | { kind: 'success'; message: string }
   | { kind: 'error'; message: string }
 
-function getEffectiveBaseUrl(draft: AliyunProviderConfig) {
-  if (draft.baseUrlMode === 'custom') return draft.customBaseUrl.trim()
-  return aliyunBaseUrlPresets[draft.baseUrlMode]
+type PresetId = 'bailian' | 'coding' | 'intl' | 'custom' | 'deepseek'
+
+interface ProviderConfigRecord {
+  name?: string
+  hasApiKey?: boolean
+  settings?: { baseURL?: string }
+  models?: Record<string, { modelID?: string; name?: string }>
 }
 
-function isValidBaseUrl(value: string) {
-  return /^https?:\/\/[^\s]+$/i.test(value)
-}
-
-function modelDisplayName(modelId: string) {
-  return modelId
-    .split(/[-_/]/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ')
-}
-
-function EndpointProviderCard({
-  providerID,
-  integrationID,
-  titleKey,
-  descriptionKey,
-  defaultBaseUrl,
-  defaultModels,
-  packageName,
-  icon: Icon,
-}: {
+interface ProviderEditorDraft {
   providerID: string
-  integrationID: string
-  titleKey: MessageKey
-  descriptionKey: MessageKey
-  defaultBaseUrl: string
-  defaultModels: string
-  packageName?: string
+  name: string
+  config?: ProviderConfigRecord
+  preset: PresetId
+  baseUrl: string
+  modelIds: string[]
+  isNew: boolean
+}
+
+const codingPlanBaseUrl = 'https://coding.dashscope.aliyuncs.com/v1'
+
+const presetDefinitions: Array<{
+  id: PresetId
+  labelKey: MessageKey
+  baseUrl: string
+}> = [
+  {
+    id: 'bailian',
+    labelKey: 'settings.providers.preset.bailian',
+    baseUrl: aliyunBaseUrlPresets.cn,
+  },
+  {
+    id: 'coding',
+    labelKey: 'settings.providers.preset.coding',
+    baseUrl: codingPlanBaseUrl,
+  },
+  {
+    id: 'intl',
+    labelKey: 'settings.providers.preset.intl',
+    baseUrl: aliyunBaseUrlPresets.intl,
+  },
+  {
+    id: 'custom',
+    labelKey: 'settings.providers.preset.custom',
+    baseUrl: '',
+  },
+]
+
+function presetForBaseUrl(baseUrl: string): PresetId {
+  const normalized = baseUrl.trim().replace(/\/+$/, '')
+  if (!normalized) return 'custom'
+  if (normalized === aliyunBaseUrlPresets.cn) return 'bailian'
+  if (normalized === codingPlanBaseUrl) return 'coding'
+  if (normalized === aliyunBaseUrlPresets.intl) return 'intl'
+  return 'custom'
+}
+
+function modelIdsFromConfig(config: ProviderConfigRecord | undefined) {
+  if (!config?.models || typeof config.models !== 'object') return []
+  const ids = new Set<string>()
+  for (const [key, value] of Object.entries(config.models)) {
+    if (key.trim()) ids.add(key.trim())
+    if (value && typeof value === 'object' && typeof value.modelID === 'string') {
+      ids.add(value.modelID.trim())
+    }
+  }
+  return [...ids].filter(Boolean)
+}
+
+function providerDisplayName(id: string, config: ProviderConfigRecord | undefined) {
+  if (config?.name?.trim()) return config.name.trim()
+  if (id === ALIYUN_PROVIDER_ID) return 'OpenAI Compatible'
+  if (id === 'deepseek') return 'DeepSeek'
+  return id
+}
+
+function ProviderStatusDot({
+  configured,
+  online,
+  enabled,
+}: {
+  configured: boolean
+  online: boolean
+  enabled: boolean
+}) {
+  return (
+    <span
+      className={cn(
+        'h-[6px] w-[6px] shrink-0 rounded-full',
+        !enabled
+          ? 'bg-faint'
+          : online && configured
+            ? 'bg-online shadow-[0_0_0_3px_var(--status-online-soft)]'
+            : configured
+              ? 'bg-warning'
+              : 'bg-placeholder',
+      )}
+    />
+  )
+}
+
+function ProviderCard({
+  icon: Icon,
+  title,
+  description,
+  configured,
+  online,
+  enabled,
+  modelCount,
+  onToggle,
+  onConfigure,
+}: {
   icon: LucideIcon
+  title: string
+  description: string
+  configured: boolean
+  online: boolean
+  enabled: boolean
+  modelCount: number
+  onToggle: () => void
+  onConfigure: () => void
 }) {
   const { t } = useI18n()
-  const selectedProject = useAppStore((state) =>
-    state.projects.find((project) => project.id === state.selectedProjectId),
+  const reducedMotion = useAppStore(
+    (state) => state.preferences.motionPreference === 'reduced',
   )
-  const refreshModels = useAppStore((state) => state.refreshModels)
-  const [apiKey, setApiKey] = useState('')
-  const [baseUrl, setBaseUrl] = useState(defaultBaseUrl)
-  const [models, setModels] = useState(defaultModels)
-  const [state, setState] = useState<ActionState>({ kind: 'idle' })
+  return (
+    <motion.div
+      role="button"
+      tabIndex={0}
+      onClick={onConfigure}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          onConfigure()
+        }
+      }}
+      whileHover={reducedMotion ? undefined : cardMotion.whileHover}
+      whileTap={reducedMotion ? undefined : cardMotion.whileTap}
+      transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+      className={cn(
+        'group flex min-h-[150px] cursor-pointer flex-col rounded-[var(--radius-card)] border border-line-strong bg-surface p-4 text-left transition-colors hover:border-line-focus',
+        !enabled && 'opacity-75',
+      )}
+    >
+      <div className="flex items-start gap-3">
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-line-strong bg-elevated text-secondary">
+          <Icon size={16} strokeWidth={1.7} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <h3 className="truncate text-[14px] font-semibold text-primary">{title}</h3>
+            <ProviderStatusDot configured={configured} online={online} enabled={enabled} />
+          </div>
+          <p className="mt-1 line-clamp-2 text-[12.5px] leading-5 text-muted-fg">{description}</p>
+        </div>
+        <div
+          onClick={(event) => event.stopPropagation()}
+          onKeyDown={(event) => event.stopPropagation()}
+        >
+          <Switch
+            checked={enabled}
+            onChange={onToggle}
+            label={t(
+              enabled
+                ? 'settings.providers.pauseProvider'
+                : 'settings.providers.enableProvider',
+              { name: title },
+            )}
+          />
+        </div>
+      </div>
 
-  const save = async () => {
-    if (!/^https?:\/\//i.test(baseUrl.trim())) {
-      setState({ kind: 'error', message: t('settings.providers.invalidBaseUrl') })
-      return
+      <div className="mt-auto flex items-end justify-between gap-3 pt-4">
+        <span className="font-mono text-[12px] text-muted-fg">
+          {t('settings.providers.modelsEnabled', { count: modelCount })}
+        </span>
+        <span className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-elevated px-2.5 text-[12px] text-secondary transition-colors group-hover:bg-hover group-hover:text-primary">
+          <Settings2 size={12} strokeWidth={1.8} />
+          {t('settings.providers.configure')}
+        </span>
+      </div>
+    </motion.div>
+  )
+}
+
+function AddProviderCard({ onClick }: { onClick: () => void }) {
+  const { t } = useI18n()
+  const reducedMotion = useAppStore(
+    (state) => state.preferences.motionPreference === 'reduced',
+  )
+  return (
+    <motion.button
+      type="button"
+      onClick={onClick}
+      whileHover={reducedMotion ? undefined : cardMotion.whileHover}
+      whileTap={reducedMotion ? undefined : cardMotion.whileTap}
+      transition={{ type: 'spring', stiffness: 520, damping: 28 }}
+      className="flex min-h-[150px] flex-col items-center justify-center gap-2 rounded-[var(--radius-card)] border border-dashed border-line-muted bg-transparent p-4 text-muted-fg transition-colors hover:border-line-focus hover:bg-surface hover:text-primary"
+    >
+      <span className="flex h-9 w-9 items-center justify-center rounded-full border border-dashed border-line-muted">
+        <Plus size={16} strokeWidth={1.8} />
+      </span>
+      <span className="text-[13px] font-medium">{t('settings.providers.addCustomTitle')}</span>
+      <span className="text-[12px] text-faint">{t('settings.providers.addCustomDescription')}</span>
+    </motion.button>
+  )
+}
+
+function ProviderEditorModal({
+  draft,
+  onClose,
+  onSaved,
+}: {
+  draft: ProviderEditorDraft | null
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const { language, t } = useI18n()
+  const models = useAppStore((state) => state.models)
+  const refreshModels = useAppStore((state) => state.refreshModels)
+  const [name, setName] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [apiKey, setApiKey] = useState('')
+  const [showApiKey, setShowApiKey] = useState(false)
+  const [modelIds, setModelIds] = useState<string[]>([])
+  const [newModelId, setNewModelId] = useState('')
+  const [preset, setPreset] = useState<PresetId>('custom')
+  const [action, setAction] = useState<ActionState>({ kind: 'idle' })
+
+  useEffect(() => {
+    if (!draft) return
+    setName(draft.name)
+    setBaseUrl(draft.baseUrl)
+    setApiKey('')
+    setShowApiKey(false)
+    setModelIds(draft.modelIds)
+    setNewModelId('')
+    setPreset(draft.preset)
+    setAction({ kind: 'idle' })
+  }, [draft])
+
+  useEffect(() => {
+    if (!draft) return
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose()
     }
-    setState({ kind: 'saving' })
-    try {
-      if (apiKey.trim()) {
-        await opencodeApi.connectIntegrationKey(
-          integrationID,
-          apiKey.trim(),
-          t(titleKey),
-        )
-      }
-      const modelIds = [...new Set(models.split(/[\n,]+/).map((id) => id.trim()).filter(Boolean))]
-      const providerPatch = {
-        name: t(titleKey),
-        ...(packageName ? { package: packageName, integrationID } : {}),
-        settings: { baseURL: baseUrl.trim().replace(/\/+$/, '') },
-        ...(modelIds.length
-          ? {
-              models: Object.fromEntries(
-                modelIds.map((modelId) => [
-                  modelId,
-                  { name: modelDisplayName(modelId), modelID: modelId },
-                ]),
-              ),
-            }
-          : {}),
-      }
-      await localConfigApi.update({ providers: { [providerID]: providerPatch } })
-      await opencodeApi.reloadConfig()
-      if (selectedProject) await refreshModels(selectedProject.path)
-      setApiKey('')
-      setState({ kind: 'success', message: t('settings.providers.providerSaved') })
-    } catch (error) {
-      setState({
-        kind: 'error',
-        message:
-          error instanceof EngineApiError || error instanceof Error
-            ? error.message
-            : t('settings.providers.saveError'),
-      })
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [draft, onClose])
+
+  const availableModels = useMemo(() => {
+    if (!draft) return 0
+    return models.filter((model) => model.providerID === draft.providerID).length
+  }, [draft, models])
+
+  const addModel = () => {
+    const id = newModelId.trim()
+    if (!id) return
+    setModelIds((current) => (current.includes(id) ? current : [...current, id]))
+    setNewModelId('')
+  }
+
+  const applyPreset = (next: PresetId) => {
+    setPreset(next)
+    const definition = presetDefinitions.find((item) => item.id === next)
+    if (!definition) return
+    if (definition.baseUrl) setBaseUrl(definition.baseUrl)
+    if (openAiCompatible) {
+      setName(
+        next === 'custom'
+          ? t('settings.providers.preset.custom')
+          : t(definition.labelKey),
+      )
     }
   }
 
-  const test = async () => {
-    if (!window.zcode?.providers?.test) {
-      setState({ kind: 'error', message: t('settings.mcp.unavailable') })
+  const endpointRequest = async (mode: 'test' | 'fetch') => {
+    if (!baseUrl.trim() || !/^https?:\/\//i.test(baseUrl.trim())) {
+      setAction({ kind: 'error', message: t('settings.providers.invalidBaseUrl') })
       return
     }
-    setState({ kind: 'testing' })
+    if (!window.zEngine) {
+      setAction({ kind: 'error', message: t('settings.mcp.unavailable') })
+      return
+    }
+    setAction({
+      kind: 'working',
+      message:
+        mode === 'fetch'
+          ? t('settings.providers.fetchingModels')
+          : t('settings.providers.testing'),
+    })
     try {
-      const result = await window.zcode.providers.test({
+      const result = await getEngine().providers.probe({
+        mode: mode === 'fetch' ? 'models' : 'test',
+        providerId: draft?.providerID,
+        model: modelIds[0] ?? (newModelId.trim() || undefined),
+        language,
         baseUrl: baseUrl.trim(),
         apiKey: apiKey.trim() || undefined,
       })
-      setState({
+      if (mode === 'fetch') {
+        if (!result.ok) {
+          setAction({
+            kind: 'error',
+            message: result.message || t('settings.providers.endpointFailed', { status: result.status }),
+          })
+          return
+        }
+        if (result.models.length === 0) {
+          setAction({ kind: 'error', message: t('settings.providers.fetchUnsupported') })
+          return
+        }
+        setModelIds((current) => [...new Set([...current, ...result.models])])
+        setAction({
+          kind: 'success',
+          message: t('settings.providers.fetchSuccess', { count: result.models.length }),
+        })
+        return
+      }
+      setAction({
         kind: result.ok ? 'success' : 'error',
         message: result.ok
-          ? t('settings.providers.endpointOk', { status: result.status })
-          : t('settings.providers.endpointFailed', { status: result.status }),
+          ? result.models.length > 0
+            ? t('settings.providers.testSuccessMany', { count: result.models.length })
+            : modelIds[0] || newModelId.trim()
+              ? t('settings.providers.testSuccess', { model: modelIds[0] ?? newModelId.trim() })
+              : t('settings.providers.endpointOk', { status: result.status })
+          : result.message || t('settings.providers.endpointFailed', { status: result.status }),
       })
     } catch (error) {
-      setState({
+      setAction({
         kind: 'error',
-        message: error instanceof Error ? error.message : t('settings.providers.testError'),
+        message:
+          engineErrorMessage(error),
       })
     }
   }
 
-  return (
-    <SettingsCard icon={Icon} title={t(titleKey)} description={t(descriptionKey)}>
-      <div className="space-y-4 p-4">
-        <div>
-          <label className="mb-1.5 block text-[13px] font-medium text-secondary">
-            API Key
-          </label>
-          <div className="flex h-10 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 focus-within:border-line-focus">
-            <KeyRound size={14} className="shrink-0 text-muted-fg" />
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(event) => setApiKey(event.target.value)}
-              placeholder="sk-..."
-              autoComplete="off"
-              spellCheck={false}
-              className="min-w-0 flex-1 bg-transparent font-mono text-[13px] text-primary outline-none placeholder:font-sans placeholder:text-placeholder"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="mb-1.5 block text-[13px] font-medium text-secondary">
-            {t('settings.providers.baseUrlLabel')}
-          </label>
-          <input
-            value={baseUrl}
-            onChange={(event) => setBaseUrl(event.target.value)}
-            spellCheck={false}
-            className="h-10 w-full rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 font-mono text-[12.5px] text-primary outline-none placeholder:text-placeholder focus:border-line-focus"
-          />
-        </div>
-        <div>
-          <label className="mb-1.5 block text-[13px] font-medium text-secondary">
-            {t('settings.providers.modelsLabel')}
-          </label>
-          <input
-            value={models}
-            onChange={(event) => setModels(event.target.value)}
-            placeholder={t('settings.providers.modelsPlaceholder')}
-            spellCheck={false}
-            className="h-10 w-full rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 font-mono text-[12.5px] text-primary outline-none placeholder:font-sans placeholder:text-placeholder focus:border-line-focus"
-          />
-        </div>
-        <div className="flex items-center justify-between gap-3 border-t border-line pt-3.5">
-          <span
-            className={cn(
-              'min-w-0 truncate text-[12.5px]',
-              state.kind === 'success' ? 'text-online' : 'text-muted-fg',
-            )}
-          >
-            {state.kind === 'saving'
-              ? t('settings.providers.syncing')
-              : state.kind === 'testing'
-                ? t('settings.providers.testing')
-                : state.kind === 'success' || state.kind === 'error'
-                  ? state.message
-                  : t('settings.providers.endpointIdle')}
-          </span>
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void test()}
-              disabled={state.kind === 'saving' || state.kind === 'testing'}
-              className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
+  const save = async () => {
+    if (!draft) return
+    if (!name.trim()) {
+      setAction({ kind: 'error', message: t('settings.providers.nameRequired') })
+      return
+    }
+    if (!/^https?:\/\//i.test(baseUrl.trim())) {
+      setAction({ kind: 'error', message: t('settings.providers.invalidBaseUrl') })
+      return
+    }
+    setAction({ kind: 'working', message: t('settings.providers.syncing') })
+    try {
+      const normalizedModels = [...new Set([...modelIds, newModelId].map((id) => id.trim()).filter(Boolean))]
+      const providerPatch = {
+        name: name.trim(),
+        settings: { baseURL: baseUrl.trim().replace(/\/+$/, '') },
+        ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+        models: Object.fromEntries(normalizedModels.map((modelID) => [
+          modelID, { ...draft.config?.models?.[modelID], modelID, name: draft.config?.models?.[modelID]?.name ?? modelID },
+        ])),
+      }
+      await localConfigApi.update({ providers: { [draft.providerID]: providerPatch } })
+      await refreshModels().catch(() => undefined)
+      setApiKey('')
+      setAction({ kind: 'success', message: t('settings.providers.saved') })
+      onSaved()
+      window.setTimeout(onClose, 260)
+    } catch (error) {
+      setAction({
+        kind: 'error',
+        message: engineErrorMessage(error),
+      })
+    }
+  }
+
+  const openAiCompatible = draft ? draft.providerID !== 'deepseek' : false
+  const isWorking = action.kind === 'working'
+
+  return typeof document === 'undefined'
+    ? null
+    : createPortal(
+        <AnimatePresence>
+          {draft && (
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.14 }}
+              className="fixed inset-0 z-[94] flex items-center justify-center bg-scrim px-4 py-6 backdrop-blur-[2px]"
+              onMouseDown={(event) => {
+                if (event.target === event.currentTarget) onClose()
+              }}
             >
-              <Wifi size={12.5} strokeWidth={1.8} />
-              {t('settings.providers.testProvider')}
-            </button>
-            <button
-              type="button"
-              onClick={() => void save()}
-              disabled={state.kind === 'saving' || state.kind === 'testing'}
-              className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-primary px-3 text-[12.5px] font-medium text-canvas disabled:opacity-50"
-            >
-              {state.kind === 'saving' ? (
-                <LoaderCircle size={12.5} className="animate-spin" />
-              ) : (
-                <Save size={12.5} strokeWidth={1.9} />
-              )}
-              {t('settings.providers.saveProvider')}
-            </button>
-          </div>
-        </div>
-      </div>
-    </SettingsCard>
-  )
+              <motion.div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="provider-editor-title"
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.99 }}
+                transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                className="flex max-h-[min(760px,calc(100vh-48px))] w-full max-w-[610px] flex-col overflow-hidden rounded-[var(--radius-card)] border border-line-strong bg-elevated shadow-[var(--shadow-popover)]"
+              >
+                <div className="flex items-start gap-3 border-b border-line px-4 py-4">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-line-strong bg-surface text-secondary">
+                    <Plug size={15} strokeWidth={1.8} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <h2
+                      id="provider-editor-title"
+                      className="truncate text-[15px] font-semibold text-primary"
+                    >
+                      {draft.isNew
+                        ? t('settings.providers.addCustomTitle')
+                        : `${t('settings.providers.configure')} · ${draft.name}`}
+                    </h2>
+                    <p className="mt-1 text-[12.5px] leading-5 text-muted-fg">
+                      {openAiCompatible
+                        ? t('settings.providers.editorCompatDescription')
+                        : t('settings.providers.deepseekDescription')}
+                    </p>
+                  </div>
+                  <MotionButton
+                    type="button"
+                    onClick={onClose}
+                    aria-label={t('app.close')}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
+                  >
+                    <X size={14} />
+                  </MotionButton>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+                  {openAiCompatible && (
+                    <div className="mb-4">
+                      <span className="mb-1.5 block text-[12.5px] font-medium text-secondary">
+                        {t('settings.providers.quickPresets')}
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {presetDefinitions.map((definition) => (
+                          <MotionButton
+                            key={definition.id}
+                            type="button"
+                            onClick={() => applyPreset(definition.id)}
+                            className={cn(
+                              'flex h-7 items-center rounded-full border px-2.5 text-[12px] transition-colors',
+                              preset === definition.id
+                                ? 'border-line-focus bg-[var(--accent-soft)] text-primary'
+                                : 'border-line bg-surface text-secondary hover:bg-hover hover:text-primary',
+                            )}
+                          >
+                            {t(definition.labelKey)}
+                          </MotionButton>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="space-y-3.5">
+                    <label className="block">
+                      <span className="mb-1.5 block text-[12.5px] font-medium text-secondary">
+                        {t('settings.providers.providerName')}
+                      </span>
+                      <input
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        spellCheck={false}
+                        className="h-9 w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-[13px] text-primary outline-none transition-colors focus:border-line-focus"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1.5 flex items-center justify-between text-[12.5px] font-medium text-secondary">
+                        {t('settings.providers.baseUrlLabel')}
+                        <span className="flex items-center gap-1 text-[11.5px] font-normal text-muted-fg">
+                          <ShieldCheck size={10} strokeWidth={1.8} />
+                          {t('settings.providers.credentialLabel')}
+                        </span>
+                      </span>
+                      <input
+                        value={baseUrl}
+                        onChange={(event) => {
+                          setBaseUrl(event.target.value)
+                          setPreset(presetForBaseUrl(event.target.value))
+                        }}
+                        placeholder="https://api.example.com/v1"
+                        spellCheck={false}
+                        className="h-9 w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 font-mono text-[12.5px] text-primary outline-none transition-colors placeholder:text-placeholder focus:border-line-focus"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1.5 block text-[12.5px] font-medium text-secondary">
+                        API Key
+                      </span>
+                      <div className="flex h-9 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-surface px-2.5 focus-within:border-line-focus">
+                        <KeyRound size={12.5} strokeWidth={1.7} className="shrink-0 text-muted-fg" />
+                        <input
+                          type={showApiKey ? 'text' : 'password'}
+                          value={apiKey}
+                          onChange={(event) => setApiKey(event.target.value)}
+                          placeholder={draft.config?.hasApiKey && baseUrl.trim().replace(/\/+$/, '') === draft.baseUrl.replace(/\/+$/, '')
+                            ? t('settings.providers.apiKeyPlaceholderConfigured')
+                            : 'sk-...'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          className="min-w-0 flex-1 bg-transparent font-mono text-[13px] text-primary outline-none placeholder:font-sans placeholder:text-placeholder"
+                        />
+                        <MotionButton
+                          type="button"
+                          onClick={() => setShowApiKey((current) => !current)}
+                          aria-label={t(
+                            showApiKey
+                              ? 'settings.providers.hideApiKey'
+                              : 'settings.providers.showApiKey',
+                          )}
+                          className="flex h-5 w-5 items-center justify-center rounded-[4px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
+                        >
+                          {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
+                        </MotionButton>
+                      </div>
+                      <p className="mt-1.5 flex items-center gap-1 text-[11.5px] text-muted-fg">
+                        <ShieldCheck size={9.5} />
+                        {t('settings.providers.apiKeyNote')}
+                      </p>
+                    </label>
+
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-3">
+                        <span className="text-[12.5px] font-medium text-secondary">
+                          {t('settings.providers.modelsLabel')}
+                        </span>
+                        <MotionButton
+                          type="button"
+                          onClick={() => void endpointRequest('fetch')}
+                          disabled={isWorking}
+                          className="flex h-7 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-surface px-2 text-[11.5px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
+                        >
+                          {action.kind === 'working' && action.message === t('settings.providers.fetchingModels') ? (
+                            <LoaderCircle size={11} className="animate-spin" />
+                          ) : (
+                            <Cloud size={11} strokeWidth={1.8} />
+                          )}
+                          {t('settings.providers.fetchModels')}
+                        </MotionButton>
+                      </div>
+                      <div className="flex gap-2">
+                        <div className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-surface px-2.5 focus-within:border-line-focus">
+                          <Cpu size={12.5} strokeWidth={1.7} className="shrink-0 text-muted-fg" />
+                          <input
+                            value={newModelId}
+                            onChange={(event) => setNewModelId(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                event.preventDefault()
+                                addModel()
+                              }
+                            }}
+                            placeholder={t('settings.providers.modelPlaceholder')}
+                            spellCheck={false}
+                            className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] text-primary outline-none placeholder:text-placeholder"
+                          />
+                        </div>
+                        <MotionButton
+                          type="button"
+                          onClick={addModel}
+                          disabled={!newModelId.trim()}
+                          className="flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-2.5 text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+                        >
+                          <Plus size={11} strokeWidth={1.9} />
+                          {t('settings.providers.add')}
+                        </MotionButton>
+                      </div>
+
+                      <div className="mt-2 max-h-[156px] overflow-y-auto rounded-[var(--radius-control)] border border-line bg-muted p-1.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {modelIds.map((modelId) => (
+                            <span
+                              key={modelId}
+                              className="flex h-[26px] items-center gap-1.5 rounded-[5px] border border-line bg-surface pl-2 pr-1 font-mono text-[11.5px] text-secondary"
+                            >
+                              <span className="max-w-[300px] truncate">{modelId}</span>
+                              <MotionButton
+                                type="button"
+                                onClick={() =>
+                                  setModelIds((current) =>
+                                    current.filter((id) => id !== modelId),
+                                  )
+                                }
+                                aria-label={t('settings.providers.removeModel', { id: modelId })}
+                                className="flex h-4 w-4 items-center justify-center rounded-[3px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
+                              >
+                                <X size={9.5} />
+                              </MotionButton>
+                            </span>
+                          ))}
+                          {modelIds.length === 0 && (
+                            <span className="px-1 py-1 text-[11.5px] text-muted-fg">
+                              {t('settings.providers.noModels')}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <p className="mt-1.5 text-[11.5px] leading-4 text-muted-fg">
+                        {t('settings.providers.dynamicModelsHint')}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 border-t border-line bg-muted px-4 py-3">
+                  <div className="min-w-0 flex-1">
+                    {action.kind !== 'idle' && (
+                      <span
+                        className={cn(
+                          'flex items-center gap-1.5 truncate text-[12px]',
+                          action.kind === 'success'
+                            ? 'text-online'
+                            : action.kind === 'error'
+                              ? 'text-warning'
+                              : 'text-muted-fg',
+                        )}
+                      >
+                        {action.kind === 'working' ? (
+                          <LoaderCircle size={11} className="shrink-0 animate-spin" />
+                        ) : action.kind === 'success' ? (
+                          <CheckCircle2 size={11} strokeWidth={1.9} className="shrink-0" />
+                        ) : action.kind === 'error' ? (
+                          <XCircle size={11} strokeWidth={1.9} className="shrink-0" />
+                        ) : null}
+                        <span className="truncate">{action.message}</span>
+                      </span>
+                    )}
+                    {action.kind === 'idle' && (
+                      <span className="text-[11.5px] text-muted-fg">
+                        {t('settings.providers.loadedModelCount', { count: availableModels })}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <MotionButton
+                      type="button"
+                      onClick={() => void endpointRequest('test')}
+                      disabled={isWorking}
+                      className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
+                    >
+                      <Wifi size={12} strokeWidth={1.8} />
+                      {t('settings.providers.test')}
+                    </MotionButton>
+                    <MotionButton
+                      type="button"
+                      onClick={() => void save()}
+                      disabled={isWorking}
+                      className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent-primary px-3 text-[12px] font-medium text-[var(--text-on-accent)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                    >
+                      {action.kind === 'working' ? (
+                        <LoaderCircle size={12} className="animate-spin" />
+                      ) : (
+                        <Save size={12} strokeWidth={1.9} />
+                      )}
+                      {t('settings.providers.save')}
+                    </MotionButton>
+                  </div>
+                </div>
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )
 }
 
 export function ProvidersSettingsPage() {
   const { t } = useI18n()
   const engineStatus = useAppStore((state) => state.engineStatus)
   const models = useAppStore((state) => state.models)
-  const projects = useAppStore((state) => state.projects)
-  const selectedProjectId = useAppStore((state) => state.selectedProjectId)
-  const savedConfig = useAppStore((state) => state.providerConfig)
-  const saveProviderConfig = useAppStore((state) => state.saveProviderConfig)
+  const preferences = useAppStore((state) => state.preferences)
+  const toggleProviderEnabled = useAppStore((state) => state.toggleProviderEnabled)
   const refreshModels = useAppStore((state) => state.refreshModels)
+  const [providers, setProviders] = useState<Record<string, ProviderConfigRecord>>({})
+  const [draft, setDraft] = useState<ProviderEditorDraft | null>(null)
+  const [configLoading, setConfigLoading] = useState(true)
 
-  const selectedProject =
-    projects.find((project) => project.id === selectedProjectId) ?? projects[0]
-
-  const [draft, setDraft] = useState<AliyunProviderConfig>({
-    ...savedConfig,
-    apiKey: '',
-  })
-  const [showApiKey, setShowApiKey] = useState(false)
-  const [baseUrlOpen, setBaseUrlOpen] = useState(false)
-  const [newModelId, setNewModelId] = useState('')
-  const [action, setAction] = useState<ActionState>({ kind: 'idle' })
-  const [savedPulse, setSavedPulse] = useState(false)
-  const [integrationState, setIntegrationState] = useState<
-    'loading' | 'configured' | 'unconfigured' | 'unknown'
-  >('loading')
-  const savedTimer = useRef<number | null>(null)
-  const hydrated = useRef(false)
-
-  const baseUrlOptions: Array<{
-    value: AliyunProviderConfig['baseUrlMode']
-    label: string
-    description: string
-  }> = [
-    {
-      value: 'cn',
-      label: t('settings.providers.baseUrl.cn'),
-      description: aliyunBaseUrlPresets.cn,
-    },
-    {
-      value: 'intl',
-      label: t('settings.providers.baseUrl.intl'),
-      description: aliyunBaseUrlPresets.intl,
-    },
-    {
-      value: 'custom',
-      label: t('settings.providers.baseUrl.custom'),
-      description: t('settings.providers.baseUrl.customDescription'),
-    },
-  ]
+  const reloadConfig = async () => {
+    try {
+      const snapshot = await localConfigApi.read()
+      const next = (snapshot.data.providers ?? {}) as Record<string, ProviderConfigRecord>
+      setProviders(next)
+    } catch {
+      setProviders({})
+    } finally {
+      setConfigLoading(false)
+    }
+  }
 
   useEffect(() => {
-    return () => {
-      if (savedTimer.current) window.clearTimeout(savedTimer.current)
-    }
-  }, [])
+    void reloadConfig()
+    void refreshModels().catch(() => undefined)
+  }, [engineStatus])
 
-  useEffect(() => {
-    if (engineStatus !== 'online' || !selectedProject) return
-    let cancelled = false
-    void (async () => {
-      try {
-        const [providers, integrations] = await Promise.all([
-          opencodeApi.listProviders(selectedProject.path),
-          opencodeApi.listIntegrations(),
-        ])
-        if (cancelled) return
-        const provider = providers.find((item) => item.id === ALIYUN_PROVIDER_ID)
-        const providerBaseUrl = provider?.settings?.baseURL
-        const integration = integrations.find((item) => item.id === ALIYUN_INTEGRATION_ID)
-        setIntegrationState(
-          integration && integration.connections.length > 0 ? 'configured' : 'unconfigured',
-        )
+  const online = engineStatus === 'online'
+  const enabled = (providerID: string) =>
+    !preferences.disabledProviderIds.includes(providerID)
+  const countFor = (providerID: string) =>
+    models.filter((model) => model.providerID === providerID).length
 
-        if (!hydrated.current) {
-          const baseUrlMode =
-            providerBaseUrl === aliyunBaseUrlPresets.intl
-              ? 'intl'
-              : providerBaseUrl && providerBaseUrl !== aliyunBaseUrlPresets.cn
-                ? 'custom'
-                : 'cn'
-          setDraft((current) => ({
-            ...current,
-            baseUrlMode,
-            customBaseUrl:
-              baseUrlMode === 'custom'
-                ? providerBaseUrl ?? current.customBaseUrl
-                : current.customBaseUrl,
-          }))
-          hydrated.current = true
-        }
-      } catch {
-        if (!cancelled) setIntegrationState('unknown')
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [engineStatus, selectedProject])
+  const aliyunConfig = providers[ALIYUN_PROVIDER_ID]
+  const aliyunBaseUrl = aliyunConfig?.settings?.baseURL || aliyunBaseUrlPresets.cn
+  const aliyunModels = countFor(ALIYUN_PROVIDER_ID)
+  const aliyunConfigured = Boolean(aliyunConfig?.settings?.baseURL || aliyunModels > 0)
 
-  const effectiveBaseUrl = getEffectiveBaseUrl(draft)
-  const selectedBaseUrl =
-    baseUrlOptions.find((option) => option.value === draft.baseUrlMode) ?? baseUrlOptions[0]
-  const isBusy = action.kind === 'saving' || action.kind === 'testing'
-  const isOnline = engineStatus === 'online'
-  const availableAliyunModels = models.filter((model) => model.category === 'aliyun').length
+  const deepseekConfig = providers.deepseek
+  const deepseekBaseUrl = deepseekConfig?.settings?.baseURL || 'https://api.deepseek.com'
+  const customProviders = Object.entries(providers).filter(
+    ([id]) => id !== ALIYUN_PROVIDER_ID && id !== 'deepseek',
+  )
 
-  const updateDraft = (patch: Partial<AliyunProviderConfig>) => {
-    setDraft((current) => ({ ...current, ...patch }))
-    if (action.kind === 'success' || action.kind === 'error') {
-      setAction({ kind: 'idle' })
-    }
-  }
-
-  const addModel = () => {
-    const normalized = newModelId.trim()
-    if (!normalized || draft.modelIds.includes(normalized)) {
-      setNewModelId('')
-      return
-    }
-    updateDraft({ modelIds: [...draft.modelIds, normalized] })
-    setNewModelId('')
-  }
-
-  const removeModel = (modelId: string) => {
-    updateDraft({ modelIds: draft.modelIds.filter((item) => item !== modelId) })
-  }
-
-  const applyConfig = async () => {
-    if (!selectedProject) throw new EngineApiError(t('settings.providers.needProject'))
-    if (draft.baseUrlMode === 'custom' && !isValidBaseUrl(effectiveBaseUrl)) {
-      throw new EngineApiError(t('settings.providers.invalidBaseUrl'))
-    }
-
-    if (draft.apiKey.trim()) {
-      await opencodeApi.connectIntegrationKey(
-        ALIYUN_INTEGRATION_ID,
-        draft.apiKey.trim(),
-        'Alibaba Coding Plan',
-      )
-    }
-
-    const synced = await opencodeApi.syncAliyunConfig({
-      baseUrl: effectiveBaseUrl,
-      models: draft.modelIds,
-      label: t('settings.providers.cardTitle'),
+  const openEditor = (next: ProviderEditorDraft) => setDraft(next)
+  const openAliyun = () => {
+    const preset = presetForBaseUrl(aliyunBaseUrl)
+    openEditor({
+      providerID: ALIYUN_PROVIDER_ID,
+      name:
+        aliyunConfig?.name ||
+        (preset === 'custom'
+          ? t('settings.providers.preset.custom')
+          : t(
+              presetDefinitions.find((item) => item.id === preset)?.labelKey ??
+                'settings.providers.preset.bailian',
+            )),
+      config: aliyunConfig,
+      preset,
+      baseUrl: aliyunBaseUrl,
+      modelIds: modelIdsFromConfig(aliyunConfig),
+      isNew: false,
     })
-    await opencodeApi.reloadConfig()
-    await new Promise((resolve) => window.setTimeout(resolve, 250))
-
-    saveProviderConfig({
-      ...draft,
-      apiKey: '',
-      customBaseUrl: draft.customBaseUrl.trim(),
-      modelIds: draft.modelIds.map((modelId) => modelId.trim()).filter(Boolean),
+  }
+  const openDeepSeek = () => {
+    openEditor({
+      providerID: 'deepseek',
+      name: deepseekConfig?.name || 'DeepSeek',
+      config: deepseekConfig,
+      preset: 'deepseek',
+      baseUrl: deepseekBaseUrl,
+      modelIds: modelIdsFromConfig(deepseekConfig),
+      isNew: !deepseekConfig,
     })
-    const hasCredential = Boolean(draft.apiKey.trim()) || integrationState === 'configured'
-    setDraft((current) => ({ ...current, apiKey: '' }))
-    if (hasCredential) setIntegrationState('configured')
-    await refreshModels(selectedProject.path)
-    return synced
   }
-
-  const save = async () => {
-    if (!isOnline || isBusy) return
-    setAction({ kind: 'saving' })
-    try {
-      await applyConfig()
-      setAction({ kind: 'success', message: t('settings.providers.saved') })
-      setSavedPulse(true)
-      if (savedTimer.current) window.clearTimeout(savedTimer.current)
-      savedTimer.current = window.setTimeout(() => setSavedPulse(false), 1800)
-    } catch (error) {
-      setAction({
-        kind: 'error',
-        message:
-          error instanceof EngineApiError
-            ? error.message
-            : t('settings.providers.saveError'),
-      })
+  const nextCustomID = () => {
+    let index = 1
+    let id = 'custom-openai'
+    while (providers[id]) {
+      index += 1
+      id = `custom-openai-${index}`
     }
+    return id
   }
-
-  const testConnection = async () => {
-    if (!isOnline || isBusy) return
-    if (!draft.apiKey.trim() && integrationState !== 'configured') {
-      setAction({ kind: 'error', message: t('settings.providers.needKey') })
-      return
-    }
-    if (!selectedProject) {
-      setAction({ kind: 'error', message: t('settings.providers.needProject') })
-      return
-    }
-
-    setAction({ kind: 'testing' })
-    try {
-      await applyConfig()
-      const result = await probeAliyunModel(selectedProject.path)
-      setAction({
-        kind: 'success',
-        message: t('settings.providers.testSuccess', { model: result.modelName }),
-      })
-    } catch (error) {
-      setAction({
-        kind: 'error',
-        message:
-          error instanceof EngineApiError
-            ? error.message
-            : t('settings.providers.testError'),
-      })
-    }
+  const openNewCustom = () => {
+    const providerID = nextCustomID()
+    openEditor({
+      providerID,
+      name: t('settings.providers.preset.custom'),
+      preset: 'custom',
+      baseUrl: '',
+      modelIds: [],
+      isNew: true,
+    })
   }
-
-  const statusLabel = !isOnline
-    ? t('settings.providers.status.offline')
-    : integrationState === 'configured'
-      ? savedPulse
-        ? t('settings.providers.status.synced')
-        : t('settings.providers.status.configured')
-      : integrationState === 'loading'
-        ? t('settings.providers.status.loading')
-        : integrationState === 'unknown'
-          ? t('settings.providers.status.unknown')
-          : t('settings.providers.status.unconfigured')
+  const openCustom = (providerID: string, config: ProviderConfigRecord) => {
+    const configuredBaseUrl = config.settings?.baseURL ?? ''
+    openEditor({
+      providerID,
+      name: providerDisplayName(providerID, config),
+      config,
+      preset: presetForBaseUrl(configuredBaseUrl),
+      baseUrl: configuredBaseUrl,
+      modelIds: modelIdsFromConfig(config),
+      isNew: false,
+    })
+  }
 
   return (
     <div>
@@ -479,321 +825,79 @@ export function ProvidersSettingsPage() {
         description={t('settings.providers.description')}
       />
 
-      <div className="space-y-4">
-        <SettingsCard
-          icon={Cloud}
-          title={t('settings.providers.cardTitle')}
-          description={t('settings.providers.cardDescription')}
-          action={
-            <span className="flex shrink-0 items-center gap-1.5 rounded-[4px] border border-line px-2 py-1 text-[12.5px] text-muted-fg">
-              <span
-                className={cn(
-                  'h-[5px] w-[5px] rounded-full',
-                  isOnline && integrationState === 'configured'
-                    ? 'bg-online'
-                    : isOnline && integrationState === 'loading'
-                      ? 'animate-soft-pulse bg-placeholder'
-                      : 'bg-faint',
-                )}
-              />
-              {statusLabel}
-            </span>
-          }
-        >
-          <div className="p-4">
-            <div className="space-y-4">
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label
-                    htmlFor="aliyun-api-key"
-                    className="text-[12.5px] font-medium text-secondary"
-                  >
-                    API Key
-                  </label>
-                  <span className="flex items-center gap-1 text-[12.5px] text-muted-fg">
-                    <ShieldCheck size={10} strokeWidth={1.8} />
-                    {t('settings.providers.credentialLabel')}
-                  </span>
-                </div>
-                <div className="flex h-[34px] items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 transition-colors focus-within:border-line-focus">
-                  <KeyRound size={12.5} strokeWidth={1.7} className="shrink-0 text-muted-fg" />
-                  <input
-                    id="aliyun-api-key"
-                    type={showApiKey ? 'text' : 'password'}
-                    value={draft.apiKey}
-                    onChange={(event) => updateDraft({ apiKey: event.target.value })}
-                    placeholder={
-                      integrationState === 'configured'
-                        ? t('settings.providers.apiKeyPlaceholderConfigured')
-                        : 'sk-...'
-                    }
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="min-w-0 flex-1 bg-transparent font-mono text-[13px] text-primary outline-none placeholder:text-placeholder"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((current) => !current)}
-                    aria-label={
-                      showApiKey
-                        ? t('settings.providers.hideApiKey')
-                        : t('settings.providers.showApiKey')
-                    }
-                    className="flex h-5 w-5 items-center justify-center rounded-[4px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
-                  >
-                    {showApiKey ? <EyeOff size={12} /> : <Eye size={12} />}
-                  </button>
-                </div>
-                <p className="mt-1.5 flex items-center gap-1 text-[12.5px] text-muted-fg">
-                  <ShieldCheck size={9.5} />
-                  {t('settings.providers.apiKeyNote')}
-                </p>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-[12.5px] font-medium text-secondary">
-                  Base URL
-                </label>
-                <div className="relative">
-                  <button
-                    type="button"
-                    onClick={() => setBaseUrlOpen((value) => !value)}
-                    aria-label={t('settings.providers.baseUrlAria')}
-                    aria-haspopup="listbox"
-                    aria-expanded={baseUrlOpen}
-                    className="flex h-[34px] w-full items-center justify-between gap-3 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-left transition-colors hover:border-line-focus hover:bg-hover"
-                  >
-                    <span className="min-w-0">
-                      <span className="block truncate text-[12.5px] text-primary">
-                        {selectedBaseUrl.label}
-                      </span>
-                      <span className="block truncate font-mono text-[12.5px] text-muted-fg">
-                        {effectiveBaseUrl || t('settings.providers.baseUrl.customWaiting')}
-                      </span>
-                    </span>
-                    <ChevronDown
-                      size={11}
-                      strokeWidth={1.8}
-                      className="shrink-0 text-muted-fg"
-                    />
-                  </button>
-
-                  <Popover
-                    open={baseUrlOpen}
-                    onClose={() => setBaseUrlOpen(false)}
-                    side="bottom"
-                    align="left"
-                    padded={false}
-                    className="w-[min(420px,calc(100vw-32px))]"
-                  >
-                    <div className="p-1">
-                      {baseUrlOptions.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => {
-                            updateDraft({ baseUrlMode: option.value })
-                            setBaseUrlOpen(false)
-                          }}
-                          className="flex w-full items-start gap-2 rounded-[var(--radius-control)] px-2 py-2 text-left transition-colors hover:bg-hover"
-                        >
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-[13px] text-primary">
-                              {option.label}
-                            </span>
-                            <span className="mt-0.5 block truncate font-mono text-[12.5px] text-muted-fg">
-                              {option.description}
-                            </span>
-                          </span>
-                          {option.value === draft.baseUrlMode && (
-                            <Check size={12} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" />
-                          )}
-                        </button>
-                      ))}
-                    </div>
-                  </Popover>
-                </div>
-
-                {draft.baseUrlMode === 'custom' && (
-                  <input
-                    value={draft.customBaseUrl}
-                    onChange={(event) => updateDraft({ customBaseUrl: event.target.value })}
-                    placeholder="https://your-endpoint.example.com/v1"
-                    spellCheck={false}
-                    className="mt-2 h-[34px] w-full rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 font-mono text-[12.5px] text-primary outline-none transition-colors placeholder:text-placeholder focus:border-line-focus"
-                  />
-                )}
-              </div>
-
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <label className="text-[12.5px] font-medium text-secondary">
-                    {t('settings.providers.customModels')}
-                  </label>
-                  <span className="font-mono text-[12.5px] text-muted-fg">
-                    {t('settings.providers.modelCount', {
-                      count: draft.modelIds.length,
-                      available: availableAliyunModels,
-                    })}
-                  </span>
-                </div>
-                <div className="flex gap-2">
-                  <div className="flex h-[34px] min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 transition-colors focus-within:border-line-focus">
-                    <Cpu size={12.5} strokeWidth={1.7} className="shrink-0 text-muted-fg" />
-                    <input
-                      value={newModelId}
-                      onChange={(event) => setNewModelId(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          addModel()
-                        }
-                      }}
-                      placeholder={t('settings.providers.modelPlaceholder')}
-                      spellCheck={false}
-                      className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] text-primary outline-none placeholder:text-placeholder"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    onClick={addModel}
-                    disabled={!newModelId.trim()}
-                    className="flex h-[34px] shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:pointer-events-none disabled:opacity-40"
-                  >
-                    <Plus size={11} strokeWidth={1.9} />
-                    {t('settings.providers.add')}
-                  </button>
-                </div>
-
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {draft.modelIds.map((modelId) => (
-                    <span
-                      key={modelId}
-                      className="flex h-[26px] items-center gap-1.5 rounded-[5px] border border-line bg-elevated pl-2 pr-1 font-mono text-[12.5px] text-secondary"
-                    >
-                      {modelId}
-                      <button
-                        type="button"
-                        onClick={() => removeModel(modelId)}
-                        aria-label={t('settings.providers.removeModel', { id: modelId })}
-                        className="flex h-4 w-4 items-center justify-center rounded-[3px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
-                      >
-                        <X size={9.5} />
-                      </button>
-                    </span>
-                  ))}
-                  {draft.modelIds.length === 0 && (
-                    <span className="py-1 text-[12.5px] text-muted-fg">
-                      {t('settings.providers.noModels')}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1.5 text-[12.5px] leading-4 text-muted-fg">
-                  {t('settings.providers.modelsHint', {
-                    available: availableAliyunModels,
-                  })}
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3.5">
-              <div className="min-w-0">
-                {action.kind !== 'idle' && (
-                  <div
-                    className={cn(
-                      'flex items-center gap-1.5 text-[12.5px]',
-                      action.kind === 'success' ? 'text-online' : 'text-secondary',
-                    )}
-                  >
-                    {action.kind === 'saving' || action.kind === 'testing' ? (
-                      <LoaderCircle size={11} className="animate-spin" />
-                    ) : action.kind === 'success' ? (
-                      <CheckCircle2 size={11} strokeWidth={1.9} />
-                    ) : action.kind === 'error' ? (
-                      <XCircle size={11} strokeWidth={1.9} />
-                    ) : null}
-                    {action.kind === 'saving'
-                      ? t('settings.providers.syncing')
-                      : action.kind === 'testing'
-                        ? t('settings.providers.testing')
-                        : action.kind === 'success' || action.kind === 'error'
-                          ? action.message
-                          : null}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void testConnection()}
-                  disabled={!isOnline || isBusy}
-                  className="flex h-[30px] items-center gap-1.5 rounded-[6px] border border-line-strong bg-elevated px-2.5 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:opacity-50"
-                >
-                  {action.kind === 'testing' ? (
-                    <LoaderCircle size={11.5} className="animate-spin" />
-                  ) : (
-                    <Wifi size={11.5} strokeWidth={1.8} />
-                  )}
-                  {t('settings.providers.test')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void save()}
-                  disabled={!isOnline || isBusy}
-                  className="flex h-[30px] items-center gap-1.5 rounded-[6px] bg-primary px-2.5 text-[12.5px] font-medium text-canvas transition-opacity hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
-                >
-                  {action.kind === 'saving' ? (
-                    <LoaderCircle size={11.5} className="animate-spin" />
-                  ) : savedPulse ? (
-                    <Check size={11.5} strokeWidth={2.2} />
-                  ) : (
-                    <Save size={11.5} strokeWidth={1.9} />
-                  )}
-                  {savedPulse
-                    ? t('settings.providers.savedButton')
-                    : t('settings.providers.save')}
-                </button>
-              </div>
-            </div>
-
-            <p className="mt-3 rounded-[6px] border border-line bg-muted px-2.5 py-2 text-[12.5px] leading-4 text-muted-fg">
-              {t('settings.providers.footerNote')}
-            </p>
-          </div>
-        </SettingsCard>
-
-        <EndpointProviderCard
-          providerID="deepseek"
-          integrationID="deepseek"
-          titleKey="settings.providers.deepseekTitle"
-          descriptionKey="settings.providers.deepseekDescription"
-          defaultBaseUrl="https://api.deepseek.com"
-          defaultModels="deepseek-chat, deepseek-reasoner"
-          icon={Waves}
-        />
-
-        <EndpointProviderCard
-          providerID="custom-openai"
-          integrationID="openai"
-          titleKey="settings.providers.customTitle"
-          descriptionKey="settings.providers.customDescription"
-          defaultBaseUrl=""
-          defaultModels=""
-          packageName="@opencode/ai/providers/openai-compatible"
-          icon={Plug}
-        />
-
-        <div className="rounded-[var(--radius-card)] border border-line bg-muted px-3.5 py-3">
-          <div className="flex items-center gap-2 text-[12.5px] font-medium text-secondary">
-            <ShieldCheck size={12.5} strokeWidth={1.8} className="text-muted-fg" />
-            {t('settings.providers.credentialsTitle')}
-          </div>
-          <p className="mt-1.5 text-[12.5px] leading-4 text-muted-fg">
-            {t('settings.providers.credentialsDescription')}
-          </p>
-        </div>
+      <div className="mb-4 flex items-center gap-2 text-[12.5px] text-muted-fg">
+        <ProviderStatusDot configured={aliyunConfigured} online={online} enabled />
+        <span>
+          {configLoading
+            ? t('settings.providers.status.loading')
+            : online
+              ? t('settings.providers.status.engineOnline')
+              : t('settings.providers.status.offline')}
+        </span>
       </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <ProviderCard
+          icon={Cloud}
+          title={t('settings.providers.openaiCompatTitle')}
+          description={
+            aliyunBaseUrl
+              ? `${t('settings.providers.openaiCompatDescription')} · ${aliyunBaseUrl}`
+              : t('settings.providers.openaiCompatDescription')
+          }
+          configured={aliyunConfigured}
+          online={online}
+          enabled={enabled(ALIYUN_PROVIDER_ID)}
+          modelCount={aliyunModels}
+          onToggle={() => toggleProviderEnabled(ALIYUN_PROVIDER_ID)}
+          onConfigure={openAliyun}
+        />
+
+        <ProviderCard
+          icon={Waves}
+          title="DeepSeek"
+          description={t('settings.providers.deepseekDescription')}
+          configured={Boolean(deepseekConfig?.settings?.baseURL || countFor('deepseek') > 0)}
+          online={online}
+          enabled={enabled('deepseek')}
+          modelCount={countFor('deepseek')}
+          onToggle={() => toggleProviderEnabled('deepseek')}
+          onConfigure={openDeepSeek}
+        />
+
+        {customProviders.map(([providerID, config]) => (
+          <ProviderCard
+            key={providerID}
+            icon={Plug}
+            title={providerDisplayName(providerID, config)}
+            description={config.settings?.baseURL || t('settings.providers.customDescription')}
+            configured={Boolean(config.settings?.baseURL || countFor(providerID) > 0)}
+            online={online}
+            enabled={enabled(providerID)}
+            modelCount={countFor(providerID)}
+            onToggle={() => toggleProviderEnabled(providerID)}
+            onConfigure={() => openCustom(providerID, config)}
+          />
+        ))}
+
+        <AddProviderCard onClick={openNewCustom} />
+      </div>
+
+      <div className="mt-4 rounded-[var(--radius-card)] border border-line bg-muted px-3.5 py-3">
+        <div className="flex items-center gap-2 text-[12.5px] font-medium text-secondary">
+          <ShieldCheck size={12.5} strokeWidth={1.8} className="text-muted-fg" />
+          {t('settings.providers.credentialsTitle')}
+        </div>
+        <p className="mt-1.5 text-[12.5px] leading-4 text-muted-fg">
+          {t('settings.providers.credentialsDescription')}
+        </p>
+      </div>
+
+      <ProviderEditorModal
+        draft={draft}
+        onClose={() => setDraft(null)}
+        onSaved={() => void reloadConfig()}
+      />
     </div>
   )
 }

@@ -1,0 +1,126 @@
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { missing } from '../storage/files.js'
+import { EngineError } from '../core/errors.js'
+
+export const MAX_EDIT_BYTES = 4 * 1024 * 1024
+export const ignored = new Set(['.git', 'node_modules', 'dist', 'release', '.DS_Store'])
+
+function boundaryError(target: string) {
+  return new EngineError('workspace-boundary', `拒绝访问项目目录以外的路径：${target}`, `Path is outside the project directory: ${target}`)
+}
+
+export function inside(root: string, candidate: string) {
+  const relative = path.relative(root, candidate)
+  return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+export async function workspaceRoot(directory: string) {
+  if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('Select a project directory first.')
+  const resolved = await realpath(directory)
+  if (!(await stat(resolved)).isDirectory()) throw new Error('Project path must be a directory.')
+  return resolved
+}
+
+export async function resolveTarget(root: string, target: string, allowMissing = false): Promise<string> {
+  if (typeof target !== 'string' || !target || target.includes('\0')) throw new Error('A valid workspace path is required.')
+  const candidate = path.resolve(root, target)
+  if (!inside(root, candidate)) throw boundaryError(target)
+  const components = path.relative(root, candidate).split(path.sep).filter(Boolean)
+  // Repeat this check on each operation, including rollback, since directories can be replaced.
+  if (await realpath(root) !== root) throw boundaryError(target)
+  let current = root
+  for (const [index, component] of components.entries()) {
+    current = path.join(current, component)
+    try {
+      const info = await lstat(current)
+      if (info.isSymbolicLink()) {
+        const actual = await realpath(current)
+        if (!inside(root, actual)) throw boundaryError(target)
+        // Canonical paths make aliases share a checkpoint and preserve symlinks when files are replaced.
+        current = actual
+      } else if (index < components.length - 1 && !info.isDirectory()) {
+        throw new Error(`Parent path is not a directory: ${path.relative(root, current)}`)
+      }
+    } catch (error) {
+      if (!allowMissing || !missing(error)) throw error
+      // A dangling symlink cannot be treated as a missing file.
+      const info = await lstat(current).catch((cause: unknown) => {
+        if (missing(cause)) return undefined
+        throw cause
+      })
+      if (info?.isSymbolicLink()) throw boundaryError(target)
+      return path.join(current, ...components.slice(index + 1))
+    }
+  }
+  return current
+}
+
+export async function missingParents(root: string, file: string) {
+  const absent: string[] = []
+  let directory = path.dirname(file)
+  while (directory !== root) {
+    try {
+      if (!(await lstat(directory)).isDirectory()) throw new Error(`Invalid parent directory: ${directory}`)
+      break
+    } catch (error) {
+      if (!missing(error)) throw error
+      absent.unshift(path.relative(root, directory))
+      directory = path.dirname(directory)
+    }
+  }
+  return absent
+}
+
+export async function createParents(root: string, file: string) {
+  for (const directory of await missingParents(root, file)) {
+    const target = await resolveTarget(root, directory, true)
+    if (target !== path.join(root, directory)) throw boundaryError(directory)
+    await mkdir(target).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'EEXIST') throw error
+    })
+  }
+}
+
+export interface FileState {
+  bytes: Buffer
+  mode: number
+}
+
+export async function readState(file: string, maxBytes = MAX_EDIT_BYTES): Promise<FileState | null> {
+  let handle
+  try {
+    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    if (missing(error)) return null
+    throw error
+  }
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error('Target must be a regular file.')
+    if (info.size > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit.`)
+    const chunks: Buffer[] = []
+    let length = 0
+    while (true) {
+      const buffer = Buffer.allocUnsafe(Math.min(65_536, maxBytes + 1 - length))
+      const { bytesRead } = await handle.read(buffer)
+      if (!bytesRead) break
+      length += bytesRead
+      if (length > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit.`)
+      chunks.push(buffer.subarray(0, bytesRead))
+    }
+    return { bytes: Buffer.concat(chunks, length), mode: info.mode & 0o777 }
+  } finally {
+    await handle.close()
+  }
+}
+
+export function decodeText(bytes: Buffer) {
+  if (bytes.includes(0)) throw new Error('Binary files cannot be read as text.')
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+  } catch {
+    throw new Error('File is not valid UTF-8.')
+  }
+}

@@ -7,6 +7,7 @@ import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
 import { floatingSpring } from '../../lib/motion'
 import { Popover } from '../ui/Popover'
+import { MotionButton } from '../ui/MotionButton'
 
 export function SettingsPageHeader({
   title,
@@ -109,10 +110,11 @@ export function SettingsSegment<T extends string>({
       {options.map((option) => {
         const active = option.value === value
         return (
-          <button
+          <MotionButton
             key={option.value}
             type="button"
             onClick={() => onChange(option.value)}
+            aria-pressed={active}
             className={cn(
               'relative flex h-[30px] items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-[13px] font-medium transition-colors',
               active ? 'text-primary' : 'text-muted-fg hover:text-secondary',
@@ -126,7 +128,7 @@ export function SettingsSegment<T extends string>({
               />
             )}
             <span className="relative z-10">{option.label}</span>
-          </button>
+          </MotionButton>
         )
       })}
     </div>
@@ -160,7 +162,7 @@ export function SettingsSelect<T extends string>({
 
   return (
     <div className="relative">
-      <button
+      <MotionButton
         type="button"
         onClick={() => setOpen((current) => !current)}
         aria-haspopup="listbox"
@@ -173,7 +175,7 @@ export function SettingsSelect<T extends string>({
       >
         <span className="truncate">{selected?.label ?? t('common.select')}</span>
         <ChevronDown size={11} strokeWidth={1.8} className="shrink-0 text-muted-fg" />
-      </button>
+      </MotionButton>
 
       <Popover
         open={open}
@@ -185,7 +187,7 @@ export function SettingsSelect<T extends string>({
       >
         <div className="p-1">
           {options.map((option) => (
-            <button
+            <MotionButton
               key={option.value}
               type="button"
               onClick={() => {
@@ -205,7 +207,7 @@ export function SettingsSelect<T extends string>({
               {option.value === value && (
                 <Check size={12} strokeWidth={2} className="mt-0.5 shrink-0 text-primary" />
               )}
-            </button>
+            </MotionButton>
           ))}
         </div>
       </Popover>

@@ -4,7 +4,9 @@ import { ArrowLeft, Search } from 'lucide-react'
 import { localizeSettingsNavGroups } from '../../data/settingsNavigation'
 import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
+import { rowMotion } from '../../lib/motion'
 import { useAppStore } from '../../store/useAppStore'
+import { MotionButton } from '../ui/MotionButton'
 
 export function SettingsSidebarNav() {
   const [query, setQuery] = useState('')
@@ -61,14 +63,14 @@ export function SettingsSidebarNav() {
       className="flex h-full w-full flex-col"
     >
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
-        <button
+        <MotionButton
           type="button"
           onClick={closeSettings}
           className="flex h-7 items-center gap-1.5 rounded-[6px] px-1.5 text-[13.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
         >
           <ArrowLeft size={12.5} strokeWidth={1.8} />
           {t('common.back')}
-        </button>
+        </MotionButton>
         <span className="font-mono text-[12.5px] uppercase tracking-[0.12em] text-muted-fg">
           {t('common.settings')}
         </span>
@@ -86,14 +88,14 @@ export function SettingsSidebarNav() {
             className="min-w-0 flex-1 bg-transparent text-[13.5px] text-primary outline-none placeholder:text-placeholder"
           />
           {query && (
-            <button
+            <MotionButton
               type="button"
               onClick={() => setQuery('')}
               className="font-mono text-[12.5px] text-muted-fg hover:text-secondary"
               aria-label={t('settings.clearSearch')}
             >
               esc
-            </button>
+            </MotionButton>
           )}
         </div>
       </div>
@@ -109,25 +111,36 @@ export function SettingsSidebarNav() {
                 const Icon = item.icon
                 const active = item.id === settingsPage
                 return (
-                  <button
+                  <MotionButton
                     key={item.id}
                     type="button"
                     onClick={() => setSettingsPage(item.id)}
                     title={item.description}
+                    {...rowMotion}
                     className={cn(
-                      'flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-left text-[14px] transition-colors',
+                      'relative flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-left text-[14px] transition-colors',
                       active
-                        ? 'bg-[var(--accent-soft)] text-primary'
+                        ? 'text-primary'
                         : 'text-secondary hover:bg-soft hover:text-primary',
                     )}
                   >
+                    {active && (
+                      <motion.span
+                        layoutId="settings-nav-active"
+                        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                        className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
+                      />
+                    )}
                     <Icon
                       size={14}
                       strokeWidth={1.7}
-                      className={cn('shrink-0', active ? 'text-primary' : 'text-muted-fg')}
+                      className={cn(
+                        'relative z-10 shrink-0',
+                        active ? 'text-primary' : 'text-muted-fg',
+                      )}
                     />
-                    <span className="truncate">{item.label}</span>
-                  </button>
+                    <span className="relative z-10 truncate">{item.label}</span>
+                  </MotionButton>
                 )
               })}
             </div>

@@ -5,11 +5,12 @@ import { Check, ChevronDown, Info, LoaderCircle, Search, X } from 'lucide-react'
 import type { MessageKey } from '../../i18n/translations'
 import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
-import { floatingSpring } from '../../lib/motion'
+import { floatingSpring, rowMotion } from '../../lib/motion'
 import { useAppStore } from '../../store/useAppStore'
 import type { ModelOption, ModelProviderId, ThinkingOption } from '../../types'
 import { ProviderIcon } from '../icons/ProviderIcons'
 import { Popover } from '../ui/Popover'
+import { MotionButton } from '../ui/MotionButton'
 
 type ProviderView = 'favorites' | ModelProviderId
 
@@ -146,7 +147,7 @@ function ThinkingLevelControl({
 
   return (
     <>
-      <button
+      <MotionButton
         ref={triggerRef}
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -163,7 +164,7 @@ function ThinkingLevelControl({
       >
         {selected?.label ?? t('modelPicker.default')}
         <ChevronDown size={10} strokeWidth={1.9} className="text-muted-fg" />
-      </button>
+      </MotionButton>
 
       {typeof document !== 'undefined' &&
         createPortal(
@@ -193,7 +194,7 @@ function ThinkingLevelControl({
                   )}
                 >
                   {options.map((level) => (
-                    <button
+                    <MotionButton
                       key={level.id}
                       type="button"
                       role="menuitemradio"
@@ -213,7 +214,7 @@ function ThinkingLevelControl({
                       {level.id === selectedId && (
                         <Check size={12} strokeWidth={2.2} className="text-primary" />
                       )}
-                    </button>
+                    </MotionButton>
                   ))}
                 </motion.div>
               </>
@@ -237,9 +238,17 @@ export function ModelPicker() {
 
   const allModels = useAppStore((state) => state.models)
   const hiddenModelIds = useAppStore((state) => state.preferences.hiddenModelIds)
+  const disabledProviderIds = useAppStore(
+    (state) => state.preferences.disabledProviderIds,
+  )
   const models = useMemo(
-    () => allModels.filter((model) => !hiddenModelIds.includes(model.id)),
-    [allModels, hiddenModelIds],
+    () =>
+      allModels.filter(
+        (model) =>
+          !hiddenModelIds.includes(model.id) &&
+          !disabledProviderIds.includes(model.providerID),
+      ),
+    [allModels, disabledProviderIds, hiddenModelIds],
   )
   const modelsLoading = useAppStore((state) => state.modelsLoading)
   const selectedModelId = useAppStore((state) => state.selectedModelId)
@@ -340,7 +349,7 @@ export function ModelPicker() {
 
   return (
     <div className="relative">
-      <button
+      <MotionButton
         type="button"
         onClick={() => setOpen((value) => !value)}
         className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-secondary transition-colors hover:bg-hover hover:text-primary"
@@ -362,7 +371,7 @@ export function ModelPicker() {
           {selectedModel?.name ?? t('modelPicker.chooseModel')}
         </span>
         <ChevronDown size={11} strokeWidth={1.9} className="text-muted-fg" />
-      </button>
+      </MotionButton>
 
       <Popover
         open={open}
@@ -386,7 +395,7 @@ export function ModelPicker() {
             className="h-full min-w-0 flex-1 bg-transparent text-[14px] text-primary outline-none placeholder:text-placeholder"
           />
           {query && (
-            <button
+            <MotionButton
               type="button"
               onClick={() => {
                 setQuery('')
@@ -396,7 +405,7 @@ export function ModelPicker() {
               className="flex h-6 w-6 items-center justify-center rounded-[5px] text-muted-fg hover:bg-hover hover:text-primary"
             >
               <X size={12} />
-            </button>
+            </MotionButton>
           )}
         </div>
 
@@ -405,7 +414,7 @@ export function ModelPicker() {
             ref={providerBarRef}
             className="flex w-[58px] shrink-0 flex-col items-center gap-1 overflow-y-auto border-r border-line px-2 py-2"
           >
-            <button
+            <MotionButton
               type="button"
               data-provider="favorites"
               onClick={() => switchProvider('favorites')}
@@ -424,13 +433,13 @@ export function ModelPicker() {
               <span className={cn('relative z-10', activeProvider === 'favorites' && 'text-primary')}>
                 <ProviderIcon provider="favorites" size={18} filled={activeProvider === 'favorites'} />
               </span>
-            </button>
+            </MotionButton>
 
             {providerOrder.map((id) => {
               const active = activeProvider === id
               const label = t(providerCopy[id].nameKey)
               return (
-                <button
+                <MotionButton
                   key={id}
                   type="button"
                   data-provider={id}
@@ -450,7 +459,7 @@ export function ModelPicker() {
                   <span className={cn('relative z-10', active && 'text-primary')}>
                     <ProviderIcon provider={id} size={18} />
                   </span>
-                </button>
+                </MotionButton>
               )
             })}
           </div>
@@ -488,6 +497,13 @@ export function ModelPicker() {
                       active ? 'bg-[var(--accent-soft)]' : hovered ? 'bg-soft' : 'hover:bg-soft',
                     )}
                   >
+                    {active && (
+                      <motion.span
+                        layoutId="model-picker-active"
+                        transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                        className="absolute bottom-1.5 left-0 top-1.5 w-[2px] rounded-full bg-accent"
+                      />
+                    )}
                     <ProviderIcon
                       provider={model.category}
                       size={16}
@@ -497,13 +513,14 @@ export function ModelPicker() {
                       )}
                     />
 
-                    <button
+                    <MotionButton
                       type="button"
                       onClick={() => setSelectedModel(model.id)}
+                      {...rowMotion}
                       className="min-w-0 flex-1 truncate text-left text-[14px] font-medium text-primary"
                     >
                       {model.name}
-                    </button>
+                    </MotionButton>
 
                     <div className="flex shrink-0 items-center gap-1.5">
                       {active || hovered ? (
@@ -521,7 +538,7 @@ export function ModelPicker() {
                         </span>
                       )}
 
-                      <button
+                      <MotionButton
                         type="button"
                         onClick={() => toggleFavoriteModel(model.id)}
                         aria-label={favorite ? t('modelPicker.unfavorite') : t('modelPicker.favorite')}
@@ -532,7 +549,7 @@ export function ModelPicker() {
                         )}
                       >
                         <ProviderIcon provider="favorites" size={13} filled={favorite} />
-                      </button>
+                      </MotionButton>
 
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                         <AnimatePresence initial={false}>

@@ -4,6 +4,7 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Eraser,
   EyeOff,
   Search,
   Star,
@@ -12,7 +13,8 @@ import {
 } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
-import { localConfigApi, opencodeApi } from '../../services/opencode'
+import { rowMotion } from '../../lib/motion'
+import { localConfigApi } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
 import type { ModelOption } from '../../types'
 import { ProviderIcon } from '../icons/ProviderIcons'
@@ -24,6 +26,7 @@ import {
   SettingsRow,
   SettingsSegment,
 } from './SettingsUI'
+import { MotionButton } from '../ui/MotionButton'
 
 function compactNumber(value: number) {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(value >= 10_000_000 ? 0 : 1)}M`
@@ -43,7 +46,7 @@ function providerIconForGroup(name: string, models: ModelOption[]): ProviderIcon
   if (value.includes('openai')) return 'openai'
   if (value.includes('anthropic') || value.includes('claude')) return 'anthropic'
   if (value.includes('google') || value.includes('gemini')) return 'google'
-  if (value.includes('opencode') || value.includes('custom')) return 'custom'
+  if (value.includes('custom')) return 'custom'
   return models[0]?.category ?? 'custom'
 }
 
@@ -59,9 +62,6 @@ export function ModelsSettingsPage() {
   const restoreModel = useAppStore((state) => state.restoreModel)
   const restoreAllHiddenModels = useAppStore((state) => state.restoreAllHiddenModels)
   const refreshModels = useAppStore((state) => state.refreshModels)
-  const selectedProject = useAppStore((state) =>
-    state.projects.find((project) => project.id === state.selectedProjectId),
-  )
   const [query, setQuery] = useState('')
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({})
@@ -70,7 +70,9 @@ export function ModelsSettingsPage() {
 
   const hiddenModelIds = preferences.hiddenModelIds
   const hiddenModels = models.filter((model) => hiddenModelIds.includes(model.id))
-  const visibleModels = models.filter((model) => !hiddenModelIds.includes(model.id))
+  const visibleModels = models.filter(
+    (model) => !hiddenModelIds.includes(model.id),
+  )
 
   const describeModel = (model: ModelOption) => {
     const items: string[] = []
@@ -141,7 +143,7 @@ export function ModelsSettingsPage() {
 
   const removeModel = async (model: ModelOption) => {
     setNotice(null)
-    const isCustomProvider = model.providerID === 'custom-openai'
+    const isCustomProvider = !['alibaba-cn', 'deepseek'].includes(model.providerID)
     if (isCustomProvider) {
       try {
         const snapshot = await localConfigApi.read()
@@ -163,8 +165,7 @@ export function ModelsSettingsPage() {
             },
           },
         })
-        await opencodeApi.reloadConfig()
-        if (selectedProject) await refreshModels(selectedProject.path)
+        await refreshModels()
         const state = useAppStore.getState()
         if (state.preferences.defaultModelId === model.id) {
           const next = state.models.find(
@@ -262,7 +263,7 @@ export function ModelsSettingsPage() {
                 />
               </div>
               {!isFiltering && (
-                <button
+                <MotionButton
                   type="button"
                   onClick={toggleAll}
                   className="flex h-9 shrink-0 items-center rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
@@ -270,7 +271,7 @@ export function ModelsSettingsPage() {
                   {allExpanded
                     ? t('settings.models.allCollapse')
                     : t('settings.models.allExpand')}
-                </button>
+                </MotionButton>
               )}
             </div>
             <div className="mt-3 flex items-center justify-between gap-3">
@@ -298,31 +299,53 @@ export function ModelsSettingsPage() {
                 const expanded = isExpanded(group.name)
                 return (
                   <div key={group.name} className="border-b border-line last:border-b-0">
-                    <button
-                      type="button"
-                      onClick={() => toggleExpanded(group.name)}
-                      disabled={isFiltering}
-                      className="flex w-full items-center gap-2.5 px-4 py-3 text-left transition-colors hover:bg-hover disabled:cursor-default"
-                    >
-                      <ProviderIcon
-                        provider={group.icon}
-                        size={17}
-                        className="shrink-0 text-muted-fg"
-                      />
-                      <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-primary">
-                        {group.name}
-                      </span>
-                      <span className="shrink-0 rounded-[4px] border border-line px-1.5 py-0.5 font-mono text-[11.5px] text-muted-fg">
-                        {t('settings.models.groupCount', { count: group.models.length })}
-                      </span>
-                      <motion.span
-                        animate={{ rotate: expanded ? 0 : -90 }}
-                        transition={{ duration: 0.16 }}
-                        className="flex shrink-0 text-muted-fg"
+                    <div className="flex items-center gap-1 px-2 py-1 transition-colors hover:bg-hover">
+                      <MotionButton
+                        type="button"
+                        onClick={() => toggleExpanded(group.name)}
+                        disabled={isFiltering}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[6px] px-2 py-2 text-left disabled:cursor-default"
                       >
-                        <ChevronDown size={14} strokeWidth={1.8} />
-                      </motion.span>
-                    </button>
+                        <ProviderIcon
+                          provider={group.icon}
+                          size={17}
+                          className="shrink-0 text-muted-fg"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-primary">
+                          {group.name}
+                        </span>
+                        <span className="shrink-0 rounded-[4px] border border-line px-1.5 py-0.5 font-mono text-[11.5px] text-muted-fg">
+                          {t('settings.models.groupCount', { count: group.models.length })}
+                        </span>
+                        <motion.span
+                          animate={{ rotate: expanded ? 0 : -90 }}
+                          transition={{ duration: 0.16 }}
+                          className="flex shrink-0 text-muted-fg"
+                        >
+                          <ChevronDown size={14} strokeWidth={1.8} />
+                        </motion.span>
+                      </MotionButton>
+                      <MotionButton
+                        type="button"
+                        onClick={() => {
+                          for (const model of group.models) {
+                            if (!favoriteModelIds.includes(model.id)) {
+                              hideModel(model.id)
+                            }
+                          }
+                        }}
+                        disabled={group.models.every((model) =>
+                          favoriteModelIds.includes(model.id),
+                        )}
+                        title={t('settings.models.clearUnfavorited')}
+                        aria-label={t('settings.models.clearUnfavoritedGroup', {
+                          provider: group.name,
+                        })}
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-muted-fg transition-colors hover:bg-hover hover:text-primary disabled:pointer-events-none disabled:opacity-30"
+                      >
+                        <Eraser size={13} strokeWidth={1.8} />
+                      </MotionButton>
+                    </div>
 
                     <AnimatePresence initial={false}>
                       {expanded && (
@@ -341,18 +364,26 @@ export function ModelsSettingsPage() {
                               return (
                                 <div
                                   key={model.id}
-                                  className="group flex min-h-[52px] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
+                                  className="group relative flex min-h-[52px] items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover"
                                 >
+                                  {isDefault && (
+                                    <motion.span
+                                      layoutId="models-default-active"
+                                      transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+                                      className="absolute bottom-2.5 left-0 top-2.5 w-[2px] rounded-full bg-accent"
+                                    />
+                                  )}
                                   <ProviderIcon
                                     provider={model.category}
                                     size={16}
                                     className="shrink-0 text-muted-fg"
                                   />
-                                  <button
+                                  <MotionButton
                                     type="button"
                                     onClick={() =>
                                       setDefaultModel(model.id, model.defaultThinkingId)
                                     }
+                                    {...rowMotion}
                                     className="min-w-0 flex-1 text-left"
                                   >
                                     <div className="truncate text-[14px] font-medium text-primary">
@@ -361,8 +392,8 @@ export function ModelsSettingsPage() {
                                     <div className="mt-0.5 truncate text-[12.5px] text-muted-fg">
                                       {describeModel(model)}
                                     </div>
-                                  </button>
-                                  <button
+                                  </MotionButton>
+                                  <MotionButton
                                     type="button"
                                     onClick={() => toggleFavoriteModel(model.id)}
                                     aria-label={
@@ -380,8 +411,8 @@ export function ModelsSettingsPage() {
                                       size={14}
                                       filled={favorite}
                                     />
-                                  </button>
-                                  <button
+                                  </MotionButton>
+                                  <MotionButton
                                     type="button"
                                     onClick={() => void removeModel(model)}
                                     aria-label={
@@ -397,7 +428,7 @@ export function ModelsSettingsPage() {
                                     className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover:opacity-100"
                                   >
                                     {isCustom ? <Trash2 size={13} /> : <EyeOff size={13} />}
-                                  </button>
+                                  </MotionButton>
                                   {isDefault ? (
                                     <span className="flex h-6 w-6 shrink-0 items-center justify-center">
                                       <Check size={15} strokeWidth={2.2} className="text-primary" />
@@ -426,17 +457,17 @@ export function ModelsSettingsPage() {
             title={t('settings.models.hiddenCount', { count: hiddenModels.length })}
             description={t('settings.models.hiddenDescription')}
             action={
-              <button
+              <MotionButton
                 type="button"
                 onClick={() => restoreAllHiddenModels()}
                 className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <Undo2 size={12.5} />
                 {t('settings.models.restoreAll')}
-              </button>
+              </MotionButton>
             }
           >
-            <button
+            <MotionButton
               type="button"
               onClick={() => setHiddenOpen((current) => !current)}
               className="flex w-full items-center justify-between px-4 py-3 text-left text-[12.5px] text-muted-fg transition-colors hover:bg-hover"
@@ -446,7 +477,7 @@ export function ModelsSettingsPage() {
                 size={14}
                 className={cn('transition-transform', hiddenOpen && 'rotate-180')}
               />
-            </button>
+            </MotionButton>
             {hiddenOpen && (
               <div className="divide-y divide-line border-t border-line">
                 {hiddenModels.map((model) => (
@@ -462,14 +493,14 @@ export function ModelsSettingsPage() {
                     <span className="min-w-0 flex-1 truncate text-[13.5px] text-secondary">
                       {model.name}
                     </span>
-                    <button
+                    <MotionButton
                       type="button"
                       onClick={() => restoreModel(model.id)}
                       className="flex h-7 items-center gap-1 rounded-[6px] border border-line px-2 text-[12px] text-secondary hover:bg-hover hover:text-primary"
                     >
                       <Undo2 size={11.5} />
                       {t('settings.models.restore')}
-                    </button>
+                    </MotionButton>
                   </div>
                 ))}
               </div>

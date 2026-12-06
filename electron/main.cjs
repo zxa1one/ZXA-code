@@ -1,5 +1,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { homedir } = require('node:os')
+const { fileURLToPath } = require('node:url')
 const {
   app,
   BrowserWindow,
@@ -13,10 +15,10 @@ const {
   shell,
 } = require('electron')
 
-const { EngineManager, findOpenCodeBinary } = require('./engine.cjs')
-const { getConfigPaths, readConfig, updateConfig } = require('./config.cjs')
+const { ZEngine } = require('../dist-electron/index.js')
+const { registerEngineIpc } = require('./engine-ipc.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
-const github = require('./github.cjs')
+const { createGitHub, createKeychain } = require('./github.cjs')
 
 const APP_NAME = 'Z code'
 const DEV_SERVER_URL =
@@ -33,17 +35,23 @@ let trayEnabled = true
 let isQuitting = false
 let cleanupComplete = false
 let engine = null
+let github = null
 
-function isTrustedSender(event) {
+const indexFile = path.join(__dirname, '..', 'dist', 'index.html')
+
+function isAppUrl(input) {
   try {
-    const senderUrl = event.senderFrame?.url || event.sender.getURL()
-    if (!senderUrl) return false
-    if (senderUrl.startsWith('file://')) return true
-    if (!app.isPackaged && senderUrl.startsWith(DEV_SERVER_URL)) return true
-    return false
+    const url = new URL(input)
+    if (url.protocol === 'file:') return fileURLToPath(url) === indexFile
+    return !app.isPackaged && url.origin === new URL(DEV_SERVER_URL).origin
   } catch {
     return false
   }
+}
+
+function isTrustedSender(event) {
+  const frame = event.senderFrame
+  return event.sender === mainWindow?.webContents && frame && !frame.parent && isAppUrl(frame.url)
 }
 
 function assertTrustedSender(event) {
@@ -62,41 +70,6 @@ function sendToRenderer(channel, payload) {
 
 function sendMenuAction(action, payload) {
   sendToRenderer('zcode:menu-action', { action, payload })
-}
-
-function currentEngineStatus() {
-  if (!engine) return { status: 'starting', version: null, baseUrl: null, error: null }
-  if (engine.ready) {
-    return {
-      status: 'connected',
-      version: engine.version,
-      baseUrl: engine.baseUrl,
-      error: null,
-    }
-  }
-  return {
-    status: 'offline',
-    version: null,
-    baseUrl: engine.baseUrl,
-    error: null,
-  }
-}
-
-function broadcastEngineStatus(status, error = null) {
-  const version = engine?.version ?? null
-  if (tray) {
-    tray.setToolTip(
-      status === 'connected' && version
-        ? `${APP_NAME} · OpenCode ${version}`
-        : APP_NAME,
-    )
-  }
-  sendToRenderer('zcode:engine-status', {
-    status,
-    version,
-    baseUrl: engine?.baseUrl ?? null,
-    error,
-  })
 }
 
 function createWindow() {
@@ -135,7 +108,7 @@ function createWindow() {
   if (!app.isPackaged) {
     void mainWindow.loadURL(DEV_SERVER_URL)
   } else {
-    void mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+    void mainWindow.loadFile(indexFile)
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -144,8 +117,7 @@ function createWindow() {
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    const allowed = url.startsWith('file://') || (!app.isPackaged && url.startsWith(DEV_SERVER_URL))
-    if (!allowed) {
+    if (!isAppUrl(url)) {
       event.preventDefault()
       if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
     }
@@ -214,7 +186,7 @@ function trayMenu() {
 function ensureTray() {
   if (tray) return
   tray = new Tray(createTrayImage(nativeImage))
-  tray.setToolTip(APP_NAME)
+  tray.setToolTip(`${APP_NAME} · Z Engine v${engine.status().version}`)
   tray.on('click', () => toggleMainWindow())
   tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
 }
@@ -352,71 +324,7 @@ function buildApplicationMenu() {
 }
 
 function registerIpcHandlers() {
-  ipcMain.handle('zcode:engine:request', async (event, input) => {
-    assertTrustedSender(event)
-    if (!input || typeof input !== 'object') throw new Error('Invalid engine request')
-
-    const pathname = typeof input.path === 'string' ? input.path : ''
-    if (!pathname.startsWith('/api/') || pathname.length > 4096) {
-      throw new Error('Only local OpenCode API routes are allowed')
-    }
-
-    const method = String(input.method || 'GET').toUpperCase()
-    if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
-      throw new Error(`Unsupported method: ${method}`)
-    }
-
-    const body =
-      input.body === undefined || input.body === null ? undefined : String(input.body)
-    if (body && body.length > 8 * 1024 * 1024) {
-      throw new Error('Request body is too large')
-    }
-
-    const directory = typeof input.directory === 'string' ? input.directory : ''
-    const target = new URL(pathname, 'http://zcode.local')
-    if (directory) target.searchParams.set('location[directory]', directory)
-
-    const response = await engine.request(target.pathname + target.search, { method, body })
-    const text = response.status === 204 ? '' : await response.text()
-    return {
-      ok: response.ok,
-      status: response.status,
-      statusText: response.statusText,
-      contentType: response.headers.get('content-type') || '',
-      text,
-    }
-  })
-
-  ipcMain.handle('zcode:engine:status', async (event) => {
-    assertTrustedSender(event)
-    return currentEngineStatus()
-  })
-
-  ipcMain.handle('zcode:engine:start', async (event) => {
-    assertTrustedSender(event)
-    try {
-      await engine.ensureReady()
-      broadcastEngineStatus('connected')
-      return currentEngineStatus()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      broadcastEngineStatus('offline', message)
-      throw error
-    }
-  })
-
-  ipcMain.handle('zcode:engine:restart', async (event) => {
-    assertTrustedSender(event)
-    try {
-      await engine.restart()
-      broadcastEngineStatus('connected')
-      return currentEngineStatus()
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      broadcastEngineStatus('offline', message)
-      throw error
-    }
-  })
+  registerEngineIpc(ipcMain, shell, engine, assertTrustedSender)
 
   ipcMain.handle('zcode:dialog:select-directory', async (event, options) => {
     assertTrustedSender(event)
@@ -456,36 +364,6 @@ function registerIpcHandlers() {
       throw error
     }
     return target
-  })
-
-  ipcMain.handle('zcode:config:read', async (event) => {
-    assertTrustedSender(event)
-    return readConfig()
-  })
-
-  ipcMain.handle('zcode:config:update', async (event, patch) => {
-    assertTrustedSender(event)
-    const serialized = JSON.stringify(patch ?? null)
-    if (serialized.length > 1024 * 1024) {
-      throw new Error('Config patch is too large')
-    }
-    return updateConfig(patch)
-  })
-
-  ipcMain.handle('zcode:config:open', async (event) => {
-    assertTrustedSender(event)
-    const { file } = getConfigPaths()
-    if (!fs.existsSync(file)) {
-      await fs.promises.mkdir(path.dirname(file), { recursive: true })
-      await fs.promises.writeFile(
-        file,
-        `${JSON.stringify({ $schema: 'https://opencode.ai/config.json' }, null, 2)}\n`,
-        { encoding: 'utf8', mode: 0o600 },
-      )
-    }
-    const error = await shell.openPath(file)
-    if (error) throw new Error(error)
-    return file
   })
 
   ipcMain.handle('zcode:app:clear-cache', async (event) => {
@@ -532,45 +410,24 @@ function registerIpcHandlers() {
     return github.disconnectPat()
   })
 
-  ipcMain.handle('zcode:github:pull-requests', async (event, directory) => {
+  ipcMain.handle('zcode:github:repository', (event, directory) => {
     assertTrustedSender(event)
-    if (typeof directory !== 'string' || !fs.existsSync(directory)) {
-      throw new Error('A valid project directory is required')
-    }
+    return github.getRepository(directory)
+  })
+
+  ipcMain.handle('zcode:github:pull-requests', (event, directory) => {
+    assertTrustedSender(event)
     return github.listPullRequests(directory)
   })
 
-  ipcMain.handle('zcode:github:open-repository', async (event, directory) => {
+  ipcMain.handle('zcode:github:open-repository', (event, directory) => {
     assertTrustedSender(event)
-    if (typeof directory !== 'string' || !fs.existsSync(directory)) {
-      throw new Error('A valid project directory is required')
-    }
     return github.openRepository(directory)
   })
 
   ipcMain.handle('zcode:app:open-external', async (event, url) => {
     assertTrustedSender(event)
     return github.openExternal(url)
-  })
-
-  ipcMain.handle('zcode:providers:test', async (event, input) => {
-    assertTrustedSender(event)
-    const baseUrl = typeof input?.baseUrl === 'string' ? input.baseUrl.trim() : ''
-    const apiKey = typeof input?.apiKey === 'string' ? input.apiKey.trim() : ''
-    if (!/^https?:\/\//i.test(baseUrl)) throw new Error('Invalid Base URL')
-    const target = `${baseUrl.replace(/\/+$/, '')}/models`
-    const response = await fetch(target, {
-      headers: {
-        Accept: 'application/json',
-        ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-      },
-      signal: AbortSignal.timeout(15000),
-    })
-    return {
-      ok: response.ok,
-      status: response.status,
-      message: response.ok ? 'Endpoint responded' : `Endpoint returned ${response.status}`,
-    }
   })
 
   ipcMain.handle('zcode:preferences:set-menu-bar', async (event, enabled) => {
@@ -587,7 +444,7 @@ function registerIpcHandlers() {
       electron: process.versions.electron,
       platform: process.platform,
       isPackaged: app.isPackaged,
-      engineBinary: findOpenCodeBinary(),
+      engineVersion: engine.status().version,
     }
   })
 
@@ -605,7 +462,7 @@ function installPackagedContentSecurityPolicy() {
       responseHeaders: {
         ...details.responseHeaders,
         'Content-Security-Policy': [
-          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://avatars.githubusercontent.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'",
         ],
       },
     })
@@ -626,8 +483,8 @@ if (!gotSingleInstanceLock) {
       applicationName: APP_NAME,
       applicationVersion: app.getVersion(),
       version: `Electron ${process.versions.electron}`,
-      copyright: 'Z code · Local-first desktop client for the OpenCode engine.',
-      credits: 'Z code runs OpenCode locally. No account, cloud sync, or telemetry.',
+      copyright: 'Z code · Built-in Z Engine.',
+      credits: 'Session history, configuration, and token usage are stored locally.',
     })
 
     if (!app.isPackaged && process.platform === 'darwin') {
@@ -635,22 +492,27 @@ if (!gotSingleInstanceLock) {
       if (fs.existsSync(iconPath)) app.dock?.setIcon(iconPath)
     }
 
-    engine = new EngineManager({
-      onEvent: (event) => sendToRenderer('zcode:engine-event', event),
-      onStatus: (status) => broadcastEngineStatus(status),
-    })
+    // The desktop smoke test runs a disposable profile with a mock provider.
+    const smokeHome = process.argv.includes('--zcode-smoke-test') && path.isAbsolute(process.env.ZCODE_SMOKE_HOME || '')
+      ? process.env.ZCODE_SMOKE_HOME : undefined
+    const dataHome = smokeHome ?? homedir()
+    const smokeGitHub = smokeHome && process.env.ZCODE_SMOKE_GITHUB_ORIGIN
+      ? new URL(process.env.ZCODE_SMOKE_GITHUB_ORIGIN) : null
+    const githubFixture = smokeGitHub?.protocol === 'http:' && smokeGitHub.hostname === '127.0.0.1'
+    github = createGitHub(githubFixture ? {
+      apiUrl: smokeGitHub.origin,
+      requestTimeout: 1500,
+      keychain: createKeychain({ file: path.join(smokeHome, 'github-smoke.keychain') }),
+      open: (url) => fs.promises.writeFile(path.join(smokeHome, 'last-github-url'), url),
+    } : { open: (url) => shell.openExternal(url) })
+    engine = new ZEngine(path.join(dataHome, '.zcode'), (event) => sendToRenderer('zengine:event', event))
+    void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
 
     installPackagedContentSecurityPolicy()
     registerIpcHandlers()
     buildApplicationMenu()
     setTrayEnabled(true)
     createWindow()
-
-    void engine.ensureReady().catch((error) => {
-      const message = error instanceof Error ? error.message : String(error)
-      broadcastEngineStatus('offline', message)
-      console.error(`[zcode] engine start failed: ${message}`)
-    })
 
     app.on('activate', () => {
       showMainWindow()
@@ -679,10 +541,10 @@ if (!gotSingleInstanceLock) {
 
 process.on('SIGINT', () => {
   isQuitting = true
-  void engine?.dispose().finally(() => app.quit())
+  app.quit()
 })
 
 process.on('SIGTERM', () => {
   isQuitting = true
-  void engine?.dispose().finally(() => app.quit())
+  app.quit()
 })

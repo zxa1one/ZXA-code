@@ -31,6 +31,8 @@ coverage/
 *.crt
 *.p8
 *.mobileprovision
+*.keychain
+*.keychain-db
 id_rsa*
 id_ed25519*
 *.secret
@@ -43,6 +45,17 @@ id_ed25519*
 .git-credentials
 engine-auth.json
 **/engine-auth.json
+
+# Local Z Engine data. Project skill directories can be versioned.
+.zcode/config.json
+.zcode/mcp.json
+.zcode/hooks.json
+.zcode/sessions/
+.zcode/checkpoints/
+.zcode/command-logs/
+.zcode/token-usage.jsonl
+.zcode/token-summary.json
+.zcode/hook-events.jsonl
 
 # ── Local-only overrides and temp configuration ─────────────────────────────
 *.local

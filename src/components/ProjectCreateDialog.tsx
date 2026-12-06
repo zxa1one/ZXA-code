@@ -4,9 +4,10 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { FolderOpen, FolderPlus, LoaderCircle, X } from 'lucide-react'
 import { useI18n } from '../i18n/useI18n'
-import { getDesktopBridge } from '../services/opencode'
+import { getDesktopBridge } from '../services/zEngine'
 import { useAppStore } from '../store/useAppStore'
 import { cn } from '../lib/cn'
+import { MotionButton } from './ui/MotionButton'
 
 export function ProjectCreateDialog() {
   const { t } = useI18n()
@@ -125,14 +126,14 @@ export function ProjectCreateDialog() {
                         {t('projectCreate.description')}
                       </p>
                     </div>
-                    <button
+                    <MotionButton
                       type="button"
                       onClick={close}
                       aria-label={t('app.close')}
                       className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
                     >
                       <X size={14} />
-                    </button>
+                    </MotionButton>
                   </div>
 
                   <div className="space-y-3.5 px-4 py-4">
@@ -161,14 +162,14 @@ export function ProjectCreateDialog() {
                           spellCheck={false}
                           className="h-9 min-w-0 flex-1 rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 font-mono text-[12.5px] text-primary outline-none transition-colors focus:border-line-focus"
                         />
-                        <button
+                        <MotionButton
                           type="button"
                           onClick={() => void chooseParent()}
                           className="flex h-9 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-2.5 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
                         >
                           <FolderOpen size={13} strokeWidth={1.7} />
                           {t('projectCreate.browse')}
-                        </button>
+                        </MotionButton>
                       </div>
                     </label>
 
@@ -186,25 +187,25 @@ export function ProjectCreateDialog() {
                   </div>
 
                   <div className="flex items-center justify-end gap-2 border-t border-line bg-muted px-4 py-3">
-                    <button
+                    <MotionButton
                       type="button"
                       onClick={close}
                       className="flex h-8 items-center rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
                     >
                       {t('projectCreate.cancel')}
-                    </button>
-                    <button
+                    </MotionButton>
+                    <MotionButton
                       type="submit"
                       disabled={busy || !name.trim() || !parent.trim()}
                       className={cn(
-                        'flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent-primary px-3 text-[12.5px] font-medium text-[var(--text-on-accent)] transition-all hover:opacity-90 active:scale-[0.98]',
+                        'flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-accent-primary px-3 text-[12.5px] font-medium text-[var(--text-on-accent)] transition-all hover:opacity-90',
                         (busy || !name.trim() || !parent.trim()) &&
                           'cursor-not-allowed opacity-50',
                       )}
                     >
                       {busy && <LoaderCircle size={13} className="animate-spin" />}
                       {busy ? t('projectCreate.creating') : t('projectCreate.create')}
-                    </button>
+                    </MotionButton>
                   </div>
                 </motion.form>
               </motion.div>

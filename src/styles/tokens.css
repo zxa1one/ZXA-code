@@ -14,6 +14,9 @@
   --bg-hover-soft: #1b1b1d;
   --bg-muted: #18181a;
   --bg-scrim: rgba(8, 8, 9, 0.58);
+  --chat-user-surface: color-mix(in srgb, #242426 94%, transparent);
+  --chat-pill-surface: #29292d;
+  --chat-log-surface: #1a1a1e;
 
   /* ── Hairlines & edges ────────────────────────────────────────────────── */
   --border-color: #232325;
@@ -51,6 +54,16 @@
   --warning-surface: #211b11;
   --status-online: #75b98d;
   --status-online-soft: rgba(117, 185, 141, 0.12);
+  --chat-added: #8dcca5;
+  --chat-removed: #ff9b9b;
+  --chat-added-bg: rgba(110, 190, 144, 0.11);
+  --chat-removed-bg: rgba(236, 108, 112, 0.11);
+  --chat-link: #b3b9fc;
+  --danger: #e5484d;
+  --danger-hover: #d93c42;
+  --danger-soft: rgba(229, 72, 77, 0.14);
+  --danger-border: rgba(229, 72, 77, 0.38);
+  --danger-contrast: #ffffff;
   --selection-background: rgba(107, 108, 235, 0.28);
   --focus-ring: rgba(107, 108, 235, 0.78);
   --switch-off: #323238;
@@ -92,6 +105,9 @@
   --bg-hover-soft: #f2f2f5;
   --bg-muted: #f7f7f9;
   --bg-scrim: rgba(20, 20, 24, 0.32);
+  --chat-user-surface: color-mix(in srgb, #f6f6f8 94%, transparent);
+  --chat-pill-surface: #eeeff3;
+  --chat-log-surface: #f6f6f9;
 
   --border-color: #e4e4e8;
   --border-color-strong: #e4e4e8;
@@ -121,6 +137,16 @@
   --warning-surface: #fdf7e8;
   --status-online: #2f8f53;
   --status-online-soft: rgba(38, 132, 74, 0.12);
+  --chat-added: #206c3d;
+  --chat-removed: #aa2e35;
+  --chat-added-bg: rgba(38, 132, 74, 0.10);
+  --chat-removed-bg: rgba(217, 48, 54, 0.08);
+  --chat-link: #3a468f;
+  --danger: #d93036;
+  --danger-hover: #c4272d;
+  --danger-soft: rgba(217, 48, 54, 0.09);
+  --danger-border: rgba(217, 48, 54, 0.28);
+  --danger-contrast: #ffffff;
   --switch-off: #d7d7dd;
 
   --scrollbar-thumb: #c8c8d0;

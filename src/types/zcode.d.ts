@@ -1,24 +1,3 @@
-interface ZCodeEngineIpcResponse {
-  ok: boolean
-  status: number
-  statusText: string
-  contentType: string
-  text: string
-}
-
-interface ZCodeEngineIpcStatus {
-  status: 'starting' | 'connected' | 'offline'
-  version: string | null
-  baseUrl: string | null
-  error: string | null
-}
-
-interface ZCodeConfigSnapshot {
-  path: string
-  data: Record<string, unknown>
-  content?: string
-}
-
 interface ZCodeMenuAction {
   action: string
   payload?: unknown
@@ -30,26 +9,7 @@ interface ZCodeAppInfo {
   electron: string
   platform: string
   isPackaged: boolean
-  engineBinary: string | null
-}
-
-interface ZCodeGitHubStatus {
-  connected: boolean
-  source: 'gh' | 'pat' | null
-  login: string | null
-  name: string | null
-  avatarUrl: string | null
-  ghInstalled: boolean
-  ghAuthenticated: boolean
-  patPresent: boolean
-}
-
-interface ZCodePullRequest {
-  number: number
-  title: string
-  branch: string
-  url: string
-  draft: boolean
+  engineVersion: string
 }
 
 interface ZCodeBridge {
@@ -82,40 +42,17 @@ interface ZCodeBridge {
     }) => Promise<string>
   }
   onMenuAction: (callback: (action: ZCodeMenuAction) => void) => () => void
-  engine: {
-    request: (input: {
-      path: string
-      method?: string
-      body?: string
-      directory?: string
-    }) => Promise<ZCodeEngineIpcResponse>
-    status: () => Promise<ZCodeEngineIpcStatus>
-    start: () => Promise<ZCodeEngineIpcStatus>
-    restart: () => Promise<ZCodeEngineIpcStatus>
-    onEvent: (callback: (event: unknown) => void) => () => void
-    onStatus: (callback: (status: ZCodeEngineIpcStatus) => void) => () => void
-  }
-  config: {
-    read: () => Promise<ZCodeConfigSnapshot>
-    update: (patch: Record<string, unknown>) => Promise<ZCodeConfigSnapshot>
-    openFile: () => Promise<string>
-  }
-  providers: {
-    test: (input: { baseUrl: string; apiKey?: string }) => Promise<{
-      ok: boolean
-      status: number
-      message: string
-    }>
-  }
   github: {
-    status: () => Promise<ZCodeGitHubStatus>
-    connect: (token: string) => Promise<ZCodeGitHubStatus>
-    disconnect: () => Promise<ZCodeGitHubStatus>
-    pullRequests: (directory: string) => Promise<ZCodePullRequest[]>
+    status: () => Promise<import('../types').GitHubStatus>
+    connect: (token: string) => Promise<import('../types').GitHubStatus>
+    disconnect: () => Promise<import('../types').GitHubStatus>
+    repository: (directory: string) => Promise<import('../types').GitHubRepository>
+    pullRequests: (directory: string) => Promise<import('../types').PullRequestSummary[]>
     openRepository: (directory: string) => Promise<string>
   }
 }
 
 interface Window {
   zcode?: ZCodeBridge
+  zEngine?: import('../../electron/engine/contracts').EngineBridge
 }

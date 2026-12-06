@@ -153,6 +153,12 @@
   }
 }
 
+:root[data-motion='reduced'] .typing-dot,
+:root[data-motion='reduced'] .animate-soft-pulse {
+  animation: none !important;
+  opacity: 0.7;
+}
+
 @keyframes typing-dot {
   0%,
   70%,

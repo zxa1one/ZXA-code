@@ -1,28 +1,32 @@
 {
   "name": "z-code",
   "private": true,
-  "version": "1.0.0",
-  "description": "Z code — local-first macOS desktop shell for OpenCode",
+  "version": "2.0.0",
+  "description": "Z code — local-first macOS coding app powered by Z Engine",
   "author": "Z code",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
-    "dev:electron": "node scripts/dev-electron.mjs",
+    "dev:electron": "npm run build:engine && node scripts/dev-electron.mjs",
     "electron": "electron .",
-    "build": "tsc -b && vite build",
+    "build": "tsc -b && npm run build:engine && vite build",
     "preview": "vite preview",
-    "engine": "node scripts/start-engine.mjs",
     "icons": "node scripts/generate-icons.mjs",
-    "dist:mac": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64"
+    "dist:mac": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64",
+    "build:engine": "tsc -p tsconfig.engine.json",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.engine.json",
+    "test": "npm run build:engine && node --test tests/*.test.mjs"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "diff": "^8.0.4",
     "framer-motion": "^15.0.1",
-    "jsonc-parser": "^3.3.1",
     "lucide-react": "^1.88.0",
     "prism-react-renderer": "^2.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "yaml": "^2.9.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

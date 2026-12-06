@@ -1,17 +1,21 @@
+import { lazy, Suspense } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
+import { useI18n } from '../../i18n/useI18n'
 import { useAppStore } from '../../store/useAppStore'
 import { AppearanceSettingsPage } from './AppearanceSettingsPage'
 import { DataEngineSettingsPage } from './DataEngineSettingsPage'
 import { GeneralSettingsPage } from './GeneralSettingsPage'
 import { GitHubSettingsPage } from './GitHubSettingsPage'
 import { KeyboardSettingsPage } from './KeyboardSettingsPage'
-import { McpSkillsSettingsPage } from './McpSkillsSettingsPage'
 import { ModelsSettingsPage } from './ModelsSettingsPage'
 import { PermissionsSettingsPage } from './PermissionsSettingsPage'
 import { ProjectsSettingsPage } from './ProjectsSettingsPage'
 import { ProvidersSettingsPage } from './ProvidersSettingsPage'
 
+const McpSkillsSettingsPage = lazy(() => import('./McpSkillsSettingsPage').then((module) => ({ default: module.McpSkillsSettingsPage })))
+
 export function SettingsView() {
+  const { t } = useI18n()
   const settingsPage = useAppStore((state) => state.settingsPage)
 
   return (
@@ -34,7 +38,11 @@ export function SettingsView() {
               {settingsPage === 'providers' && <ProvidersSettingsPage />}
               {settingsPage === 'models' && <ModelsSettingsPage />}
               {settingsPage === 'permissions' && <PermissionsSettingsPage />}
-              {settingsPage === 'mcp-skills' && <McpSkillsSettingsPage />}
+              {settingsPage === 'mcp-skills' && (
+                <Suspense fallback={<p role="status" className="text-[13px] text-muted-fg">{t('settings.extensions.loading')}</p>}>
+                  <McpSkillsSettingsPage />
+                </Suspense>
+              )}
               {settingsPage === 'projects' && <ProjectsSettingsPage />}
               {settingsPage === 'github' && <GitHubSettingsPage />}
               {settingsPage === 'data-engine' && <DataEngineSettingsPage />}

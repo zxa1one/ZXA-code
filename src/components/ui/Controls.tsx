@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { cn } from '../../lib/cn'
+import { MotionButton } from './MotionButton'
 
 interface IconButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   label: string
@@ -18,14 +19,14 @@ export function IconButton({
   ...props
 }: IconButtonProps) {
   return (
-    <button
+    <MotionButton
       type="button"
       aria-label={label}
       title={label}
       aria-pressed={active || undefined}
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-[var(--radius-control)] text-secondary transition-all duration-150',
-        'hover:bg-hover hover:text-primary active:scale-[0.96]',
+        'flex shrink-0 items-center justify-center rounded-[var(--radius-control)] text-secondary transition-colors duration-150',
+        'hover:bg-hover hover:text-primary',
         'disabled:pointer-events-none disabled:opacity-30',
         size === 'md' ? 'h-7 w-7' : 'h-6 w-6',
         active && 'bg-hover text-primary',
@@ -34,7 +35,7 @@ export function IconButton({
       {...props}
     >
       {icon}
-    </button>
+    </MotionButton>
   )
 }
 
@@ -64,19 +65,22 @@ export function Switch({
   checked,
   onChange,
   label,
+  disabled = false,
 }: {
   checked: boolean
   onChange: (checked: boolean) => void
   label: string
+  disabled?: boolean
 }) {
   return (
-    <button
+    <MotionButton
       type="button"
       role="switch"
+      disabled={disabled}
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className="flex h-[22px] w-[40px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-200"
+      className="flex h-[22px] w-[40px] shrink-0 items-center rounded-full p-[2px] transition-colors duration-200 disabled:opacity-50"
       style={{
         backgroundColor: checked ? 'var(--accent-primary)' : 'var(--switch-off)',
       }}
@@ -86,7 +90,7 @@ export function Switch({
         transition={{ type: 'spring', stiffness: 500, damping: 34 }}
         className="h-[18px] w-[18px] shrink-0 rounded-full bg-white shadow-[var(--shadow-knob)]"
       />
-    </button>
+    </MotionButton>
   )
 }
 

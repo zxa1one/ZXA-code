@@ -8,7 +8,7 @@ import { SettingsView } from './components/settings/SettingsView'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import { Workspace } from './components/Workspace'
-import { getDesktopBridge } from './services/opencode'
+import { getDesktopBridge } from './services/zEngine'
 import { useAppStore } from './store/useAppStore'
 import type { ChatWidth, FontScale, RadiusStyle } from './types'
 
@@ -92,6 +92,7 @@ export default function App() {
   useEffect(() => {
     const root = document.documentElement
     root.dataset.theme = resolvedTheme
+    root.dataset.motion = preferences.motionPreference
     document
       .querySelector('meta[name="theme-color"]')
       ?.setAttribute('content', resolvedTheme === 'light' ? '#FFFFFF' : '#111112')
@@ -139,6 +140,7 @@ export default function App() {
     preferences.backgroundOpacity,
     preferences.chatWidth,
     preferences.fontScale,
+    preferences.motionPreference,
     preferences.radiusStyle,
     preferences.themeMode,
     preferences.vibrancy,

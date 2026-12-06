@@ -3,6 +3,7 @@ import { ChevronDown, Folder, FolderGit2, FolderPlus } from 'lucide-react'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
 import { MenuItem, MenuLabel, MenuSeparator, Popover } from './ui/Popover'
+import { MotionButton } from './ui/MotionButton'
 
 function ProjectSelector() {
   const [open, setOpen] = useState(false)
@@ -16,7 +17,7 @@ function ProjectSelector() {
 
   return (
     <div className="relative">
-      <button
+      <MotionButton
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
@@ -32,7 +33,7 @@ function ProjectSelector() {
             (projects.length === 0 ? t('hero.addProject') : t('hero.loadingProjects'))}
         </span>
         <ChevronDown size={11} strokeWidth={1.8} className="ml-0.5 shrink-0 text-muted-fg" />
-      </button>
+      </MotionButton>
 
       <Popover open={open} onClose={() => setOpen(false)} className="w-[300px]">
         <MenuLabel>{t('hero.localProjects')}</MenuLabel>
@@ -89,7 +90,7 @@ function FolderSelector() {
 
   return (
     <div className="relative">
-      <button
+      <MotionButton
         type="button"
         onClick={() => setOpen((value) => !value)}
         aria-haspopup="menu"
@@ -103,7 +104,7 @@ function FolderSelector() {
           {selectedProject?.name ?? t('hero.addProject')}
         </span>
         <ChevronDown size={11} strokeWidth={1.8} className="ml-0.5 text-muted-fg" />
-      </button>
+      </MotionButton>
 
       <Popover open={open} onClose={() => setOpen(false)} className="w-[312px]">
         <MenuLabel>{t('hero.sessionDirectory')}</MenuLabel>

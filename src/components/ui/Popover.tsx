@@ -11,6 +11,7 @@ import {
   floatingInitial,
   floatingSpring,
 } from '../../lib/motion'
+import { MotionButton } from './MotionButton'
 
 interface PopoverProps {
   open: boolean
@@ -174,7 +175,7 @@ export function MenuItem({
 }: MenuItemProps) {
   const { t } = useI18n()
   return (
-    <button
+    <MotionButton
       type="button"
       onClick={onClick}
       className={cn(
@@ -206,7 +207,7 @@ export function MenuItem({
         )}
       </span>
       {selected && <Check size={13} className="mt-[2px] shrink-0 text-primary" />}
-    </button>
+    </MotionButton>
   )
 }
 

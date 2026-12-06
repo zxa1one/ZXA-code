@@ -1,5 +1,6 @@
-export type MessageRole = 'user' | 'assistant'
-export type MessageStatus = 'streaming' | 'complete' | 'error'
+import type { ChatMessage, EditorId } from '../electron/engine/contracts'
+export type { ChatMessage, ChatMessagePart, EditorId, PendingPermission } from '../electron/engine/contracts'
+
 export type PermissionModeId = 'ask' | 'auto' | 'plan' | 'full'
 
 export type GroupByMode = 'status' | 'project' | 'date' | 'none' | 'running'
@@ -28,7 +29,6 @@ export type SettingsPageId =
   | 'github'
   | 'data-engine'
 
-export type EditorId = 'vscode' | 'cursor' | 'zed' | 'xcode' | 'system'
 export type StartupBehavior = 'restore' | 'new'
 export type TimeFormat = '24h' | '12h'
 export type EngineStatus = 'checking' | 'online' | 'offline'
@@ -64,45 +64,12 @@ export interface GeneralPreferences {
   motionPreference: MotionPreference
   showChatDino: boolean
   hiddenModelIds: string[]
-}
-
-export interface AliyunProviderConfig {
-  /** Transient form value. The key is written to the local engine credential store, never to localStorage. */
-  apiKey: string
-  baseUrlMode: 'cn' | 'intl' | 'custom'
-  customBaseUrl: string
-  modelIds: string[]
+  disabledProviderIds: string[]
 }
 
 export interface ThinkingOption {
   id: string
   label: string
-}
-
-export type ChatMessagePart =
-  | { id: string; type: 'text'; text: string }
-  | { id: string; type: 'reasoning'; text: string; complete: boolean }
-  | {
-      id: string
-      type: 'tool'
-      toolCallId: string
-      name: string
-      status: 'streaming' | 'running' | 'completed' | 'error'
-      input?: string | Record<string, unknown>
-      content?: string
-      error?: string
-    }
-  | { id: string; type: 'error'; message: string }
-
-export interface ChatMessage {
-  id: string
-  role: MessageRole
-  content: string
-  createdAt: number
-  status: MessageStatus
-  attachments?: string[]
-  parts?: ChatMessagePart[]
-  modelName?: string
 }
 
 export interface ChatSession {
@@ -123,6 +90,19 @@ export interface Project {
   branch: string
 }
 
+export type GitHubIssue =
+  | 'project-required' | 'project-unavailable' | 'no-remote' | 'git-unavailable'
+  | 'token-format' | 'invalid-token' | 'forbidden' | 'repo-access' | 'rate-limit'
+  | 'timeout' | 'network' | 'service' | 'response'
+  | 'keychain-read' | 'keychain-write' | 'keychain-delete'
+  | 'gh-command' | 'not-connected' | 'open-url' | 'unavailable'
+
+export interface GitHubRepository {
+  owner: string
+  repo: string
+  webUrl: string
+}
+
 export interface GitHubStatus {
   connected: boolean
   source: 'gh' | 'pat' | null
@@ -132,6 +112,8 @@ export interface GitHubStatus {
   ghInstalled: boolean
   ghAuthenticated: boolean
   patPresent: boolean
+  patError?: GitHubIssue
+  ghError?: GitHubIssue
 }
 
 export interface PullRequestSummary {
@@ -168,14 +150,4 @@ export interface PermissionOption {
   id: PermissionModeId
   name: string
   description: string
-}
-
-export interface PendingPermission {
-  id: string
-  sessionID: string
-  action: string
-  resources: string[]
-  save?: string[]
-  message?: string
-  createdAt: number
 }
