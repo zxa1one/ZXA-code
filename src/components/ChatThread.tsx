@@ -102,8 +102,18 @@ const AssistantMessage = memo(function AssistantMessage({
   const [reverting, setReverting] = useState(false)
   const streaming = message.status === 'streaming'
   const parts = message.parts ?? []
-  const { process, answer, notices } = partitionReply(parts, streaming)
-  const response = answer || (!streaming && !parts.some((part) => part.type === 'text') ? message.content : '')
+  const { process: rawProcess, answer, notices } = partitionReply(parts, streaming)
+  const lastToolIndex = parts.findLastIndex((part) => part.type === 'tool')
+  const hasRunningTool = parts.some((part) => part.type === 'tool' && part.status === 'running')
+  const liveAnswerParts = streaming && !answer && !hasRunningTool
+    ? parts.slice(lastToolIndex + 1).filter((part): part is Extract<typeof part, { type: 'text' }> => (
+      part.type === 'text' && !part.phase && Boolean(part.text.trim())
+    ))
+    : []
+  const liveIds = liveAnswerParts.length ? new Set(liveAnswerParts.map(({ id }) => id)) : undefined
+  const process = liveIds ? rawProcess.filter((part) => !liveIds.has(part.id)) : rawProcess
+  const liveAnswer = liveAnswerParts.map(({ text }) => text).join('\n\n')
+  const response = answer || liveAnswer || (!streaming && !parts.some((part) => part.type === 'text') ? message.content : '')
   const openLocation = (location: FileLocation) => void openSourceFile(sessionId, location)
   const metrics = message.metrics
 
