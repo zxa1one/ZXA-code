@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs'
-import { appendFile, mkdir, open } from 'node:fs/promises'
+import { appendFile, mkdir, open, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { TokenCounts, TokenSummary } from '../contracts.js'
@@ -34,16 +34,26 @@ function increment(counts: TokenCounts, entry: UsageEntry) {
 }
 
 export class Telemetry {
-  readonly usagePath: string
   readonly summaryPath: string
+  readonly #directory: string
+  readonly #legacyPath: string
   readonly #now: () => Date
   readonly #queue = serialQueue()
   #state?: TokenSummary
 
   constructor(directory: string, now = () => new Date()) {
-    this.usagePath = path.join(directory, 'token-usage.jsonl')
+    this.#directory = directory
+    this.#legacyPath = path.join(directory, 'token-usage.jsonl')
     this.summaryPath = path.join(directory, 'token-summary.json')
     this.#now = now
+  }
+
+  #fileForMonth(month: string) {
+    return path.join(this.#directory, `token-usage-${month}.jsonl`)
+  }
+
+  get usagePath(): string {
+    return this.#fileForMonth(dateOf(this.#now()).slice(0, 7))
   }
 
   #apply(summary: TokenSummary, entry: UsageEntry) {
@@ -60,6 +70,21 @@ export class Telemetry {
     increment(summary.byModel[key] ??= zero(), entry)
   }
 
+  async #scanFile(file: string, summary: TokenSummary) {
+    const reader = createInterface({ input: createReadStream(file), crlfDelay: Infinity })
+    for await (const line of reader) {
+      if (!line) continue
+      let entry
+      try {
+        entry = JSON.parse(line) as UsageEntry
+      } catch {
+        // A partial entry after a crash cannot contribute exact counts.
+        continue
+      }
+      if (entry?.app === 'zcode') this.#apply(summary, entry)
+    }
+  }
+
   async #current(): Promise<TokenSummary> {
     const now = this.#now()
     const date = dateOf(now)
@@ -71,20 +96,14 @@ export class Telemetry {
       month: { month, ...zero() },
       byModel: {},
     }
-    await mkdir(path.dirname(this.usagePath), { recursive: true, mode: 0o700 })
-    await (await open(this.usagePath, 'a', 0o600)).close()
-    const reader = createInterface({ input: createReadStream(this.usagePath), crlfDelay: Infinity })
-    for await (const line of reader) {
-      if (!line) continue
-      let entry
-      try {
-        entry = JSON.parse(line) as UsageEntry
-      } catch {
-        // A partial entry after a crash cannot contribute exact counts.
-        continue
-      }
-      if (entry?.app === 'zcode') this.#apply(next, entry)
+    const monthlyFile = this.#fileForMonth(month)
+    await mkdir(this.#directory, { recursive: true, mode: 0o700 })
+    await (await open(monthlyFile, 'a', 0o600)).close()
+    // Read legacy single-file log if present so pre-rotation history remains visible.
+    if (await stat(this.#legacyPath).then((info) => info.isFile(), () => false)) {
+      await this.#scanFile(this.#legacyPath, next)
     }
+    await this.#scanFile(monthlyFile, next)
     this.#state = next
     return next
   }
@@ -100,10 +119,13 @@ export class Telemetry {
   record(input: Omit<UsageEntry, 'timestamp' | 'app'>) {
     return this.#queue(async () => {
       const state = await this.#current()
-      const timestamp = this.#now().toISOString()
+      const at = this.#now()
+      const timestamp = at.toISOString()
+      const date = dateOf(at)
+      const monthlyFile = this.#fileForMonth(date.slice(0, 7))
       const entry: UsageEntry = { timestamp, app: 'zcode', ...input }
-      await appendFile(this.usagePath, `${JSON.stringify(entry)}\n`, { mode: 0o600, flush: true })
-      if (dateOf(new Date(timestamp)) !== state.today.date) {
+      await appendFile(monthlyFile, `${JSON.stringify(entry)}\n`, { mode: 0o600, flush: true })
+      if (date !== state.today.date) {
         const current = await this.#current()
         await writeJSON(this.summaryPath, current)
         return structuredClone(current)

@@ -2,6 +2,12 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v4.1.3 · 2026-12-07 01:52
+
+- 正式更名为 **ZXA code**：全面更新应用名称、AppId（`com.zxacode.app`）、窗口标题、菜单栏、界面双语文案、图标元数据与双端安装包产物名（底层 `~/.zcode` 本地数据目录与凭据标识向下兼容，历史记录与配置无缝保留）。
+- Token 用量日志按月轮转：明细日志改为按月落盘至 `~/.zcode/token-usage-YYYY-MM.jsonl`（兼容读取历史 `token-usage.jsonl`），避免单文件长期无限膨胀与跨天重建耗时增长。
+- 新增 GitHub Actions CI 工作流（`.github/workflows/ci.yml`）：每次推送或 PR 自动在 `macos-latest` 运行 `typecheck` 与全套单元测试。
+
 ## v4.1.2 · 2026-12-07 00:45
 
 - 优化「划词引用提问」触发时机（macOS / Windows 同步）：鼠标拖拽选择文本过程中不再遮挡弹出，松开鼠标完成选择后才出现「引用提问」浮窗按钮。
@@ -62,7 +68,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-4.1.2-arm64.dmg`
+- `release/ZXA.code-4.1.3-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -74,8 +80,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-4.1.2-x64-setup.exe`
-- `release/ZXA.code-4.1.2-arm64-setup.exe`
+- `release/ZXA.code-4.1.3-x64-setup.exe`
+- `release/ZXA.code-4.1.3-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

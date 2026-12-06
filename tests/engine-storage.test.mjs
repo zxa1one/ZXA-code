@@ -40,6 +40,11 @@ test('usage appends exact JSONL rows, aggregates today/month/model, and rebuilds
   assert.deepEqual(summary.byModel['compat/one'], { inputTokens: 20, outputTokens: 8, reasoningTokens: 6, cacheReadTokens: 10, totalTokens: 28 })
   assert.equal(summary.byModel['compat/two'].totalTokens, 5)
   assert.deepEqual(await new Telemetry(data, () => now).summary(), summary)
+  now = new Date(2027, 0, 2, 10, 0)
+  await telemetry.record(current)
+  assert.equal(path.basename(telemetry.usagePath), 'token-usage-2027-01.jsonl')
+  assert.equal((await telemetry.summary()).month.month, '2027-01')
+  assert.equal((await telemetry.summary()).month.totalTokens, 14)
 })
 
 function sendSse(response, events) {
