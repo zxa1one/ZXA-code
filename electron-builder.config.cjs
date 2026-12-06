@@ -53,7 +53,6 @@ module.exports = {
     target: [
       {
         target: 'nsis',
-        arch: ['x64', 'arm64'],
       },
     ],
     icon: fs.existsSync(icoPath) ? icoPath : undefined,

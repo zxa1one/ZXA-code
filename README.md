@@ -4,7 +4,8 @@
 
 ## v4.1.3 · 2026-12-07 01:52
 
-- 正式更名为 **ZXA code**：全面更新应用名称、AppId（`com.zxacode.app`）、窗口标题、菜单栏、界面双语文案、图标元数据与双端安装包产物名（底层 `~/.zcode` 本地数据目录与凭据标识向下兼容，历史记录与配置无缝保留）。
+- 正式更名为 **ZXA code**：全面更新应用名称、AppId（`com.zxacode.app`）、窗口标题、菜单栏、界面双语文案、图标元数据与双端安装包产物名（底层 `~/.zcode` 本地数据目录与凭据标识向下兼容，历史记录与配置无缝保留）。曾安装过旧版 `Z code` 的用户安装新版 `ZXA code` 后可直接删除/卸载旧版 `Z code`。
+- 双端全自动发布工作流（`.github/workflows/release.yml`）：推送 `v*` 标签自动并行构建 macOS `.dmg` 与 Windows 独立架构 `x64` / `arm64` 安装包（不再产生重复的双架构合集包），并自动从 `README.md` 提取更新说明写入 Release。
 - Token 用量日志按月轮转：明细日志改为按月落盘至 `~/.zcode/token-usage-YYYY-MM.jsonl`（兼容读取历史 `token-usage.jsonl`），避免单文件长期无限膨胀与跨天重建耗时增长。
 - 新增 GitHub Actions CI 工作流（`.github/workflows/ci.yml`）：每次推送或 PR 自动在 `macos-latest` 运行 `typecheck` 与全套单元测试。
 
