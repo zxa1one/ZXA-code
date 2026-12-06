@@ -16,13 +16,17 @@ export function dangerousCommand(command: string): boolean {
   const device = /(?:^|=)\/dev\/(?:r?disk|sd|vd|hd|nvme|mmcblk)[\w/.-]*$/i
   const universal = /^(?:(?:\/\.)?\/(?:\*{1,2}|\.)?|~(?:\/\*{1,2}|\/)?|\$HOME(?:\/\*{1,2}|\/)?)$/
   const system = /^\/(?:System|Library|usr|etc|bin|sbin|private|var|Users|Volumes|Applications)(?:\/\*{1,2}|\/?)(?:\/)?$/
+  // Windows drive roots, environment roots and wildcards behave like `/` and `~` above.
+  const volume = /^(?:[a-z]:|%systemroot%|%windir%|%programfiles(?:\(x86\))?%|\$env:(?:systemroot|windir)|%)?[\\/]*(?:\*{1,2}|\.)?$/i
   for (const statement of normalized.split(/[\n;&|()`]/)) {
     const tokens = statement.trim().split(/\s+/)
     for (const [index, token] of tokens.entries()) {
-      const executable = token.slice(token.lastIndexOf('/') + 1).toLowerCase()
+      const executable = token.slice(Math.max(token.lastIndexOf('/'), token.lastIndexOf('\\')) + 1).toLowerCase()
       const args = tokens.slice(index + 1)
       if (/^(?:mkfs(?:\.[\w-]+)?|newfs(?:_[\w-]+)?|wipefs|shutdown|reboot|halt|poweroff)$/.test(executable)) return true
+      if (/^(?:format|diskpart|bcdedit|restart-computer|stop-computer)$/.test(executable)) return true
       if (executable === 'diskutil' && args.some((arg) => /^(?:erase|partition|zero|random|secureErase)/i.test(arg))) return true
+      if (executable === 'cipher' && args.some((arg) => /^\/w/i.test(arg))) return true
       if (executable === 'dd' && args.some((arg) => /^of=/i.test(arg) && device.test(arg))) return true
       if (executable === 'rm') {
         const recursive = args.some((arg) => /^-[^-]*[rR]/.test(arg) || arg === '--recursive')
@@ -32,6 +36,15 @@ export function dangerousCommand(command: string): boolean {
           const resolved = target.startsWith('/') ? posix.normalize(target) : target
           return universal.test(target) || universal.test(resolved) || system.test(resolved)
         })) return true
+      }
+      // `rd /s`, `del /s` and `Remove-Item -Recurse` only count when they target a volume root.
+      const recursiveDelete = ((executable === 'rd' || executable === 'rmdir') && args.some((arg) => /^\/s/i.test(arg)))
+        || (executable === 'del' && args.some((arg) => /^\/s/i.test(arg)))
+        || (/^(?:remove-item|ri|del)$/.test(executable) && args.some((arg) => /^-(?:rec(?:urse)?|force)$/i.test(arg)))
+      if (recursiveDelete) {
+        // Backslashes are already stripped from `normalized`, so `C:\` reaches this loop as `C:`.
+        const targets = args.filter((arg) => !arg.startsWith('/') && !arg.startsWith('-'))
+        if (targets.some((arg) => volume.test(arg))) return true
       }
     }
   }

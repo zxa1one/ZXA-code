@@ -166,43 +166,135 @@ dino.rows.forEach((row, rowIndex) => {
 const pngPath = path.join(buildDir, 'icon.png')
 fs.writeFileSync(pngPath, encodePng(ICON_SIZE, ICON_SIZE, rgba))
 
-const iconsetDir = path.join(buildDir, 'icon.iconset')
-fs.rmSync(iconsetDir, { recursive: true, force: true })
-fs.mkdirSync(iconsetDir, { recursive: true })
-
-const variants = [
-  [16, 'icon_16x16.png'],
-  [32, 'icon_16x16@2x.png'],
-  [32, 'icon_32x32.png'],
-  [64, 'icon_32x32@2x.png'],
-  [128, 'icon_128x128.png'],
-  [256, 'icon_128x128@2x.png'],
-  [256, 'icon_256x256.png'],
-  [512, 'icon_256x256@2x.png'],
-  [512, 'icon_512x512.png'],
-  [1024, 'icon_512x512@2x.png'],
-]
-
-for (const [pixels, name] of variants) {
-  execFileSync('/usr/bin/sips', [
-    '-z',
-    String(pixels),
-    String(pixels),
-    pngPath,
-    '--out',
-    path.join(iconsetDir, name),
-  ], { stdio: 'ignore' })
+// Area-average resampling keeps the pixel dinosaur crisp at ICO sizes smaller than the 1024 canvas.
+function resizeRgba(source, sourceSize, targetSize) {
+  const ratio = sourceSize / targetSize
+  const horizontal = new Float32Array(targetSize * sourceSize * 4)
+  for (let y = 0; y < sourceSize; y += 1) {
+    const row = y * sourceSize
+    for (let x = 0; x < targetSize; x += 1) {
+      const start = x * ratio
+      const end = start + ratio
+      let red = 0
+      let green = 0
+      let blue = 0
+      let alpha = 0
+      for (let sx = Math.floor(start); sx < Math.ceil(end) && sx < sourceSize; sx += 1) {
+        const weight = Math.min(end, sx + 1) - Math.max(start, sx)
+        if (weight <= 0) continue
+        const offset = (row + sx) * 4
+        const coverage = (source[offset + 3] / 255) * weight
+        red += source[offset] * coverage
+        green += source[offset + 1] * coverage
+        blue += source[offset + 2] * coverage
+        alpha += coverage
+      }
+      const offset = (y * targetSize + x) * 4
+      horizontal[offset] = red
+      horizontal[offset + 1] = green
+      horizontal[offset + 2] = blue
+      horizontal[offset + 3] = alpha
+    }
+  }
+  const output = Buffer.alloc(targetSize * targetSize * 4)
+  const total = ratio * ratio
+  for (let y = 0; y < targetSize; y += 1) {
+    const start = y * ratio
+    const end = start + ratio
+    for (let x = 0; x < targetSize; x += 1) {
+      let red = 0
+      let green = 0
+      let blue = 0
+      let alpha = 0
+      for (let sy = Math.floor(start); sy < Math.ceil(end) && sy < sourceSize; sy += 1) {
+        const weight = Math.min(end, sy + 1) - Math.max(start, sy)
+        if (weight <= 0) continue
+        const offset = (sy * targetSize + x) * 4
+        red += horizontal[offset] * weight
+        green += horizontal[offset + 1] * weight
+        blue += horizontal[offset + 2] * weight
+        alpha += horizontal[offset + 3] * weight
+      }
+      if (alpha <= 0) continue
+      const offset = (y * targetSize + x) * 4
+      output[offset] = Math.min(255, Math.round(red / alpha))
+      output[offset + 1] = Math.min(255, Math.round(green / alpha))
+      output[offset + 2] = Math.min(255, Math.round(blue / alpha))
+      output[offset + 3] = Math.round(Math.min(1, alpha / total) * 255)
+    }
+  }
+  return output
 }
 
-execFileSync('/usr/bin/iconutil', [
-  '-c',
-  'icns',
-  iconsetDir,
-  '-o',
-  path.join(buildDir, 'icon.icns'),
-])
-fs.rmSync(iconsetDir, { recursive: true, force: true })
+function encodeIco(entries) {
+  const header = Buffer.alloc(6)
+  header.writeUInt16LE(0, 0)
+  header.writeUInt16LE(1, 2)
+  header.writeUInt16LE(entries.length, 4)
+  const directory = Buffer.alloc(entries.length * 16)
+  let offset = 6 + directory.length
+  entries.forEach(({ size, png }, index) => {
+    const entry = index * 16
+    directory[entry] = size >= 256 ? 0 : size
+    directory[entry + 1] = size >= 256 ? 0 : size
+    directory[entry + 2] = 0
+    directory[entry + 3] = 0
+    directory.writeUInt16LE(1, entry + 4)
+    directory.writeUInt16LE(32, entry + 6)
+    directory.writeUInt32LE(png.length, entry + 8)
+    directory.writeUInt32LE(offset, entry + 12)
+    offset += png.length
+  })
+  return Buffer.concat([header, directory, ...entries.map(({ png }) => png)])
+}
+
+const icoSizes = [16, 24, 32, 48, 64, 128, 256]
+const icoEntries = icoSizes.map((size) => ({
+  size,
+  png: size === ICON_SIZE ? encodePng(size, size, rgba) : encodePng(size, size, resizeRgba(rgba, ICON_SIZE, size)),
+}))
+const icoPath = path.join(buildDir, 'icon.ico')
+fs.writeFileSync(icoPath, encodeIco(icoEntries))
+
+if (process.platform === 'darwin') {
+  const iconsetDir = path.join(buildDir, 'icon.iconset')
+  fs.rmSync(iconsetDir, { recursive: true, force: true })
+  fs.mkdirSync(iconsetDir, { recursive: true })
+
+  const variants = [
+    [16, 'icon_16x16.png'],
+    [32, 'icon_16x16@2x.png'],
+    [32, 'icon_32x32.png'],
+    [64, 'icon_32x32@2x.png'],
+    [128, 'icon_128x128.png'],
+    [256, 'icon_128x128@2x.png'],
+    [256, 'icon_256x256.png'],
+    [512, 'icon_256x256@2x.png'],
+    [512, 'icon_512x512.png'],
+    [1024, 'icon_512x512@2x.png'],
+  ]
+
+  for (const [pixels, name] of variants) {
+    execFileSync('/usr/bin/sips', [
+      '-z',
+      String(pixels),
+      String(pixels),
+      pngPath,
+      '--out',
+      path.join(iconsetDir, name),
+    ], { stdio: 'ignore' })
+  }
+
+  execFileSync('/usr/bin/iconutil', [
+    '-c',
+    'icns',
+    iconsetDir,
+    '-o',
+    path.join(buildDir, 'icon.icns'),
+  ])
+  fs.rmSync(iconsetDir, { recursive: true, force: true })
+}
 
 console.log(
-  'Generated build/icon.svg, build/icon.png, build/icon.icns, build/dino.svg, and public/favicon.svg',
+  `Generated build/icon.svg, build/icon.png, build/icon.ico, build/dino.svg, and public/favicon.svg${process.platform === 'darwin' ? ', plus build/icon.icns' : ''}`,
 )

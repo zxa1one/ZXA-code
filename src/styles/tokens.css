@@ -100,7 +100,8 @@
   --preview-dark-line: #2a2a2d;
 
   /* ── Typography & shape ───────────────────────────────────────────────── */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
+      'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
   --font-mono: 'SFMono-Regular', 'SF Mono', Menlo, Monaco, 'Cascadia Code', monospace;
   --radius-card: 12px;
   --radius-control: 12px;

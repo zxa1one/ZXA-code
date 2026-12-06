@@ -13,6 +13,7 @@ import {
 import { defaultUserBubbleCustomColor } from '../../data/uiConfig'
 import { useI18n } from '../../i18n/useI18n'
 import { cardMotion } from '../../lib/motion'
+import { isMacPlatform } from '../../lib/platform'
 import { useAppStore } from '../../store/useAppStore'
 import type {
   ChatWidth,
@@ -312,10 +313,15 @@ export function AppearanceSettingsPage() {
             </SettingsRow>
             <SettingsRow
               title={t('settings.appearance.vibrancy')}
-              description={t('settings.appearance.vibrancyDescription')}
+              description={
+                isMacPlatform
+                  ? t('settings.appearance.vibrancyDescription')
+                  : t('settings.appearance.vibrancyUnsupported')
+              }
             >
               <Switch
-                checked={preferences.vibrancy}
+                checked={preferences.vibrancy && isMacPlatform}
+                disabled={!isMacPlatform}
                 onChange={(vibrancy) => updatePreferences({ vibrancy })}
                 label={t('settings.appearance.vibrancy')}
               />

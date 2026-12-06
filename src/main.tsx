@@ -9,6 +9,10 @@ if (window.zcode?.isElectron) {
   document.documentElement.dataset.platform = window.zcode.platform
 }
 
+// Windows reports win32; the browser preview falls back to the user agent.
+document.documentElement.dataset.platform ??=
+  window.zcode?.platform ?? (/windows/i.test(navigator.userAgent) ? 'win32' : 'darwin')
+
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />

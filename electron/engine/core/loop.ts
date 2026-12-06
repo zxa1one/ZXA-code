@@ -46,6 +46,15 @@ interface LoopInput {
   usage: (usage: ProviderUsage) => Promise<void>
 }
 
+function environmentDescription() {
+  const system = platform()
+  const name = system === 'darwin' ? 'macOS' : system === 'win32' ? 'Windows' : system
+  const shell = system === 'win32'
+    ? ' Path separator is `\\`, commands run through cmd.exe, and PowerShell-only syntax such as `Test-Path` requires an explicit `powershell -Command` wrapper.'
+    : ''
+  return `${name} ${release()} (${arch()}).${shell}`
+}
+
 function systemPrompt(directory: string, environment: string, plan: boolean, style: ReplyStyle | undefined) {
   return [
     'You are Z Engine, a local engineering assistant. Match the language of the current user request.',
@@ -91,7 +100,7 @@ export async function runTurn(parameters: LoopInput) {
     engineDirectory, mcp, skills, hooks, emit, save, usage,
   } = parameters
   const parts = assistant.parts ??= []
-  const environment = `${platform() === 'darwin' ? 'macOS' : platform()} ${release()} (${arch()})`
+  const environment = environmentDescription()
   const rollbackContext = session.messages.some((message) => message.checkpoint === 'reverted')
     ? '\nThe user has reverted earlier file changes in this conversation. Read current file contents before relying on previously shown edits.'
     : ''

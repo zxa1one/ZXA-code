@@ -2,6 +2,17 @@ const fs = require('node:fs')
 const path = require('node:path')
 
 const iconPath = path.join(__dirname, 'build', 'icon.icns')
+const icoPath = path.join(__dirname, 'build', 'icon.ico')
+const hostDist = path.join(__dirname, 'node_modules', 'electron', 'dist')
+// Cross-target builds must let electron-builder fetch the matching Electron binary;
+// only reuse the local copy when the requested target runs on this host.
+const winRequested = process.argv.includes('--win')
+const macRequested = process.argv.includes('--mac')
+const hostMatchesTarget = winRequested
+  ? process.platform === 'win32'
+  : macRequested
+    ? process.platform === 'darwin'
+    : true
 
 module.exports = {
   appId: 'com.zcode.app',
@@ -14,7 +25,7 @@ module.exports = {
   files: ['dist/**/*', 'dist-electron/**/*', 'electron/*.cjs', 'brand/**/*', 'package.json'],
   asar: true,
   npmRebuild: false,
-  electronDist: path.join(__dirname, 'node_modules', 'electron', 'dist'),
+  electronDist: hostMatchesTarget && fs.existsSync(hostDist) ? hostDist : undefined,
   artifactName: 'Z.code-${version}-${arch}.${ext}',
   mac: {
     category: 'public.app-category.developer-tools',
@@ -37,5 +48,26 @@ module.exports = {
       { x: 150, y: 240, type: 'file' },
       { x: 430, y: 240, type: 'link', path: '/Applications' },
     ],
+  },
+  win: {
+    target: [
+      {
+        target: 'nsis',
+        arch: ['x64', 'arm64'],
+      },
+    ],
+    icon: fs.existsSync(icoPath) ? icoPath : undefined,
+    // Embedding the exe icon and version metadata uses rcedit, which needs a Windows host.
+    signAndEditExecutable: process.platform === 'win32',
+  },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    createDesktopShortcut: true,
+    createStartMenuShortcut: true,
+    shortcutName: 'Z code',
+    artifactName: 'Z.code-${version}-${arch}-setup.${ext}',
+    uninstallDisplayName: 'Z code',
   },
 }

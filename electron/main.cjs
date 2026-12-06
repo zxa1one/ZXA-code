@@ -18,16 +18,43 @@ const {
 const { ZEngine } = require('../dist-electron/index.js')
 const { registerEngineIpc } = require('./engine-ipc.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
-const { createGitHub, createKeychain } = require('./github.cjs')
+const { createGitHub, createCredentialStore } = require('./github.cjs')
 
 const APP_NAME = 'Z code'
+const APP_ID = 'com.zcode.app'
 const DEV_SERVER_URL =
   process.env.ZCODE_DEV_SERVER_URL ||
   process.env.VITE_DEV_SERVER_URL ||
   'http://127.0.0.1:5173'
 
+const isMac = process.platform === 'darwin'
+const isWindows = process.platform === 'win32'
+
+// The macOS build renders on a transparent window; Windows and Linux need an opaque canvas.
+const CANVAS_COLOR = { dark: '#111112', light: '#ffffff' }
+const TITLE_BAR_HEIGHT = 52
 
 app.setName(APP_NAME)
+// Windows groups taskbar entries, jump lists, and notifications by AppUserModelID.
+if (isWindows) app.setAppUserModelId(APP_ID)
+
+function canvasColor() {
+  return nativeTheme.shouldUseDarkColors ? CANVAS_COLOR.dark : CANVAS_COLOR.light
+}
+
+function titleBarOverlay() {
+  return {
+    color: canvasColor(),
+    symbolColor: nativeTheme.shouldUseDarkColors ? '#e8e8ea' : '#1b1b1d',
+    height: TITLE_BAR_HEIGHT,
+  }
+}
+
+// The window controls are drawn by the OS on Windows, so the tray glyph follows the taskbar theme.
+function trayImage() {
+  const color = nativeTheme.shouldUseDarkColors ? [255, 255, 255] : [0, 0, 0]
+  return createTrayImage(nativeImage, { template: isMac, color })
+}
 
 let mainWindow = null
 let tray = null
@@ -75,18 +102,13 @@ function sendMenuAction(action, payload) {
 function createWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) return mainWindow
 
-  mainWindow = new BrowserWindow({
+  const windowOptions = {
     width: 1320,
     height: 860,
     minWidth: 980,
     minHeight: 620,
     show: false,
-    transparent: true,
-    backgroundColor: '#00000000',
-    visualEffectState: 'active',
     title: APP_NAME,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 20 },
     acceptFirstMouse: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -96,7 +118,29 @@ function createWindow() {
       spellcheck: false,
       webviewTag: false,
     },
-  })
+  }
+
+  if (isMac) {
+    Object.assign(windowOptions, {
+      transparent: true,
+      backgroundColor: '#00000000',
+      visualEffectState: 'active',
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 18, y: 20 },
+    })
+  } else {
+    Object.assign(windowOptions, {
+      backgroundColor: canvasColor(),
+      titleBarStyle: 'hidden',
+      // The frameless header replaces the native title bar, so keep the menu strip
+      // hidden until Alt is pressed instead of stacking it under the app header.
+      autoHideMenuBar: true,
+    })
+    // Windows keeps its own caption buttons and paints them over the draggable header.
+    if (isWindows) windowOptions.titleBarOverlay = titleBarOverlay()
+  }
+
+  mainWindow = new BrowserWindow(windowOptions)
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
@@ -142,7 +186,7 @@ function showMainWindow() {
   if (window.isMinimized()) window.restore()
   window.show()
   window.focus()
-  if (process.platform === 'darwin') app.dock?.show()
+  if (isMac) app.dock?.show()
 }
 
 function toggleMainWindow() {
@@ -179,16 +223,28 @@ function trayMenu() {
       },
     },
     { type: 'separator' },
-    { label: 'Quit Z code', accelerator: 'Command+Q', click: () => app.quit() },
+    {
+      label: 'Quit Z code',
+      accelerator: isMac ? 'Command+Q' : 'Ctrl+Q',
+      click: () => app.quit(),
+    },
   ])
 }
 
 function ensureTray() {
   if (tray) return
-  tray = new Tray(createTrayImage(nativeImage))
+  tray = new Tray(trayImage())
   tray.setToolTip(`${APP_NAME} · Z Engine v${engine.status().version}`)
   tray.on('click', () => toggleMainWindow())
   tray.on('right-click', () => tray?.popUpContextMenu(trayMenu()))
+}
+
+function applyThemeToChrome() {
+  if (tray) tray.setImage(trayImage())
+  if (!isMac && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.setBackgroundColor(canvasColor())
+    if (isWindows) mainWindow.setTitleBarOverlay(titleBarOverlay())
+  }
 }
 
 function setTrayEnabled(enabled) {
@@ -227,8 +283,29 @@ async function pickDirectory(options = {}) {
   return result.filePaths[0] ?? null
 }
 
+function showAboutDialog() {
+  if (isMac) {
+    app.showAboutPanel()
+    return
+  }
+  const options = {
+    type: 'info',
+    title: `About ${APP_NAME}`,
+    message: `${APP_NAME} ${app.getVersion()}`,
+    detail: [
+      `Z Engine v${engine?.status().version ?? '—'}`,
+      `Electron ${process.versions.electron}`,
+      `Local data: ${path.join(homedir(), '.zcode')}`,
+    ].join('\n'),
+    buttons: ['OK'],
+    defaultId: 0,
+    noLink: true,
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) void dialog.showMessageBox(mainWindow, options)
+  else void dialog.showMessageBox(options)
+}
+
 function buildApplicationMenu() {
-  const isMac = process.platform === 'darwin'
   const template = []
 
   if (isMac) {
@@ -283,6 +360,19 @@ function buildApplicationMenu() {
         },
       },
       { type: 'separator' },
+      ...(isMac
+        ? []
+        : [
+            {
+              label: 'Settings…',
+              accelerator: 'CmdOrCtrl+,',
+              click: () => {
+                showMainWindow()
+                sendMenuAction('settings')
+              },
+            },
+            { type: 'separator' },
+          ]),
       ...(isMac ? [{ role: 'close' }] : [{ role: 'quit' }]),
     ],
   })
@@ -319,6 +409,13 @@ function buildApplicationMenu() {
   })
 
   template.push({ role: 'windowMenu' })
+
+  if (!isMac) {
+    template.push({
+      label: 'Help',
+      submenu: [{ label: `About ${APP_NAME}`, click: () => showAboutDialog() }],
+    })
+  }
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
@@ -387,10 +484,12 @@ function registerIpcHandlers() {
     nativeTheme.themeSource = themeSource
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.setZoomFactor(zoomFactor)
-      if (process.platform === 'darwin') {
+      if (isMac) {
         mainWindow.setVibrancy(vibrancy ? 'under-window' : null)
+        mainWindow.setBackgroundColor('#00000000')
+      } else {
+        applyThemeToChrome()
       }
-      mainWindow.setBackgroundColor('#00000000')
     }
     return { themeSource, vibrancy, zoomFactor }
   })
@@ -504,7 +603,10 @@ if (!gotSingleInstanceLock) {
       requestTimeout: 1500,
       keychain: createKeychain({ file: path.join(smokeHome, 'github-smoke.keychain') }),
       open: (url) => fs.promises.writeFile(path.join(smokeHome, 'last-github-url'), url),
-    } : { open: (url) => shell.openExternal(url) })
+    } : {
+      keychain: createCredentialStore({ directory: path.join(dataHome, '.zcode') }),
+      open: (url) => shell.openExternal(url),
+    })
     engine = new ZEngine(path.join(dataHome, '.zcode'), (event) => sendToRenderer('zengine:event', event))
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
 
@@ -513,6 +615,9 @@ if (!gotSingleInstanceLock) {
     buildApplicationMenu()
     setTrayEnabled(true)
     createWindow()
+
+    // Windows and Linux repaint the caption buttons and tray glyph when the system theme flips.
+    if (!isMac) nativeTheme.on('updated', () => applyThemeToChrome())
 
     app.on('activate', () => {
       showMainWindow()

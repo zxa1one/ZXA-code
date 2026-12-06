@@ -57,7 +57,7 @@ function encodePng(width, height, rgba) {
   ])
 }
 
-function renderTemplatePng(scale = 1) {
+function renderTemplatePng(scale = 1, color = [0, 0, 0]) {
   const width = dino.width * scale
   const height = dino.height * scale
   const rgba = Buffer.alloc(width * height * 4)
@@ -70,9 +70,9 @@ function renderTemplatePng(scale = 1) {
           const x = columnIndex * scale + dx
           const y = rowIndex * scale + dy
           const offset = (y * width + x) * 4
-          rgba[offset] = 0
-          rgba[offset + 1] = 0
-          rgba[offset + 2] = 0
+          rgba[offset] = color[0]
+          rgba[offset + 1] = color[1]
+          rgba[offset + 2] = color[2]
           rgba[offset + 3] = 255
         }
       }
@@ -82,21 +82,23 @@ function renderTemplatePng(scale = 1) {
   return encodePng(width, height, rgba)
 }
 
-function createTrayImage(nativeImage) {
+// macOS tints template images itself; Windows and Linux need the glyph painted in the
+// colour that contrasts with the taskbar, so the caller passes it in.
+function createTrayImage(nativeImage, { template = true, color = [0, 0, 0] } = {}) {
   const image = nativeImage.createEmpty()
   image.addRepresentation({
     scaleFactor: 1,
     width: dino.width,
     height: dino.height,
-    buffer: renderTemplatePng(1),
+    buffer: renderTemplatePng(1, color),
   })
   image.addRepresentation({
     scaleFactor: 2,
     width: dino.width * 2,
     height: dino.height * 2,
-    buffer: renderTemplatePng(2),
+    buffer: renderTemplatePng(2, color),
   })
-  image.setTemplateImage(true)
+  image.setTemplateImage(template)
   return image
 }
 

@@ -1,5 +1,6 @@
 import { Command, Keyboard } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
+import { backspaceKey, enterKey, modKey, shiftKey } from '../../lib/platform'
 import { Kbd } from '../ui/Controls'
 import { SettingsCard, SettingsPageHeader, SettingsRow } from './SettingsUI'
 
@@ -27,19 +28,19 @@ export function KeyboardSettingsPage() {
         <SettingsCard icon={Command} title={t('settings.keyboard.general')}>
           <div className="divide-y divide-line">
             <SettingsRow title={t('settings.keyboard.newChat')}>
-              <Shortcut>{['⌘', 'N']}</Shortcut>
+              <Shortcut>{[modKey, 'N']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.search')}>
-              <Shortcut>{['⌘', 'K']}</Shortcut>
+              <Shortcut>{[modKey, 'K']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.settings')}>
-              <Shortcut>{['⌘', ',']}</Shortcut>
+              <Shortcut>{[modKey, ',']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.toggleSidebar')}>
-              <Shortcut>{['⌘', 'B']}</Shortcut>
+              <Shortcut>{[modKey, 'B']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.toggleRightPanel')}>
-              <Shortcut>{['⌘', '⇧', 'B']}</Shortcut>
+              <Shortcut>{[modKey, shiftKey, 'B']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.close')}>
               <Shortcut>{['Esc']}</Shortcut>
@@ -50,10 +51,10 @@ export function KeyboardSettingsPage() {
         <SettingsCard icon={Keyboard} title={t('settings.keyboard.composer')}>
           <div className="divide-y divide-line">
             <SettingsRow title={t('settings.keyboard.send')}>
-              <Shortcut>{['↵']}</Shortcut>
+              <Shortcut>{[enterKey]}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.newline')}>
-              <Shortcut>{['⇧', '↵']}</Shortcut>
+              <Shortcut>{[shiftKey, enterKey]}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.mention')}>
               <Shortcut>{['@']}</Shortcut>
@@ -68,10 +69,10 @@ export function KeyboardSettingsPage() {
               <Shortcut>{['1', '–', '4']}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.allowPermission')}>
-              <Shortcut>{['⌘', '↵']}</Shortcut>
+              <Shortcut>{[modKey, enterKey]}</Shortcut>
             </SettingsRow>
             <SettingsRow title={t('settings.keyboard.rejectPermission')}>
-              <Shortcut>{['⌘', '⌫']}</Shortcut>
+              <Shortcut>{[modKey, backspaceKey]}</Shortcut>
             </SettingsRow>
           </div>
         </SettingsCard>

@@ -19,7 +19,8 @@ export function runCommand(
     const child = spawn(command, {
       cwd,
       detached: true,
-      shell: process.platform === 'win32' ? true : '/bin/sh',
+      shell: process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : '/bin/sh',
+      windowsHide: true,
       env: executableEnvironment(options?.env),
       stdio: ['ignore', 'pipe', 'pipe'],
     })

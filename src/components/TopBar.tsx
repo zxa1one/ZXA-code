@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import { getSettingsPageLabel } from '../data/settingsNavigation'
 import { useI18n } from '../i18n/useI18n'
+import { modKey } from '../lib/platform'
 import { useAppStore } from '../store/useAppStore'
 import { IconButton } from './ui/Controls'
 import { MotionButton } from './ui/MotionButton'
@@ -72,7 +73,7 @@ export function TopBar() {
       <MotionButton
         type="button"
         onClick={newChat}
-        title={t('topbar.newChatTitle')}
+        title={t('topbar.newChatTitle', { mod: modKey })}
         className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors duration-150 hover:bg-hover hover:text-primary"
       >
         <SquarePen size={15} strokeWidth={1.8} />

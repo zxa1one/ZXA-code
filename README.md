@@ -1,6 +1,6 @@
 # Z code
 
-面向 macOS 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
+面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
 ## v3.2.0 · 2026-12-06 21:58
 
@@ -19,7 +19,7 @@
 
 ## 启动方式
 
-### macOS 桌面开发模式
+### 桌面开发模式（macOS / Windows）
 
 使用 Node.js 24 和 npm。
 
@@ -43,6 +43,22 @@ npm run dist:mac
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
+### 构建 Windows 安装包
+
+```bash
+npm run dist:win
+```
+
+产物：
+
+- `release/Z.code-3.0.0-x64-setup.exe`
+- `release/Z.code-3.0.0-arm64-setup.exe`
+- `release/win-unpacked/Z code.exe`
+
+在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
+
+Windows 版使用自绘标题栏加 `titleBarOverlay`，由系统在右上角绘制最小化/最大化/关闭按钮；毛玻璃（Vibrancy）仅在 macOS 生效，Windows 使用不透明窗口背景。
+
 ## 品牌图标
 
 品牌图标为经典 20×21 像素恐龙，纯白 `#FFFFFF` 圆角底板、纯黑 `#000000` 像素，并带 1px 级极浅灰描边，不使用渐变、模糊或手绘曲线。
@@ -52,7 +68,7 @@ npm run dist:mac
 - 恐龙点阵：每格 `23px`，总尺寸 `460 × 483`，起点 `x=282 / y=270`
 - 点阵源文件：`brand/dino-pixels.json`
 - SVG 源文件：`build/icon.svg`、`build/dino.svg`
-- 应用图标：`build/icon.png`、`build/icon.icns`
+- 应用图标：`build/icon.png`、`build/icon.icns`、`build/icon.ico`
 - 浏览器 favicon：`public/favicon.svg`
 - 菜单栏图标：Electron 运行时由 `electron/trayIcon.cjs` 从同一点阵生成 Template PNG
 

@@ -1,5 +1,6 @@
 import { Clock3, Code2, Languages, MessageSquare, PanelLeft } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
+import { isMacPlatform } from '../../lib/platform'
 import { useAppStore } from '../../store/useAppStore'
 import type {
   EditorId,
@@ -38,7 +39,9 @@ export function GeneralSettingsPage() {
     { value: 'vscode', label: 'Visual Studio Code', description: t('settings.editor.vscode') },
     { value: 'cursor', label: 'Cursor', description: t('settings.editor.cursor') },
     { value: 'zed', label: 'Zed', description: t('settings.editor.zed') },
-    { value: 'xcode', label: 'Xcode', description: t('settings.editor.xcode') },
+    ...(isMacPlatform
+      ? [{ value: 'xcode' as EditorId, label: 'Xcode', description: t('settings.editor.xcode') }]
+      : []),
     {
       value: 'system',
       label: t('settings.editor.system'),

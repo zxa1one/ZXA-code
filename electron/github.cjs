@@ -1,5 +1,5 @@
 const { execFile } = require('node:child_process')
-const { stat } = require('node:fs/promises')
+const { mkdir, readFile, rename, rm, stat, writeFile } = require('node:fs/promises')
 const path = require('node:path')
 const { promisify } = require('node:util')
 const { executableEnvironment } = require('../dist-electron/ecosystem/process.js')
@@ -26,9 +26,9 @@ const messages = {
   'network': 'Could not reach GitHub. Check your network connection.',
   'service': 'GitHub could not complete the request. Try again later.',
   'response': 'GitHub returned an unexpected response.',
-  'keychain-read': 'The saved token could not be read. Unlock your macOS Keychain and retry.',
-  'keychain-write': 'The token could not be saved to the macOS Keychain.',
-  'keychain-delete': 'The token could not be removed from the macOS Keychain.',
+  'keychain-read': 'The saved token could not be read. Unlock the local credential store and retry.',
+  'keychain-write': 'The token could not be saved to the local credential store.',
+  'keychain-delete': 'The token could not be removed from the local credential store.',
   'gh-command': 'GitHub CLI could not complete the request.',
   'not-connected': 'Connect GitHub in Settings or sign in with gh auth login.',
   'open-url': 'The GitHub page could not be opened.',
@@ -138,6 +138,68 @@ function createKeychain({ service = KEYCHAIN_SERVICE, file } = {}) {
       }
     },
   }
+}
+
+// Windows has no Keychain: DPAPI-encrypted bytes live next to the engine data instead.
+function createWindowsCredentialStore({ file } = {}) {
+  if (!file) throw new Error('createWindowsCredentialStore needs a file path')
+
+  function encryption() {
+    // Required lazily so this module stays importable outside the Electron main process.
+    const { safeStorage } = require('electron')
+    if (!safeStorage || typeof safeStorage.isEncryptionAvailable !== 'function' ||
+        !safeStorage.isEncryptionAvailable()) return null
+    return safeStorage
+  }
+
+  async function read() {
+    let raw
+    try {
+      raw = await readFile(file)
+    } catch (error) {
+      if (error.code === 'ENOENT') return null
+      throw new GitHubError('keychain-read')
+    }
+    const safeStorage = encryption()
+    if (!safeStorage) throw new GitHubError('keychain-read')
+    try {
+      return safeStorage.decryptString(raw) || null
+    } catch {
+      throw new GitHubError('keychain-read')
+    }
+  }
+
+  return {
+    read,
+    async write(token) {
+      const safeStorage = encryption()
+      if (!safeStorage) throw new GitHubError('keychain-write')
+      try {
+        await mkdir(path.dirname(file), { recursive: true })
+        const temporary = `${file}.${process.pid}.tmp`
+        await writeFile(temporary, safeStorage.encryptString(token), { mode: 0o600 })
+        await rename(temporary, file)
+      } catch {
+        throw new GitHubError('keychain-write')
+      }
+      if (await read() !== token) throw new GitHubError('keychain-write')
+    },
+    async remove() {
+      try {
+        await rm(file, { force: true })
+      } catch {
+        throw new GitHubError('keychain-delete')
+      }
+    },
+  }
+}
+
+// macOS keeps the token in Keychain; other platforms use the encrypted local file.
+function createCredentialStore({ file, directory, platform = process.platform } = {}) {
+  if (platform === 'darwin') return createKeychain({ file })
+  return createWindowsCredentialStore({
+    file: file ?? path.join(directory ?? process.cwd(), 'github-token.bin'),
+  })
 }
 
 function httpError(status, rateLimited = false) {
@@ -395,4 +457,4 @@ function createGitHub({
   return { getStatus, connectPat, disconnectPat, getRepository, listPullRequests, openRepository, openExternal }
 }
 
-module.exports = { createGitHub, createKeychain, parseGitHubRemote }
+module.exports = { createGitHub, createKeychain, createCredentialStore, createWindowsCredentialStore, parseGitHubRemote }

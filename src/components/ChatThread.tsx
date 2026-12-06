@@ -7,6 +7,7 @@ import { partitionReply } from '../../electron/engine/reply'
 import { cn } from '../lib/cn'
 import { floatingSpring } from '../lib/motion'
 import { formatClock } from '../lib/format'
+import { backspaceKey, enterKey, modKey } from '../lib/platform'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatMessage, ChatSession, PendingPermission, TimeFormat } from '../types'
@@ -252,9 +253,9 @@ function PermissionCard({
 
       <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-line pt-2.5">
         <span className="mr-auto flex items-center gap-1.5 text-[12.5px] text-muted-fg">
-          <Kbd>⌘↵</Kbd> {t('chat.allow')}
+          <Kbd>{`${modKey}${enterKey}`}</Kbd> {t('chat.allow')}
           <span className="text-ghost">·</span>
-          <Kbd>⌘⌫</Kbd> {t('chat.reject')}
+          <Kbd>{`${modKey}${backspaceKey}`}</Kbd> {t('chat.reject')}
         </span>
         <MotionButton
           type="button"

@@ -15,6 +15,22 @@ export async function readJSON<T>(file: string): Promise<T | undefined> {
   }
 }
 
+// Windows antivirus and indexers briefly lock files, so the replacing rename is retried there.
+const transientRename = new Set(['EPERM', 'EACCES', 'EBUSY'])
+
+async function renameWithRetry(from: string, to: string) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(from, to)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      if (process.platform !== 'win32' || !transientRename.has(code) || attempt >= 4) throw error
+      await new Promise((resolve) => setTimeout(resolve, 20 * (attempt + 1) ** 2))
+    }
+  }
+}
+
 export async function atomicWrite(
   file: string,
   contents: string | Buffer,
@@ -25,9 +41,10 @@ export async function atomicWrite(
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   try {
     await writeFile(temporary, contents, { mode, flag: 'wx', flush: true })
-    await chmod(temporary, mode)
+    // Windows only distinguishes read-only and read/write, so POSIX permission bits are applied on macOS and Linux.
+    if (process.platform !== 'win32') await chmod(temporary, mode)
     await beforeRename?.()
-    await rename(temporary, file)
+    await renameWithRetry(temporary, file)
   } finally {
     await unlink(temporary).catch((error: unknown) => {
       if (!missing(error)) throw error

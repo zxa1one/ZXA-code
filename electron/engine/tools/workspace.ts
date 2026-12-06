@@ -16,6 +16,11 @@ export function inside(root: string, candidate: string) {
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
 }
 
+// Windows resolves drive letters and directory names with its own casing, so compare paths case-insensitively there.
+function samePath(left: string, right: string) {
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
 export async function workspaceRoot(directory: string) {
   if (typeof directory !== 'string' || !path.isAbsolute(directory)) throw new Error('Select a project directory first.')
   const resolved = await realpath(directory)
@@ -29,7 +34,7 @@ export async function resolveTarget(root: string, target: string, allowMissing =
   if (!inside(root, candidate)) throw boundaryError(target)
   const components = path.relative(root, candidate).split(path.sep).filter(Boolean)
   // Repeat this check on each operation, including rollback, since directories can be replaced.
-  if (await realpath(root) !== root) throw boundaryError(target)
+  if (!samePath(await realpath(root), root)) throw boundaryError(target)
   let current = root
   for (const [index, component] of components.entries()) {
     current = path.join(current, component)
@@ -91,7 +96,11 @@ export interface FileState {
 export async function readState(file: string, maxBytes = MAX_EDIT_BYTES): Promise<FileState | null> {
   let handle
   try {
-    handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    // Windows has no O_NOFOLLOW/O_NONBLOCK equivalents for this use; symlinks are rejected by lstat beforehand.
+    const flags = constants.O_RDONLY
+      | (typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0)
+      | (typeof constants.O_NONBLOCK === 'number' ? constants.O_NONBLOCK : 0)
+    handle = await open(file, flags)
   } catch (error) {
     if (missing(error)) return null
     throw error

@@ -112,6 +112,11 @@
     padding-left: 86px;
   }
 
+  /* Windows draws its caption buttons over the header (titleBarOverlay, 52px tall). */
+  .is-electron[data-platform='win32'] .window-titlebar {
+    padding-right: 142px;
+  }
+
   .window-titlebar button,
   .window-titlebar [role='button'],
   .window-titlebar input {

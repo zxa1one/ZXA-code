@@ -114,7 +114,8 @@ function boundedInteger(value: unknown, fallback: number, min: number, max: numb
 }
 
 function assertEditableTarget(directory: string, file: string) {
-  const normalize = (location: string) => process.platform === 'darwin' ? location.normalize('NFC').toLowerCase() : location
+  // macOS and Windows resolve case and Unicode normalization differently, so the boundary check is folded the same way.
+  const normalize = (location: string) => ['darwin', 'win32'].includes(process.platform) ? location.normalize('NFC').toLowerCase() : location
   // Editing locked engine configuration could otherwise start an MCP server or
   // change lifecycle hooks when the workspace contains the user data directory.
   if (inside(normalize(directory), normalize(file))) throw new EngineError(

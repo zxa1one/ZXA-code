@@ -23,6 +23,7 @@ import { cn } from '../lib/cn'
 import { formatRelative } from '../lib/format'
 import { rowMotion } from '../lib/motion'
 import { getEngine, engineErrorMessage } from '../services/zEngine'
+import { modKey } from '../lib/platform'
 import { ContextMenu } from './ui/ContextMenu'
 import { githubIssueKey } from '../services/github'
 import { useAppStore } from '../store/useAppStore'
@@ -678,7 +679,7 @@ export function Sidebar() {
                 type="button"
                 onClick={() => openSettings()}
                 aria-label={t('sidebar.openSettings')}
-                title={t('sidebar.settingsTitle')}
+                title={t('sidebar.settingsTitle', { mod: modKey })}
                 className="flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
               >
                 <Settings size={16} strokeWidth={1.7} />

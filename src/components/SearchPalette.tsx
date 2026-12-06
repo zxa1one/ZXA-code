@@ -5,6 +5,7 @@ import { MessageSquare, Search, SquarePen } from 'lucide-react'
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import { formatRelative } from '../lib/format'
+import { modKey } from '../lib/platform'
 import {
   floatingAnimate,
   floatingExit,
@@ -172,7 +173,7 @@ export function SearchPalette() {
                           <SquarePen size={12.5} strokeWidth={1.7} />
                         </span>
                         <span className="flex-1 text-[13px] text-primary">{t('app.newChat')}</span>
-                        <Kbd>⌘ N</Kbd>
+                        <Kbd>{`${modKey} N`}</Kbd>
                       </MotionButton>
                     )
                   }
