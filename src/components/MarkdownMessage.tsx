@@ -1,8 +1,9 @@
 import { Fragment, useMemo, useRef, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
 import { Highlight } from 'prism-react-renderer'
 import type { Language, PrismTheme } from 'prism-react-renderer'
 import type { FileLocation } from '../../electron/engine/contracts'
+import { fileName } from '../lib/composer'
 import { useI18n } from '../i18n/useI18n'
 import { MotionButton } from './ui/MotionButton'
 
@@ -135,14 +136,20 @@ export function InlineText({ text, onOpenLocation }: { text: string; onOpenLocat
           const code = token.slice(1, -1)
           const location = onOpenLocation && parseLocation(code)
           if (location) {
+            const name = fileName(location.path)
+            const Icon = /\.(jsonc?|ya?ml|toml)$/i.test(name) ? FileJson
+              : /\.(sh|zsh|bash|fish)$/i.test(name) ? Terminal
+              : /\.(mdx?|txt|rst)$/i.test(name) ? FileText : FileCode2
             return (
               <button
                 key={index} type="button" onClick={() => onOpenLocation?.(location)}
                 title={t('markdown.openLocation', { location: code })}
                 aria-label={t('markdown.openLocation', { location: code })}
-                className="inline rounded bg-[var(--chat-pill-surface)] px-1 text-left font-mono text-[0.91em] text-[var(--chat-link)] underline decoration-[var(--chat-link)]/30 underline-offset-2 hover:bg-hover [overflow-wrap:anywhere]"
+                className="inline-flex max-w-full items-center gap-1 rounded-full border border-line bg-[var(--chat-pill-surface)] px-1.5 py-px align-middle font-mono text-[0.86em] leading-5 text-[var(--chat-link)] transition-colors hover:border-line-focus hover:bg-hover"
               >
-                {code}
+                <Icon size={12} className="shrink-0" aria-hidden="true" />
+                <span className="min-w-0 max-w-[180px] truncate">{name}</span>
+                <span className="shrink-0 text-muted-fg">{t('markdown.locationLine', { line: location.line })}</span>
               </button>
             )
           }

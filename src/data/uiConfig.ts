@@ -1,6 +1,7 @@
 import type {
   ModelProvider,
   PermissionOption,
+  UserBubbleColor,
 } from '../types'
 
 export const modelProviders: ModelProvider[] = [
@@ -48,3 +49,11 @@ export const permissionModes: PermissionOption[] = [
     description: '无需询问直接编辑文件与运行命令',
   },
 ]
+export const userBubbleTints = {
+  accent: 'var(--accent-primary)',
+  green: '#58A978',
+  blue: '#559DDC',
+  gray: '#85858B',
+} satisfies Record<Exclude<UserBubbleColor, 'custom'>, string>
+
+export const defaultUserBubbleCustomColor = '#58A978'

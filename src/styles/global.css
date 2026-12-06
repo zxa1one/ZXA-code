@@ -98,6 +98,11 @@
 }
 
 @layer utilities {
+  .chat-user-bubble {
+    --chat-pill-surface: color-mix(in srgb, var(--chat-user-bubble-surface), var(--text-primary) 7%);
+    background-color: var(--chat-user-bubble-surface);
+  }
+
   .window-titlebar {
     -webkit-app-region: drag;
   }

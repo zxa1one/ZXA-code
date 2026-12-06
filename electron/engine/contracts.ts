@@ -1,6 +1,7 @@
 import type { EcosystemBridge, HookLog, SkillSelection } from './ecosystem/types.js'
 
 export type EngineLanguage = 'zh-CN' | 'en' | 'en-US'
+export type ReplyStyle = 'concise' | 'detailed'
 export type PermissionMode = 'plan' | 'ask' | 'auto-edit' | 'full-access'
 export type EditorId = 'vscode' | 'cursor' | 'zed' | 'xcode' | 'system'
 
@@ -70,7 +71,7 @@ export type ToolMessagePart = {
 } & (ToolActivity | { category?: undefined })
 
 export type ChatMessagePart =
-  | { id: string; type: 'text'; text: string }
+  | { id: string; type: 'text'; text: string; phase?: 'process' | 'answer' }
   | { id: string; type: 'reasoning'; text: string; complete: boolean; reasoningDurationMs?: number }
   | ToolMessagePart
   | { id: string; type: 'error'; message: string }
@@ -180,6 +181,7 @@ export interface PromptInput extends PromptContent {
   turnId: string
   model: ModelRef
   thinking?: string
+  replyStyle?: ReplyStyle
   mode: PermissionMode
   language: EngineLanguage
 }

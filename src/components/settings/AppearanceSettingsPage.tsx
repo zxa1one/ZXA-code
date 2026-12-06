@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Footprints,
+  MessageSquare,
   Monitor,
   Moon,
   Palette,
@@ -9,6 +10,7 @@ import {
   Sun,
   Type,
 } from 'lucide-react'
+import { defaultUserBubbleCustomColor } from '../../data/uiConfig'
 import { useI18n } from '../../i18n/useI18n'
 import { cardMotion } from '../../lib/motion'
 import { useAppStore } from '../../store/useAppStore'
@@ -18,6 +20,7 @@ import type {
   MotionPreference,
   RadiusStyle,
   ThemeMode,
+  UserBubbleColor,
 } from '../../types'
 import { Switch } from '../ui/Controls'
 import {
@@ -42,6 +45,8 @@ const accentPresets = [
 const appearanceDefaults = {
   themeMode: 'dark' as ThemeMode,
   accentColor: '#6B6CEB',
+  userBubbleColor: 'accent' as UserBubbleColor,
+  userBubbleCustomColor: defaultUserBubbleCustomColor,
   backgroundOpacity: 100,
   vibrancy: false,
   fontScale: 'standard' as FontScale,
@@ -242,6 +247,42 @@ export function AppearanceSettingsPage() {
                 className="h-8 w-[108px] rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 font-mono text-[12.5px] text-primary outline-none focus:border-line-focus"
               />
             </div>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={MessageSquare}
+          title={t('settings.appearance.bubbleTitle')}
+          description={t('settings.appearance.bubbleDescription')}
+        >
+          <div className="flex flex-wrap items-center gap-3 p-4">
+            <SettingsSegment<UserBubbleColor>
+              options={[
+                { value: 'accent', label: t('settings.appearance.bubbleAccent') },
+                { value: 'green', label: t('settings.appearance.bubbleGreen') },
+                { value: 'blue', label: t('settings.appearance.bubbleBlue') },
+                { value: 'gray', label: t('settings.appearance.bubbleGray') },
+                { value: 'custom', label: t('settings.appearance.bubbleCustom') },
+              ]}
+              value={preferences.userBubbleColor}
+              onChange={(userBubbleColor) => updatePreferences({ userBubbleColor })}
+              layoutId="settings-user-bubble-color"
+              className="w-fit max-w-full flex-wrap"
+            />
+            <input
+              type="color"
+              value={preferences.userBubbleCustomColor}
+              onChange={(event) => updatePreferences({
+                userBubbleColor: 'custom',
+                userBubbleCustomColor: event.target.value.toUpperCase(),
+              })}
+              title={t('settings.appearance.bubblePicker')}
+              aria-label={t('settings.appearance.bubblePicker')}
+              className="h-8 w-10 cursor-pointer rounded-[6px] border border-line bg-transparent p-0.5"
+            />
+            <span className="chat-user-bubble ml-auto w-fit rounded-2xl px-4 py-2 text-[13px] text-primary">
+              {t('settings.appearance.bubblePreview')}
+            </span>
           </div>
         </SettingsCard>
 

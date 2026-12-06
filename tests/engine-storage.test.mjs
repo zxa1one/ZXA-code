@@ -93,10 +93,13 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
       response.on('close', disconnect)
       response.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`)
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: 'waiting' } }] })}\n\n`)
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'Partial final answer.' } }] })}\n\n`)
       return
     }
     if (last.role === 'user' && Array.isArray(last.content) && last.content[0].text.startsWith('change a file')) {
       sendSse(response, [{
+        choices: [{ delta: { content: 'Fixture tool narration.' } }],
+      }, {
         choices: [{ delta: { reasoning_content: 'thinking', tool_calls: [{
           index: 0, id: 'call_edit', function: { name: 'edit_file', arguments: JSON.stringify({ path: 'sample.js', old_text: 'value = 1', new_text: 'value = 2' }) },
         }, {
@@ -142,6 +145,13 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal(engine.approvals.reply(id, shellApproval.request.id, 'allow'), true)
   const finish = await waiter(events, (event) => event.type === 'turn-finish')
   assert.match(requests[1].messages[0].content, /Omit greetings/)
+  assert.match(requests[1].messages[0].content, /Reply style: concise/)
+  assert.match(requests[1].messages[0].content, /Do not narrate, announce, or comment on tool calls/)
+  assert.deepEqual(finish.message.parts.filter(({ type }) => type === 'text').map(({ phase, text }) => [phase, text]), [
+    ['process', 'Fixture tool narration.'],
+    ['answer', 'Done.'],
+  ])
+  assert.equal(finish.message.content, 'Done.')
   assert.match(requests[1].messages.at(-1).content[0].text, /^change a file\r\nlog one\r\nlog two/)
   assert.match(requests[1].messages.at(-1).content[0].text, /Workspace file "sample.js"\nexport const value = 1/)
   assert.ok(events.some((event) => event.type === 'reasoning-end' && event.reasoningDurationMs >= 0))
@@ -165,14 +175,20 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   await engine.revertTurn(id, 'turn-1')
   assert.equal(await readFile(file, 'utf8'), 'export const value = 1\n')
   assert.equal((await engine.getSession(id)).messages[1].checkpoint, 'reverted')
-  await engine.prompt(id, { ...template, messageId: 'user-2', turnId: 'turn-2', text: 'stop now', mode: 'plan' })
-  await waiter(events, (event) => event.type === 'reasoning-delta' && event.turnId === 'turn-2')
+  await engine.prompt(id, { ...template, messageId: 'user-2', turnId: 'turn-2', text: 'stop now', mode: 'plan', replyStyle: 'detailed' })
+  await waiter(events, (event) => event.type === 'text-delta' && event.turnId === 'turn-2')
+  assert.match(requests.at(-1).messages[0].content, /Reply style: detailed/)
+  assert.match(requests.at(-1).messages[0].content, /Do not narrate, announce, or comment on tool calls/)
   assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text'])
   assert.equal(await engine.abort(id), true)
   await disconnected
-  assert.ok(events.some((event) => event.type === 'turn-aborted'))
+  const stopped = events.find((event) => event.type === 'turn-aborted')
+  assert.equal(stopped.message.content, 'Partial final answer.')
   const reloaded = new ZEngine(data, () => {})
-  assert.equal((await reloaded.getSession(id)).messages.length, 4)
+  const savedMessages = (await reloaded.getSession(id)).messages
+  assert.equal(savedMessages.length, 4)
+  assert.equal(savedMessages[1].content, 'Done.')
+  assert.equal(savedMessages[1].parts.find((part) => part.id === finish.message.parts[0].id)?.phase, 'process')
   assert.deepEqual(await reloaded.draft(id, 'user-1'), { text: 'change a file', pastes: [paste], references: ['sample.js'], files: [attachment] })
   assert.equal(await engine.resolveSessionFile(id, 'sample.js'), file)
   await assert.rejects(engine.resolveSessionFile(id, '../outside.txt'), /outside/)

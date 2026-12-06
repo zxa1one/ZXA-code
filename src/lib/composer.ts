@@ -5,7 +5,7 @@ export type ComposerDraft = Required<PromptContent>
 export interface QueuedMessage {
   id: string
   draft: ComposerDraft
-  options: Pick<PromptInput, 'model' | 'thinking' | 'mode' | 'language'>
+  options: Pick<PromptInput, 'model' | 'thinking' | 'mode' | 'language' | 'replyStyle'>
   modelName: string
   error?: string
 }

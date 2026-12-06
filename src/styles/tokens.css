@@ -15,6 +15,8 @@
   --bg-muted: #18181a;
   --bg-scrim: rgba(8, 8, 9, 0.58);
   --chat-user-surface: color-mix(in srgb, #242426 94%, transparent);
+  --chat-user-tint: var(--accent-primary);
+  --chat-user-bubble-surface: color-mix(in srgb, var(--chat-user-tint) 30%, #20212b);
   --chat-pill-surface: #29292d;
   --chat-log-surface: #1a1a1e;
 
@@ -106,6 +108,7 @@
   --bg-muted: #f7f7f9;
   --bg-scrim: rgba(20, 20, 24, 0.32);
   --chat-user-surface: color-mix(in srgb, #f6f6f8 94%, transparent);
+  --chat-user-bubble-surface: color-mix(in srgb, var(--chat-user-tint) 15%, #f8faf9);
   --chat-pill-surface: #eeeff3;
   --chat-log-surface: #f6f6f9;
 

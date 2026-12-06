@@ -24,7 +24,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/Z code.app`
-- `release/Z.code-2.0.0-arm64.dmg`
+- `release/Z.code-3.0.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 

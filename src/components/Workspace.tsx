@@ -12,6 +12,10 @@ function ScrollingThread({ session }: { session: ChatSession }) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const followBottom = useRef(true)
+  const activityToggle = useRef<HTMLButtonElement | null>(null)
+  const latestMessageId = session.messages.at(-1)?.id
+
+  useLayoutEffect(() => { activityToggle.current = null }, [latestMessageId])
 
   useLayoutEffect(() => {
     const container = scrollRef.current
@@ -19,7 +23,9 @@ function ScrollingThread({ session }: { session: ChatSession }) {
     if (!container || !content) return
     followBottom.current = true
     const follow = () => {
-      if (followBottom.current) container.scrollTop = container.scrollHeight
+      if (followBottom.current && activityToggle.current?.getAttribute('aria-expanded') !== 'true') {
+        container.scrollTop = container.scrollHeight
+      }
     }
     follow()
     const observer = new ResizeObserver(follow)
@@ -36,6 +42,11 @@ function ScrollingThread({ session }: { session: ChatSession }) {
       exit={{ opacity: 0, y: -4 }}
       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
       className="min-h-0 flex-1 overflow-y-auto"
+      onClickCapture={(event) => {
+        if (!(event.target instanceof Element)) return
+        const toggle = event.target.closest<HTMLButtonElement>('button[data-turn-activity]')
+        if (toggle) activityToggle.current = toggle
+      }}
       onScroll={(event) => {
         const container = event.currentTarget
         followBottom.current = container.scrollHeight - container.scrollTop - container.clientHeight < 72

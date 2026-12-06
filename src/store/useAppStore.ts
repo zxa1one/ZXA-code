@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { permissionModes } from '../data/uiConfig'
+import { defaultUserBubbleCustomColor, permissionModes, userBubbleTints } from '../data/uiConfig'
 import { truncateTitle } from '../lib/format'
 import { composerKey, draftPreview, emptyDraft, emptyQueue, hasDraftContent, normalizeDraft } from '../lib/composer'
 import type { ComposerDraft, DraftEdit, QueuedMessage } from '../lib/composer'
@@ -67,6 +67,7 @@ const defaultPreferences: GeneralPreferences = {
   startupBehavior: 'restore',
   timeFormat: '24h',
   language: 'zh-CN',
+  replyStyle: 'concise',
   defaultPermissionMode: 'ask',
   defaultModelId: '',
   defaultThinkingId: '',
@@ -79,6 +80,8 @@ const defaultPreferences: GeneralPreferences = {
   confirmDestructiveActions: true,
   themeMode: 'dark',
   accentColor: '#6B6CEB',
+  userBubbleColor: 'accent',
+  userBubbleCustomColor: defaultUserBubbleCustomColor,
   backgroundOpacity: 100,
   vibrancy: false,
   fontScale: 'standard',
@@ -105,6 +108,7 @@ function loadPreferences(): GeneralPreferences {
       ...defaultPreferences,
       ...parsed,
       language: parsed.language === 'en' ? 'en' : 'zh-CN',
+      replyStyle: parsed.replyStyle === 'detailed' ? 'detailed' : 'concise',
       themeMode:
         parsed.themeMode === 'system' ||
         parsed.themeMode === 'light' ||
@@ -116,6 +120,11 @@ function loadPreferences(): GeneralPreferences {
         /^#[0-9a-f]{6}$/i.test(parsed.accentColor)
           ? parsed.accentColor.toUpperCase()
           : defaultPreferences.accentColor,
+      userBubbleColor: parsed.userBubbleColor === 'custom' ||
+          (parsed.userBubbleColor && Object.hasOwn(userBubbleTints, parsed.userBubbleColor))
+        ? parsed.userBubbleColor : 'accent',
+      userBubbleCustomColor: typeof parsed.userBubbleCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.userBubbleCustomColor)
+        ? parsed.userBubbleCustomColor.toUpperCase() : defaultUserBubbleCustomColor,
       backgroundOpacity: opacity,
       vibrancy: Boolean(parsed.vibrancy),
       fontScale:
@@ -300,13 +309,6 @@ const engineModes: Record<PermissionModeId, PermissionMode> = {
   plan: 'plan', ask: 'ask', auto: 'auto-edit', full: 'full-access',
 }
 
-function partsText(parts: ChatMessagePart[] | undefined) {
-  return (parts ?? [])
-    .filter((part): part is Extract<ChatMessagePart, { type: 'text' }> => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n\n')
-}
-
 interface AppState {
   engineStatus: EngineStatus
   engineVersion: string | null
@@ -455,6 +457,7 @@ export const useAppStore = create<AppState>((set, get) => {
         thinking: state.selectedThinkingLevel,
         mode: engineModes[state.permissionMode],
         language: state.preferences.language,
+        replyStyle: state.preferences.replyStyle,
       },
     }
   }
@@ -652,7 +655,7 @@ export const useAppStore = create<AppState>((set, get) => {
             break
           }
         }
-        messages[index] = { ...message, parts, checkpoint, content: partsText(parts) }
+        messages[index] = { ...message, parts, checkpoint }
         return { ...session, messages }
       }),
     }))

@@ -1,5 +1,5 @@
-import type { ChatMessage, EditorId } from '../electron/engine/contracts'
-export type { ChatMessage, ChatMessagePart, EditorId, PendingPermission } from '../electron/engine/contracts'
+import type { ChatMessage, EditorId, ReplyStyle } from '../electron/engine/contracts'
+export type { ChatMessage, ChatMessagePart, EditorId, PendingPermission, ReplyStyle } from '../electron/engine/contracts'
 
 export type PermissionModeId = 'ask' | 'auto' | 'plan' | 'full'
 
@@ -33,6 +33,7 @@ export type StartupBehavior = 'restore' | 'new'
 export type TimeFormat = '24h' | '12h'
 export type EngineStatus = 'checking' | 'online' | 'offline'
 export type Language = 'zh-CN' | 'en'
+export type UserBubbleColor = 'accent' | 'green' | 'blue' | 'gray' | 'custom'
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type FontScale = 'compact' | 'standard' | 'comfortable' | 'large'
 export type RadiusStyle = 'sharp' | 'standard' | 'rounded'
@@ -44,6 +45,7 @@ export interface GeneralPreferences {
   startupBehavior: StartupBehavior
   timeFormat: TimeFormat
   language: Language
+  replyStyle: ReplyStyle
   defaultPermissionMode: PermissionModeId
   defaultModelId: string
   defaultThinkingId: string
@@ -56,6 +58,8 @@ export interface GeneralPreferences {
   confirmDestructiveActions: boolean
   themeMode: ThemeMode
   accentColor: string
+  userBubbleColor: UserBubbleColor
+  userBubbleCustomColor: string
   backgroundOpacity: number
   vibrancy: boolean
   fontScale: FontScale

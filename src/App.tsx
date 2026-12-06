@@ -8,6 +8,7 @@ import { SettingsView } from './components/settings/SettingsView'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import { Workspace } from './components/Workspace'
+import { userBubbleTints } from './data/uiConfig'
 import { getDesktopBridge } from './services/zEngine'
 import { useAppStore } from './store/useAppStore'
 import type { ChatWidth, FontScale, RadiusStyle } from './types'
@@ -146,6 +147,13 @@ export default function App() {
     preferences.vibrancy,
     resolvedTheme,
   ])
+
+  useEffect(() => {
+    const tint = preferences.userBubbleColor === 'custom'
+      ? preferences.userBubbleCustomColor
+      : userBubbleTints[preferences.userBubbleColor]
+    document.documentElement.style.setProperty('--chat-user-tint', tint)
+  }, [preferences.userBubbleColor, preferences.userBubbleCustomColor])
 
   useEffect(() => {
     document.documentElement.lang = preferences.language

@@ -3,6 +3,7 @@ import { motion } from 'framer-motion'
 import { AlertCircle, Check, Copy, Info, LoaderCircle, Pencil, ShieldCheck, Undo2 } from 'lucide-react'
 import type { FileLocation } from '../../electron/engine/contracts'
 import { assemblePromptText } from '../../electron/engine/composer'
+import { partitionReply } from '../../electron/engine/reply'
 import { cn } from '../lib/cn'
 import { floatingSpring } from '../lib/motion'
 import { formatClock } from '../lib/format'
@@ -10,9 +11,8 @@ import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatMessage, ChatSession, PendingPermission, TimeFormat } from '../types'
 import { InlineText, MarkdownMessage } from './MarkdownMessage'
-import { DiffPreview, elapsedText, ExploreStep, ReasoningStep, timelineParts, ToolStep } from './chat/ActivityTimeline'
+import { DiffPreview, TurnActivity } from './chat/ActivityTimeline'
 import { PromptPills } from './chat/PromptPills'
-import { PixelDino } from './PixelDino'
 import { Kbd } from './ui/Controls'
 import { MotionButton } from './ui/MotionButton'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -26,7 +26,7 @@ function sessionDayLabel(timestamp: number, language: string, todayLabel: string
   return new Intl.DateTimeFormat(language, { month: 'long', day: 'numeric' }).format(date)
 }
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+function CopyButton({ value, label, text }: { value: string; label: string; text?: string }) {
   const { t } = useI18n()
   const [copied, setCopied] = useState(false)
   const timer = useRef<number | undefined>(undefined)
@@ -43,6 +43,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
         }, () => setCopied(false))
       }}>
       {copied ? <Check size={13} /> : <Copy size={13} />}
+      {text && (copied ? t('chat.copied') : text)}
     </MotionButton>
   )
 }
@@ -62,27 +63,28 @@ const UserMessage = memo(function UserMessage({ message, sessionId }: { message:
   return (
     <article
       aria-label={t('chat.you')}
-      className="group/prompt relative rounded-[var(--radius-card)] border border-line-strong bg-[var(--chat-user-surface)] px-3.5 py-2.5 text-primary"
+      className="chat-user-bubble group/prompt relative ml-auto w-fit min-w-0 max-w-[78%] rounded-2xl px-4 py-2.5 text-primary"
     >
-      <div className="absolute right-2 top-1.5 z-10 flex gap-0.5 rounded-md bg-[var(--chat-user-surface)] opacity-0 transition-opacity group-focus-within/prompt:opacity-100 group-hover/prompt:opacity-100">
-        {copy && <CopyButton value={copy} label={t('chat.copyPrompt')} />}
-        <MotionButton type="button" title={t('chat.editPrompt')} aria-label={t('chat.editPrompt')}
-          onClick={() => void edit(sessionId, message.id)} disabled={editing} className={quietButton}>
-          <Pencil size={13} />
-        </MotionButton>
-      </div>
-      <PromptPills pastes={message.pastes} references={message.references} attachments={message.attachments} skills={message.skills} className="pr-14" />
+      <PromptPills pastes={message.pastes} references={message.references} attachments={message.attachments} skills={message.skills} />
       {message.content.trim() && (
-        <p className={cn('whitespace-pre-wrap text-[14px] leading-6 [overflow-wrap:anywhere]', hasContext ? 'mt-1.5' : 'pr-14')}>
+        <p className={cn('whitespace-pre-wrap text-[14px] leading-6 [overflow-wrap:anywhere]', hasContext && 'mt-1.5')}>
           <InlineText text={message.content} onOpenLocation={(location) => void openSourceFile(sessionId, location)} />
         </p>
       )}
+      <div className="pointer-events-none absolute right-0 top-full z-10 flex w-max items-center gap-1 opacity-0 transition-opacity group-focus-within/prompt:pointer-events-auto group-focus-within/prompt:opacity-100 group-hover/prompt:pointer-events-auto group-hover/prompt:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+        {copy && <CopyButton value={copy} label={t('chat.copyPrompt')} text={t('chat.copy')} />}
+        <MotionButton type="button" title={t('chat.editPrompt')} aria-label={t('chat.editPrompt')}
+          onClick={() => void edit(sessionId, message.id)} disabled={editing} className={quietButton}>
+          <Pencil size={13} />
+          {t('chat.editPrompt')}
+        </MotionButton>
+      </div>
     </article>
   )
 })
 
 const AssistantMessage = memo(function AssistantMessage({
-  message, timeFormat, sessionId, directory, busy, latest,
+  message, timeFormat, sessionId, directory, busy, latest, awaitingApproval,
 }: {
   message: ChatMessage
   timeFormat: TimeFormat
@@ -90,16 +92,18 @@ const AssistantMessage = memo(function AssistantMessage({
   directory: string
   busy: boolean
   latest: boolean
+  awaitingApproval: boolean
 }) {
   const { language, t } = useI18n()
-  const showChatDino = useAppStore((state) => state.preferences.showChatDino)
   const retry = useAppStore((state) => state.retryLastGeneration)
   const revert = useAppStore((state) => state.revertTurn)
   const openSourceFile = useAppStore((state) => state.openSourceFile)
   const [confirmRevert, setConfirmRevert] = useState(false)
   const [reverting, setReverting] = useState(false)
   const streaming = message.status === 'streaming'
-  const parts = timelineParts(message.parts ?? [], directory)
+  const parts = message.parts ?? []
+  const { process, answer, notices } = partitionReply(parts, streaming)
+  const response = answer || (!streaming && !parts.some((part) => part.type === 'text') ? message.content : '')
   const openLocation = (location: FileLocation) => void openSourceFile(sessionId, location)
   const metrics = message.metrics
 
@@ -115,66 +119,41 @@ const AssistantMessage = memo(function AssistantMessage({
 
   return (
     <article className="group/reply min-w-0">
-      <header className="mb-1.5 flex min-w-0 items-center gap-1.5 px-0.5 text-[12px] text-muted-fg">
-        {showChatDino && <PixelDino className="h-[16px] w-auto shrink-0" />}
-        <span className="max-w-[200px] truncate font-medium" title={message.modelName}>{message.modelName ?? 'Z code'}</span>
-        <time dateTime={new Date(message.createdAt).toISOString()} className="ml-auto tabular-nums opacity-0 transition-opacity group-hover/reply:opacity-100">
-          {formatClock(message.createdAt, timeFormat, language)}
-        </time>
-      </header>
+      <TurnActivity parts={process} streaming={streaming} startedAt={message.createdAt} durationMs={metrics?.durationMs}
+        awaitingApproval={awaitingApproval} directory={directory} sessionId={sessionId} turnId={message.id} onOpenLocation={openLocation} />
 
-      {parts.length ? (
-        <div className="space-y-0.5">
-          {parts.map((part, index) => {
-            switch (part.type) {
-              case 'reasoning':
-                return <ReasoningStep key={part.id} part={part} />
-              case 'explore-group':
-                return <ExploreStep key={part.id} steps={part.steps} active={streaming && index === parts.length - 1} />
-              case 'tool':
-                return <ToolStep key={part.id} part={part} sessionId={sessionId} turnId={message.id} />
-              case 'error':
-                return (
-                  <div key={part.id} className="flex items-start gap-2 rounded-[var(--radius-control)] border border-warning-border bg-warning-surface px-2.5 py-1.5">
-                    <AlertCircle size={13} className="mt-0.5 shrink-0 text-warning" />
-                    <p className="min-w-0 flex-1 text-[12.5px] leading-5 text-secondary">{part.message}</p>
-                    {latest && !busy && (
-                      <MotionButton type="button" onClick={() => void retry()} className={quietButton}>{t('chat.retry')}</MotionButton>
-                    )}
-                  </div>
-                )
-              case 'notice':
-                return (
-                  <div key={part.id} className="flex items-center gap-1.5 px-1.5 py-0.5 text-[12.5px] text-muted-fg">
-                    <Info size={12} className="shrink-0" />{part.message}
-                  </div>
-                )
-              case 'text':
-                return <div key={part.id} className="py-1"><MarkdownMessage content={part.text} onOpenLocation={openLocation} /></div>
-            }
-          })}
-        </div>
-      ) : streaming ? (
-        <div className="flex h-6 items-center gap-1.5 px-1.5 text-[12.5px] text-muted-fg">
-          <span className="h-1.5 w-1.5 animate-soft-pulse rounded-full bg-secondary" />
-          {t('chat.generating')}
-        </div>
-      ) : message.content ? (
-        <MarkdownMessage content={message.content} onOpenLocation={openLocation} />
-      ) : null}
+      {response && (
+        <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="py-1">
+          <MarkdownMessage content={response} onOpenLocation={openLocation} />
+        </motion.div>
+      )}
 
-      {!streaming && (metrics || message.content || message.checkpoint) && (
-        <footer className="mt-1.5 flex flex-wrap items-center gap-1 px-0.5 text-[11.5px] leading-5 text-muted-fg">
-          {metrics && <span className="mr-1 tabular-nums">
-            {elapsedText(metrics.durationMs, language, t)}
-            <span className="px-1 text-ghost">·</span>
+      {notices.map((part) => part.type === 'error' ? (
+        <div key={part.id} className="mt-1 flex items-start gap-2 rounded-[var(--radius-control)] border border-warning-border bg-warning-surface px-2.5 py-1.5">
+          <AlertCircle size={13} className="mt-0.5 shrink-0 text-warning" />
+          <p className="min-w-0 flex-1 text-[12.5px] leading-5 text-secondary">{part.message}</p>
+          {latest && !busy && (
+            <MotionButton type="button" onClick={() => void retry()} className={quietButton}>{t('chat.retry')}</MotionButton>
+          )}
+        </div>
+      ) : (
+        <div key={part.id} className="mt-1 flex items-center gap-1.5 px-1.5 py-0.5 text-[12.5px] text-muted-fg">
+          <Info size={12} className="shrink-0" />{part.message}
+        </div>
+      ))}
+
+      {!streaming && (metrics || response || message.modelName || message.checkpoint) && (
+        <footer className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 px-0.5 text-[11px] leading-5 text-muted-fg">
+          {message.modelName && <span className="max-w-[200px] truncate" title={message.modelName}>{message.modelName}</span>}
+          {metrics && <span className="tabular-nums">
+            {message.modelName && <span aria-hidden="true" className="mr-1.5 text-ghost">·</span>}
             {metrics.usage
               ? t(metrics.usageComplete ? 'chat.turnTokens' : 'chat.turnTokensPartial', {
                   count: new Intl.NumberFormat(language).format(metrics.usage.totalTokens),
                 })
               : t('chat.turnTokensUnknown')}
           </span>}
-          {message.content && <CopyButton value={message.content} label={t('chat.copyReply')} />}
+          {response && <CopyButton value={response} label={t('chat.copyReply')} />}
           {message.checkpoint === 'available' && (
             <MotionButton type="button" disabled={busy || reverting} onClick={() => setConfirmRevert(true)} className={quietButton}>
               <Undo2 size={12} />
@@ -184,6 +163,10 @@ const AssistantMessage = memo(function AssistantMessage({
           {message.checkpoint === 'reverted' && (
             <span role="status" className="flex items-center gap-1 text-[var(--chat-added)]"><Check size={12} /> {t('chat.reverted')}</span>
           )}
+          <time dateTime={new Date(message.createdAt).toISOString()}
+            className="ml-auto tabular-nums opacity-0 transition-opacity group-focus-within/reply:opacity-100 group-hover/reply:opacity-100">
+            {formatClock(message.createdAt, timeFormat, language)}
+          </time>
         </footer>
       )}
       <ConfirmDialog
@@ -325,12 +308,14 @@ export function ChatThread({ session }: { session: ChatSession }) {
         <div className="space-y-4">
           {session.messages.map((message, index) => (
             <motion.div key={message.id}
-              initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={floatingSpring}>
+              initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={floatingSpring}
+              className={message.role === 'user' ? 'pb-2' : undefined}>
               {message.role === 'user' ? (
                 <UserMessage message={message} sessionId={session.id} />
               ) : (
                 <AssistantMessage message={message} timeFormat={timeFormat} sessionId={session.id}
-                  directory={session.directory} busy={session.busy} latest={index === session.messages.length - 1} />
+                  directory={session.directory} busy={session.busy} latest={index === session.messages.length - 1}
+                  awaitingApproval={index === session.messages.length - 1 && pendingPermissions.length > 0} />
               )}
             </motion.div>
           ))}

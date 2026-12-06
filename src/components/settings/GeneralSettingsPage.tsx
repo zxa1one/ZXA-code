@@ -1,10 +1,11 @@
-import { Clock3, Code2, Languages, PanelLeft } from 'lucide-react'
+import { Clock3, Code2, Languages, MessageSquare, PanelLeft } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
 import { useAppStore } from '../../store/useAppStore'
 import type {
   EditorId,
   GroupByMode,
   Language,
+  ReplyStyle,
   SidebarRows,
   StartupBehavior,
 } from '../../types'
@@ -88,6 +89,21 @@ export function GeneralSettingsPage() {
                 layoutId="settings-language-pill"
               />
             </SettingsRow>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard icon={MessageSquare} title={t('settings.reply.title')} description={t('settings.reply.description')}>
+          <div className="p-4">
+            <SettingsSegment<ReplyStyle>
+              options={[
+                { value: 'concise', label: t('settings.reply.concise') },
+                { value: 'detailed', label: t('settings.reply.detailed') },
+              ]}
+              value={preferences.replyStyle}
+              onChange={(replyStyle) => updatePreferences({ replyStyle })}
+              layoutId="settings-reply-style"
+              className="w-fit"
+            />
           </div>
         </SettingsCard>
 

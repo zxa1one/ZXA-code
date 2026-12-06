@@ -5,6 +5,7 @@ import path from 'node:path'
 import { finished } from 'node:stream/promises'
 import test from 'node:test'
 import { assemblePromptText, fileMention, isLongPaste, movePasteOffsets, textChange } from '../dist-electron/composer.js'
+import { partitionReply } from '../dist-electron/reply.js'
 import { CommandLogs } from '../dist-electron/storage/command-logs.js'
 import { diffStatistics, unifiedDiff } from '../dist-electron/tools/edit_file.js'
 import { runCommand } from '../dist-electron/tools/run_command.js'
@@ -79,4 +80,23 @@ test('command logs retain the whole output separately from bounded model and inl
   assert.equal((await readFile(logFile, 'utf8')).split('\n').length, 16003)
   await logs.removeSession('session')
   await assert.rejects(stat(logFile), { code: 'ENOENT' })
+})
+
+
+test('reply activity keeps progress, older tool narration, and terminal notices separate from the answer', () => {
+  const parts = [
+    { id: 'legacy', type: 'text', text: 'I will inspect the file.' },
+    { id: 'thought', type: 'reasoning', text: 'Inspecting.', complete: true },
+    { id: 'tool', type: 'tool', name: 'list_dir', status: 'completed' },
+    { id: 'process', type: 'text', phase: 'process', text: 'A later tool round was stopped.' },
+    { id: 'answer', type: 'text', text: 'Changes verified.\n\n- Tests passed.' },
+    { id: 'stopped', type: 'notice', message: 'Generation stopped.' },
+  ]
+  const live = partitionReply(parts.slice(0, -1), true)
+  assert.equal(live.answer, '')
+  assert.deepEqual(live.process.map(({ id }) => id), ['legacy', 'thought', 'tool', 'process', 'answer'])
+  const complete = partitionReply(parts)
+  assert.equal(complete.answer, 'Changes verified.\n\n- Tests passed.')
+  assert.deepEqual(complete.process.map(({ id }) => id), ['legacy', 'thought', 'tool', 'process'])
+  assert.deepEqual(complete.notices.map(({ id }) => id), ['stopped'])
 })

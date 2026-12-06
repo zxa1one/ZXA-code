@@ -78,6 +78,7 @@ const mock = createServer(async (request, response) => {
   if (last.role === 'user' && typeof message === 'string' && message.startsWith('Edit the sample')) {
     choice({ reasoning_content: 'Inspecting the sample' })
     releaseExplore = () => {
+      choice({ content: 'Fixture intermediate narration.' })
       choice({ tool_calls: [
         tool(0, 'call_read', 'read_file', { path: 'sample.txt' }),
         tool(1, 'call_list', 'list_dir', { path: '.' }),
@@ -103,7 +104,7 @@ const mock = createServer(async (request, response) => {
   } else if (last.tool_call_id === 'call_search') {
     choice({ tool_calls: [
       tool(0, 'call_edit', 'edit_file', { path: 'sample.txt', old_text: 'original', new_text: 'updated' }),
-      tool(1, 'call_verify', 'run_command', { command: "printf 'verified sample\\n'; sleep 0.35" }),
+      tool(1, 'call_verify', 'run_command', { command: "printf 'verified sample\\n'; sleep 1.2" }),
     ] }, 'tool_calls')
   } else if (last.tool_call_id === 'call_verify') {
     choice({ content: 'Sample updated. `sample.txt:1`\n\n- Verification passed.\n\n```sh\nprintf verified\n```' }, 'stop')
@@ -227,6 +228,50 @@ try {
   const focusMessage = async () => {
     await evaluate(`document.querySelector('article[aria-label="你"]')?.scrollIntoView({block: 'start'})`)
   }
+  const activity = (index = -1) => evaluate(`[...document.querySelectorAll('button[data-turn-activity]')].at(${index})?.getAttribute('aria-expanded')`)
+  const toggleActivity = (index = -1) => until(() => evaluate(`(() => {
+    const button = [...document.querySelectorAll('button[data-turn-activity]')].at(${index})
+    if (!button) return false
+    button.click()
+    return true
+  })()`), 'toggle activity')
+  const measureBubble = (index = 0) => evaluate(`(() => {
+    const bubble = [...document.querySelectorAll('article[aria-label="你"]')].at(${index})
+    if (!bubble) return null
+    const rect = bubble.getBoundingClientRect()
+    const row = bubble.parentElement.getBoundingClientRect()
+    const style = getComputedStyle(bubble)
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    const luminance = (color) => {
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      const rgb = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((channel) => {
+        const normalized = channel / 255
+        return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+    }
+    const contrast = (a, b) => {
+      const values = [luminance(a), luminance(b)]
+      return (Math.max(...values) + 0.05) / (Math.min(...values) + 0.05)
+    }
+    const bar = document.querySelector('button[data-turn-activity]')
+    const themeCanvas = 'rgb(' + getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas-rgb').trim() + ')'
+    return {
+      width: rect.width, height: rect.height, maxWidth: row.width * 0.78, offset: row.right - rect.right,
+      color: style.backgroundColor, bubbleContrast: contrast(style.color, style.backgroundColor),
+      progressContrast: bar ? contrast(getComputedStyle(bar).color, themeCanvas) : null,
+    }
+  })()`)
+  const expectContrast = async (name) => {
+    const bubble = await measureBubble()
+    assert.ok(bubble.bubbleContrast >= 4.5 && bubble.progressContrast >= 4.5, name + ' chat text contrast')
+    assert.ok(Math.abs(bubble.offset) <= 1 && bubble.width <= bubble.maxWidth + 1, name + ' bubble alignment')
+    return bubble
+  }
   const snapshot = async (name) => {
     const directory = process.env.ZCODE_SMOKE_THEME_SHOTS
     if (!directory) return
@@ -274,7 +319,7 @@ try {
   })()`)
   assert.equal(await evaluate('window.zEngine.session.list().then((list) => list.length)'), 0)
 
-  const instruction = 'Edit the sample. Report: before  after.'
+  const instruction = 'Edit the sample. Report: before  after.' + ' Verify the change and preserve the exact error details from the attached log.'.repeat(4)
   await fill('textarea', instruction + ' @smpl')
   await until(() => evaluate(`[...document.querySelectorAll('[role="option"]')].some((option) => option.textContent.includes('sample.txt'))`), 'fuzzy file match')
   const initialOption = await evaluate(`document.querySelector('[role="option"][aria-selected="true"]').textContent`)
@@ -302,9 +347,16 @@ try {
   await until(() => evaluate(`!document.querySelector('[role="dialog"]')`), 'closed paste preview')
   await evaluate(`document.querySelector('textarea').focus()`)
   await key('Enter')
+  await waitText('思考与执行中')
+  assert.equal(await activity(), 'false')
+  assert.equal(await evaluate("document.body.innerText.includes('Inspecting the sample')"), false)
+  await until(() => evaluate(`/[1-9]\\d* 秒/.test(document.querySelector('button[data-turn-activity]').textContent)`), 'live turn timer')
+  await toggleActivity()
   await waitText('Inspecting the sample')
   assert.equal((await evaluate(`getComputedStyle([...document.querySelectorAll('article div')].find((node) =>
     node.textContent === 'Inspecting the sample' && node.className.includes('italic'))).fontStyle`)), 'italic')
+  assert.match(requests.at(-1)[0].content, /Reply style: concise/)
+  assert.match(requests.at(-1)[0].content, /Do not narrate, announce, or comment on tool calls/)
   assert.ok(releaseExplore)
   assert.match(requests.at(-1).at(-1).content, /Workspace file "sample.txt"\noriginal/)
   assert.ok(requests.at(-1).at(-1).content.startsWith(instruction.slice(0, offset) + pasted + instruction.slice(offset)))
@@ -316,28 +368,38 @@ try {
   await until(() => evaluate(`[...document.querySelectorAll('button')].some((button) =>
     button.textContent.trim() === '允许' && button.closest('.border-line-strong')?.innerText.includes('verified sample'))`), 'command approval')
   await click('允许')
+  await waitText('正在运行命令…')
+  await until(() => evaluate(`[...document.querySelectorAll('pre[aria-label="终端日志"]')].some((node) =>
+    node.textContent.includes('verified sample'))`), 'live command log')
   await waitText('Sample updated.')
   assert.equal(await readFile(path.join(project, 'sample.txt'), 'utf8'), 'updated\n')
+  await until(() => evaluate(`document.querySelectorAll('button[data-turn-activity]').length === 1 &&
+    document.querySelector('button[data-turn-activity]').getAttribute('aria-expanded') === 'false' &&
+    !document.querySelector('pre[aria-label="终端日志"]') &&
+    !document.body.innerText.includes('Fixture intermediate narration.')`), 'finished activity collapsed into a single row')
+  assert.match(await evaluate("document.querySelector('button[data-turn-activity]').textContent"), /^用时 \d+(?: 分 \d+)? 秒$/)
+  await waitText('20 Token')
+  await toggleActivity()
   await waitText('已思考')
   await waitText('已探索')
   await waitText('1 个文件')
   await waitText('1 次搜索')
-  await waitText('20 Token')
-  assert.equal(await evaluate(`[...document.querySelectorAll('button[aria-expanded="false"]')].filter((button) =>
-    button.innerText.includes('已探索')).length`), 1)
-  await click('已探索', true)
   await waitText('读取 sample.txt')
-  await click('已探索', true)
-  await click('$ printf', true)
-  await until(() => evaluate(`[...document.querySelectorAll('pre[aria-label="终端日志"]')].some((node) =>
-    node.textContent.includes('verified sample'))`), 'command log')
+  await waitText('Fixture intermediate narration.')
+  await waitText('+updated')
   await waitText('退出码 0')
-  await click('$ printf', true)
+  const fileLink = `document.querySelector('button[aria-label="在默认编辑器中打开 sample.txt:1"]')`
+  assert.match(await evaluate(`${fileLink}.textContent`), /sample\.txt\s*（第 1 行）/)
+  assert.equal(await evaluate(`Boolean(${fileLink}.querySelector('svg'))`), true)
   await click('在默认编辑器中打开 sample.txt:1')
   await until(() => readFile(editorArgs, 'utf8').catch(() => false), 'default editor invocation')
   assert.deepEqual((await readFile(editorArgs, 'utf8')).trimEnd().split('\n'), ['--goto', `${project}/sample.txt:1`])
 
+  await toggleActivity()
   await focusMessage()
+  const darkBubble = await expectContrast('dark')
+  assert.ok(darkBubble.height >= 64, 'long text with attachments wraps within the bubble')
+  assert.ok(darkBubble.width > darkBubble.maxWidth * 0.88, 'long bubble reaches its width limit')
   await snapshot('dark')
   await click('打开设置')
   await click('外观')
@@ -345,13 +407,27 @@ try {
   await click('返回')
   await focusMessage()
   assert.equal(await evaluate("document.documentElement.dataset.theme"), 'light')
+  const lightBubble = await expectContrast('light')
+  assert.notEqual(lightBubble.color, darkBubble.color)
   await snapshot('light')
   await click('打开设置')
   await click('外观')
+  await waitText('用户聊天气泡颜色')
+  const previewColor = () => evaluate("getComputedStyle(document.querySelector('.chat-user-bubble')).backgroundColor")
+  const colors = new Set()
+  for (const preset of ['跟随强调色', '柔绿', '晴蓝', '柔和灰']) {
+    await click(preset)
+    colors.add(await previewColor())
+  }
+  assert.equal(colors.size, 4)
+  await fill('input[type="color"][aria-label="自定义用户气泡颜色"]', '#ffba52')
+  await until(() => evaluate(`JSON.parse(localStorage.getItem('zcode.desktop.preferences.v1')).userBubbleCustomColor === '#FFBA52'`), 'custom chat bubble tint persists')
   await fill('input[type="range"][aria-label="窗口背景透明度"]', '78')
   await click('毛玻璃模糊（Vibrancy）')
   await click('跟随系统')
   await click('返回')
+  await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] })
+  await until(() => evaluate("document.documentElement.dataset.theme === 'dark'"), 'system theme follows dark')
   await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] })
   await until(() => evaluate("document.documentElement.dataset.theme === 'light'"), 'system theme follows light')
   await focusMessage()
@@ -360,16 +436,52 @@ try {
     return [prefs.themeMode, prefs.vibrancy, document.documentElement.style.getPropertyValue('--bg-opacity'), document.documentElement.dataset.theme]
   })()`)
   assert.deepEqual(theme, ['system', true, '0.78', 'light'])
-  await clickElement('button[aria-expanded="false"]:has([title="sample.txt"])')
-  await waitText('+updated')
+  const glassBubble = await expectContrast('glass')
+  assert.notEqual(glassBubble.color, lightBubble.color)
   await snapshot('glass')
+  const activityTop = () => evaluate("document.querySelector('button[data-turn-activity]').getBoundingClientRect().top")
+  const collapsedTop = await activityTop()
+  await toggleActivity()
+  await waitText('+updated')
+  await delay(400)
+  assert.ok(Math.abs(await activityTop() - collapsedTop) <= 2, 'opening activity keeps its toggle in view')
+  await snapshot('glass-activity')
+  await toggleActivity()
+  console.log('Chat contrast ratios:', JSON.stringify({ dark: darkBubble, light: lightBubble, glass: glassBubble }))
   await click('撤回本轮修改')
   await click('确认撤回')
   await waitText('已恢复本轮快照')
   assert.equal(await readFile(path.join(project, 'sample.txt'), 'utf8'), 'original\n')
 
+  await click('打开设置')
+  await click('通用')
+  await click('详细')
+  await click('返回')
+  await fill('textarea', '继续')
+  await key('Enter')
+  await waitText('Received 继续.')
+  assert.match(requests.at(-1)[0].content, /Reply style: detailed/)
+  const shortBubble = await measureBubble(-1)
+  assert.ok(shortBubble.width < 100 && Math.abs(shortBubble.offset) <= 1, 'short bubble is compact and right-aligned')
+  await snapshot('short-bubble')
+
+  await focusMessage()
+  const hover = await evaluate(`(() => {
+    const { x, y, width, height } = document.querySelector('article[aria-label="你"]').getBoundingClientRect()
+    return { x: x + width / 2, y: y + height / 2 }
+  })()`)
+  await call('Input.dispatchMouseEvent', { type: 'mouseMoved', ...hover })
+  await until(() => evaluate(`(() => {
+    const bubble = document.querySelector('article[aria-label="你"]')
+    const actions = bubble.querySelector('button[aria-label="编辑重发"]').parentElement
+    return Number(getComputedStyle(actions).opacity) === 1 &&
+      actions.getBoundingClientRect().top >= bubble.getBoundingClientRect().bottom - 1
+  })()`), 'message actions appear below the hovered bubble')
+  await evaluate(`navigator.clipboard.writeText = async (text) => { window.smokeCopiedPrompt = text }`)
+  await click('复制指令')
+  assert.ok((await evaluate('window.smokeCopiedPrompt')).includes(pasted))
   await fill('textarea', 'Keep unsent work')
-  await click('重新编辑发送')
+  await click('编辑重发')
   await until(() => evaluate(`document.querySelector('textarea')?.value.startsWith('Edit the sample')`), 'historical draft text')
   await waitText('正在编辑历史指令')
   await click('取消编辑')
@@ -379,14 +491,16 @@ try {
   await key('Enter')
   await click('允许')
   await waitText('Check reported a failure.')
+  assert.equal(await activity(), 'false')
+  await toggleActivity()
   await until(() => evaluate(`[...document.querySelectorAll('pre[aria-label="终端日志"]')].some((log) =>
     log.textContent === 'fixture-failure')`), 'automatically revealed command error output')
-  assert.equal(await evaluate(`[...document.querySelectorAll('button[aria-expanded="false"]')].some((button) =>
-    button.textContent.includes('exit 7'))`), true)
+  await waitText('退出码 7')
 
   await fill('textarea', 'Hold first')
   await key('Enter')
-  await waitText('Waiting for queued instructions')
+  await until(() => Boolean(releaseHeld), 'first request remains active')
+  await waitText('思考与执行中')
   for (const text of ['Second original', 'Move first', 'Discard me']) {
     await fill('textarea', text)
     await key('Enter')
@@ -410,6 +524,8 @@ try {
   await fill('textarea', 'Stop this reply')
   await key('Enter')
   await until(() => events.includes('streaming'), 'active HTTP stream')
+  await toggleActivity()
+  await waitText('Still thinking')
   await fill('textarea', 'After stopping')
   await key('Enter')
   await evaluate(`(() => {
@@ -434,7 +550,10 @@ try {
   await click('打开设置')
   await click('通用')
   await click('English')
+  await click('Concise')
   await click('Back')
+  await waitText('Took ')
+  await toggleActivity(0)
   await waitText('Thought for')
   await waitText('Explored')
   await waitText('Pasted text · 14 lines')
@@ -548,7 +667,7 @@ try {
     const screenshot = await call('Page.captureScreenshot', { format: 'png', fromSurface: true })
     await writeFile(process.env.ZCODE_SMOKE_SCREENSHOT, Buffer.from(screenshot.data, 'base64'))
   }
-  console.log('Packaged Z code passed keyboard, paste, file references, timeline, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
+  console.log('Packaged Z code passed keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
 } catch (error) {
   console.error('Mock events:', events, 'model requests:', requests.length)
   throw error

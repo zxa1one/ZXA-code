@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Brain, ChevronDown, FileDiff, Search, Terminal, Wrench } from 'lucide-react'
-import type { ChatMessagePart, ToolActivity, ToolMessagePart } from '../../../electron/engine/contracts'
+import { Brain, ChevronDown, ChevronRight, FileDiff, Search, Terminal, Wrench } from 'lucide-react'
+import type { ChatMessagePart, FileLocation, ToolActivity, ToolMessagePart } from '../../../electron/engine/contracts'
 import { useI18n } from '../../i18n/useI18n'
 import type { MessageKey } from '../../i18n/translations'
 import { cn } from '../../lib/cn'
@@ -10,6 +10,8 @@ import { fileName } from '../../lib/composer'
 import { floatingSpring } from '../../lib/motion'
 import { getEngine } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
+import { InlineText } from '../MarkdownMessage'
+import { PixelDino } from '../PixelDino'
 import { MotionButton } from '../ui/MotionButton'
 
 type Explore = ToolMessagePart & Extract<ToolActivity, { category: 'explore' }>
@@ -17,9 +19,10 @@ type Command = ToolMessagePart & Extract<ToolActivity, { category: 'command' }>
 type Edit = ToolMessagePart & Extract<ToolActivity, { category: 'edit' }>
 type Reasoning = Extract<ChatMessagePart, { type: 'reasoning' }>
 type Exploration = { id: string; type: 'explore-group'; steps: Array<Explore | Reasoning> }
+type ProcessPart = Extract<ChatMessagePart, { type: 'text' | 'reasoning' | 'tool' }>
 type Translator = ReturnType<typeof useI18n>['t']
 
-export function elapsedText(ms: number, language: string, t: Translator) {
+function elapsedText(ms: number, language: string, t: Translator) {
   const seconds = ms / 1000
   if (seconds >= 60) {
     const rounded = Math.floor(seconds)
@@ -103,8 +106,8 @@ export function DiffPreview({ diff }: { diff: string }) {
   )
 }
 
-export function ReasoningStep({ part }: { part: Reasoning }) {
-  const [expanded, setExpanded] = useState(false)
+function ReasoningStep({ part }: { part: Reasoning }) {
+  const [expanded, setExpanded] = useState(true)
   const { t, language } = useI18n()
   const contentRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -137,7 +140,7 @@ export function ReasoningStep({ part }: { part: Reasoning }) {
   )
 }
 
-export function normalizeTimelineTool(part: ToolMessagePart, directory: string): ToolMessagePart {
+function normalizeTimelineTool(part: ToolMessagePart, directory: string): ToolMessagePart {
   if (part.category) return part
   let input: Record<string, unknown> = {}
   try {
@@ -157,8 +160,8 @@ export function normalizeTimelineTool(part: ToolMessagePart, directory: string):
   }
 }
 
-export function timelineParts(parts: ChatMessagePart[], directory: string) {
-  const steps: Array<ChatMessagePart | Exploration> = []
+function timelineParts(parts: ProcessPart[], directory: string) {
+  const steps: Array<ProcessPart | Exploration> = []
   for (const part of parts) {
     const step = part.type === 'tool' ? normalizeTimelineTool(part, directory) : part
     if (step.type === 'tool' && step.category === 'explore') {
@@ -194,9 +197,9 @@ function explorationLabel(tool: Explore, t: Translator, short = false) {
 
 const runningTool = (part: ToolMessagePart) => part.status === 'running' || part.status === 'streaming'
 
-export function ExploreStep({ steps, active }: { steps: Exploration['steps']; active: boolean }) {
+function ExploreStep({ steps, active }: { steps: Exploration['steps']; active: boolean }) {
   const { t } = useI18n()
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const tools = steps.filter((step): step is Explore => step.type === 'tool')
   const running = tools.findLast(runningTool)
   const latest = running ?? tools.at(-1)!
@@ -241,7 +244,7 @@ export function ExploreStep({ steps, active }: { steps: Exploration['steps']; ac
 }
 
 function EditStep({ part }: { part: Edit }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const { t } = useI18n()
   return (
     <div>
@@ -274,10 +277,11 @@ function printableOutput(text: string) {
 }
 
 function CommandStep({ part, sessionId, turnId }: { part: Command; sessionId: string; turnId: string }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   const { t, language } = useI18n()
   const [log, setLog] = useState<{ text: string; truncated: boolean }>()
   const [logError, setLogError] = useState(false)
+  const outputRef = useRef<HTMLDivElement>(null)
   const running = runningTool(part)
   const didFail = part.status === 'error'
   const showTail = !open && (running || didFail)
@@ -287,6 +291,11 @@ function CommandStep({ part, sessionId, turnId }: { part: Command; sessionId: st
   const outcome = part.outcome ? t(`chat.outcome.${part.outcome}` as MessageKey) : (
     running ? t('chat.tool.running') : t(didFail ? 'chat.tool.failed' : 'chat.tool.completed')
   )
+
+  useEffect(() => {
+    const element = outputRef.current
+    if (running && element) element.scrollTop = element.scrollHeight
+  }, [running, output])
 
   useEffect(() => {
     if (!open || !part.logAvailable) return
@@ -322,7 +331,7 @@ function CommandStep({ part, sessionId, turnId }: { part: Command; sessionId: st
               {part.cwd && <span className="min-w-0 truncate font-mono" title={part.cwd}>{t('chat.commandCwd', { path: part.cwd })}</span>}
             </div>
           )}
-          {(open || output) && <div className={logSurface}>
+          {(open || output) && <div ref={outputRef} className={logSurface}>
             <pre tabIndex={open ? 0 : undefined} aria-label={t('chat.commandLog')} className={logText}>
               {output || t('chat.commandNoOutput')}
             </pre>
@@ -342,14 +351,14 @@ function CommandStep({ part, sessionId, turnId }: { part: Command; sessionId: st
   )
 }
 
-export function ToolStep({ part, sessionId, turnId }: { part: ToolMessagePart; sessionId: string; turnId: string }) {
+function ToolStep({ part, sessionId, turnId }: { part: ToolMessagePart; sessionId: string; turnId: string }) {
   if (part.category === 'edit') return <EditStep part={part} />
   if (part.category === 'command') return <CommandStep part={part} sessionId={sessionId} turnId={turnId} />
   return <OtherStep part={part} />
 }
 
 function OtherStep({ part }: { part: ToolMessagePart }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(true)
   return (
     <div>
       <Disclosure open={open} onToggle={() => setOpen(!open)}>
@@ -358,6 +367,101 @@ function OtherStep({ part }: { part: ToolMessagePart }) {
       </Disclosure>
       <Expand open={open}>
         <pre className={cn('ml-5 whitespace-pre-wrap', logSurface, logText)}>{part.error || part.content}</pre>
+      </Expand>
+    </div>
+  )
+}
+
+function progressLabel(parts: ProcessPart[], directory: string, t: Translator) {
+  const running = parts.findLast((part): part is ToolMessagePart => part.type === 'tool' && runningTool(part))
+  if (running) {
+    const tool = normalizeTimelineTool(running, directory)
+    if (tool.category === 'command') return t('chat.progressCommand')
+    if (tool.category === 'explore') return explorationLabel(tool, t, true)
+    if (tool.category === 'edit') return t('chat.progressEdit', { name: fileName(tool.filePath) })
+    return t('chat.progressTool', { name: tool.name })
+  }
+  return t(parts.at(-1)?.type === 'text' ? 'chat.progressWriting' : 'chat.progressThinking')
+}
+
+export function TurnActivity({
+  parts, streaming, startedAt, durationMs, awaitingApproval, directory, sessionId, turnId, onOpenLocation,
+}: {
+  parts: ProcessPart[]
+  streaming: boolean
+  startedAt: number
+  durationMs?: number
+  awaitingApproval: boolean
+  directory: string
+  sessionId: string
+  turnId: string
+  onOpenLocation: (location: FileLocation) => void
+}) {
+  const { t } = useI18n()
+  const showChatDino = useAppStore((state) => state.preferences.showChatDino)
+  const detailsId = useId()
+  const [openDuring, setOpenDuring] = useState<'running' | 'finished'>()
+  const [now, setNow] = useState(Date.now)
+  const phase = streaming ? 'running' : 'finished'
+  const open = openDuring === phase
+
+  useEffect(() => {
+    if (!streaming) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const timer = window.setInterval(tick, 1000)
+    return () => window.clearInterval(timer)
+  }, [streaming, startedAt])
+
+  const elapsed = streaming ? now - startedAt : durationMs
+  const seconds = elapsed === undefined ? undefined : Math.max(0, Math.floor(elapsed / 1000))
+  const duration = seconds === undefined ? '' : seconds >= 60
+    ? t('chat.elapsedMinutes', { minutes: Math.floor(seconds / 60), seconds: seconds % 60 })
+    : t('chat.elapsedSeconds', { value: seconds })
+  const status = streaming && (awaitingApproval ? t('chat.progressApproval') : progressLabel(parts, directory, t))
+  const steps = open ? timelineParts(parts, directory) : []
+
+  if (!streaming && !parts.length && durationMs === undefined) return null
+
+  return (
+    <div className="min-w-0">
+      <MotionButton
+        type="button"
+        data-turn-activity=""
+        whileHover={{}}
+        whileTap={{ scale: 0.995 }}
+        aria-expanded={open}
+        aria-controls={open ? detailsId : undefined}
+        onClick={() => setOpenDuring(open ? undefined : phase)}
+        className="flex min-h-7 w-fit max-w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[12px] leading-5 text-muted-fg hover:bg-soft hover:text-primary"
+      >
+        {showChatDino ? <PixelDino className="h-[13px] w-auto shrink-0 opacity-65" /> :
+          streaming && <span className="h-1.5 w-1.5 shrink-0 animate-soft-pulse rounded-full bg-current" />}
+        {streaming ? (
+          <>
+            <span className="shrink-0 whitespace-nowrap tabular-nums">{t('chat.activityRunning', { duration })}</span>
+            <span className="min-w-0 truncate" title={status || undefined}> · {status}</span>
+          </>
+        ) : <span className="whitespace-nowrap tabular-nums">{duration ? t('chat.activityElapsed', { duration }) : t('chat.activityDetails')}</span>}
+        <ChevronRight size={13} aria-hidden="true" className={cn('shrink-0 transition-transform', open && 'rotate-90')} />
+      </MotionButton>
+      <Expand open={open}>
+        <div id={detailsId} className="my-1 ml-2 space-y-0.5 border-l border-line-strong pl-2.5">
+          {steps.map((step, index) => {
+            switch (step.type) {
+              case 'reasoning': return <ReasoningStep key={step.id} part={step} />
+              case 'explore-group':
+                return <ExploreStep key={step.id} steps={step.steps} active={streaming && index === steps.length - 1} />
+              case 'tool': return <ToolStep key={step.id} part={step} sessionId={sessionId} turnId={turnId} />
+              case 'text': return <p key={step.id} className="whitespace-pre-wrap px-1.5 py-1 text-[13px] leading-5 text-muted-fg [overflow-wrap:anywhere]">
+                <InlineText text={step.text} onOpenLocation={onOpenLocation} />
+              </p>
+            }
+          })}
+          {!steps.length && <p className="px-1.5 py-1 text-[12px] text-muted-fg">
+            {streaming ? status : t('chat.activityEmpty')}
+          </p>}
+        </div>
       </Expand>
     </div>
   )
