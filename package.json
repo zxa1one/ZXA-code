@@ -1,7 +1,7 @@
 {
   "name": "z-code",
   "private": true,
-  "version": "4.1.1",
+  "version": "4.1.2",
   "description": "Z code — local-first desktop coding app powered by Z Engine",
   "author": "Z code",
   "type": "module",

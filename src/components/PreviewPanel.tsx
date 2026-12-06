@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { create } from 'zustand'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  ArrowLeft,
   Check,
+  ChevronRight,
   Code2,
   Copy,
   ExternalLink,
@@ -76,7 +78,7 @@ export const usePreviewStore = create<PreviewStore>((set) => ({
     if (next && useAppStore.getState().rightPanelOpen) {
       useAppStore.getState().toggleRightPanel()
     }
-    return { open: next }
+    return { open: next, ...(next ? { selectedPath: null } : {}) }
   }),
   openFile: (path) => {
     if (useAppStore.getState().rightPanelOpen) {
@@ -115,9 +117,9 @@ export function PreviewPanel() {
   const openSourceFile = useAppStore((state) => state.openSourceFile)
 
   const files = useMemo(() => extractGeneratedFiles(activeSession?.messages), [activeSession?.messages])
-  const currentPath = useMemo(() => {
-    if (selectedPath && files.some((item) => item.path === selectedPath)) return selectedPath
-    return files[0]?.path ?? null
+  const activePath = useMemo(() => {
+    if (!selectedPath) return null
+    return files.some((item) => item.path === selectedPath) ? selectedPath : null
   }, [files, selectedPath])
 
   const [mode, setMode] = useState<'rendered' | 'source'>('rendered')
@@ -126,8 +128,12 @@ export function PreviewPanel() {
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
 
+  useEffect(() => {
+    selectFile(null)
+  }, [activeSession?.id, selectFile])
+
   const loadPreview = useCallback(async () => {
-    if (!open || !activeSession?.id || !currentPath) {
+    if (!open || !activeSession?.id || !activePath) {
       setPreview(null)
       setError(null)
       return
@@ -135,7 +141,7 @@ export function PreviewPanel() {
     setLoading(true)
     setError(null)
     try {
-      const result = await getEngine().workspace.readPreview(activeSession.id, currentPath)
+      const result = await getEngine().workspace.readPreview(activeSession.id, activePath)
       setPreview(result)
     } catch (err) {
       setPreview(null)
@@ -143,17 +149,19 @@ export function PreviewPanel() {
     } finally {
       setLoading(false)
     }
-  }, [open, activeSession?.id, currentPath])
+  }, [open, activeSession?.id, activePath])
 
   useEffect(() => {
     setMode('rendered')
-  }, [currentPath])
+  }, [activePath])
 
   useEffect(() => {
     void loadPreview()
   }, [loadPreview, activeSession?.updatedAt])
 
-  const canRender = preview && (preview.kind === 'html' || preview.kind === 'markdown' || preview.kind === 'svg')
+  const canRender = Boolean(
+    activePath && preview && (preview.kind === 'html' || preview.kind === 'markdown' || preview.kind === 'svg'),
+  )
 
   const copyContent = async () => {
     if (!preview?.content) return
@@ -178,19 +186,38 @@ export function PreviewPanel() {
           aria-label={zh ? '文件预览' : 'File preview'}
         >
           <div className="flex h-full w-[480px] flex-col">
-            <div className="flex h-[48px] shrink-0 items-center justify-between border-b border-line px-3.5">
-              <div className="flex min-w-0 items-center gap-2">
-                <Eye size={14.5} className="shrink-0 text-accent-primary" />
-                <span className="truncate text-[14px] font-medium text-primary">
-                  {zh ? '文件预览' : 'Preview'}
-                </span>
-                {files.length > 0 && (
-                  <span className="rounded-full bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted-fg">
-                    {files.length}
+            <div className="flex h-[48px] shrink-0 items-center justify-between gap-2 border-b border-line px-3.5">
+              {activePath ? (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <MotionButton
+                    type="button"
+                    onClick={() => selectFile(null)}
+                    aria-label={zh ? '返回文件列表' : 'Back to file list'}
+                    className="flex h-7 shrink-0 items-center gap-1 rounded-[var(--radius-control)] px-2 text-[12.5px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
+                  >
+                    <ArrowLeft size={14} strokeWidth={1.8} />
+                    <span>{zh ? '返回' : 'Back'}</span>
+                  </MotionButton>
+                  <span className="h-3.5 w-px shrink-0 bg-line" />
+                  <span className="truncate font-mono text-[13px] font-medium text-primary" title={activePath}>
+                    {fileName(activePath)}
                   </span>
-                )}
-              </div>
-              <div className="flex items-center gap-1">
+                </div>
+              ) : (
+                <div className="flex min-w-0 items-center gap-2">
+                  <Eye size={14.5} className="shrink-0 text-accent-primary" />
+                  <span className="truncate text-[14px] font-medium text-primary">
+                    {zh ? '文件预览' : 'Preview'}
+                  </span>
+                  {files.length > 0 && (
+                    <span className="rounded-full bg-hover px-1.5 py-0.5 font-mono text-[11px] text-muted-fg">
+                      {files.length}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <div className="flex shrink-0 items-center gap-1">
                 {canRender && (
                   <div className="mr-1 flex items-center rounded-[7px] border border-line-strong bg-surface p-0.5 text-[11.5px]">
                     <button
@@ -216,7 +243,7 @@ export function PreviewPanel() {
                     </button>
                   </div>
                 )}
-                {currentPath && (
+                {activePath && (
                   <IconButton
                     label={zh ? '刷新预览' : 'Refresh preview'}
                     icon={<RefreshCw size={13.5} className={cn(loading && 'animate-spin')} />}
@@ -224,7 +251,7 @@ export function PreviewPanel() {
                     onClick={() => void loadPreview()}
                   />
                 )}
-                {preview?.content && (
+                {activePath && preview?.content && (
                   <IconButton
                     label={copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制内容' : 'Copy content')}
                     icon={copied ? <Check size={13.5} /> : <Copy size={13.5} />}
@@ -232,12 +259,12 @@ export function PreviewPanel() {
                     onClick={() => void copyContent()}
                   />
                 )}
-                {activeSession?.id && currentPath && (
+                {activeSession?.id && activePath && (
                   <IconButton
                     label={zh ? '在编辑器中打开' : 'Open in editor'}
                     icon={<ExternalLink size={13.5} />}
                     size="sm"
-                    onClick={() => void openSourceFile(activeSession.id, { path: currentPath, line: 1 })}
+                    onClick={() => void openSourceFile(activeSession.id, { path: activePath, line: 1 })}
                   />
                 )}
                 <IconButton
@@ -249,35 +276,6 @@ export function PreviewPanel() {
               </div>
             </div>
 
-            {files.length > 0 && (
-              <div className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line bg-surface/60 px-3 py-2">
-                {files.map((item) => {
-                  const Icon = fileIcon(item.path)
-                  const active = item.path === currentPath
-                  return (
-                    <MotionButton
-                      key={item.path}
-                      type="button"
-                      onClick={() => selectFile(item.path)}
-                      title={item.path}
-                      className={cn(
-                        'flex shrink-0 items-center gap-1.5 rounded-[7px] border px-2 py-1 font-mono text-[12px] transition-colors',
-                        active
-                          ? 'border-line-focus bg-elevated text-primary'
-                          : 'border-line bg-surface text-secondary hover:bg-hover hover:text-primary',
-                      )}
-                    >
-                      <Icon size={12} className="shrink-0 opacity-80" />
-                      <span className="max-w-[160px] truncate">{fileName(item.path)}</span>
-                      {typeof item.additions === 'number' && item.additions > 0 && (
-                        <span className="text-[11px] text-[var(--chat-added)]">+{item.additions}</span>
-                      )}
-                    </MotionButton>
-                  )
-                })}
-              </div>
-            )}
-
             <div className="min-h-0 flex-1 overflow-auto">
               {!activeSession || !files.length ? (
                 <div className="flex h-full flex-col items-center justify-center px-8 text-center">
@@ -287,9 +285,51 @@ export function PreviewPanel() {
                   </p>
                   <p className="mt-1.5 text-[12.5px] leading-5 text-muted-fg">
                     {zh
-                      ? '当 AI 在本对话中创建或修改文件后（HTML、Markdown、SVG、图片或代码），会自动出现在这里供实时预览。'
-                      : 'Files created or edited by AI in this chat (HTML, Markdown, SVG, images, or code) will appear here for live preview.'}
+                      ? '当 AI 在本对话中创建或修改文件后（HTML、Markdown、SVG、图片或代码），会自动列在这里供查看与预览。'
+                      : 'Files created or edited by AI in this chat (HTML, Markdown, SVG, images, or code) will be listed here for preview.'}
                   </p>
+                </div>
+              ) : !activePath ? (
+                <div className="p-3">
+                  <div className="mb-2 px-1 text-[12px] text-muted-fg">
+                    {zh
+                      ? `共 ${files.length} 个生成或修改的文件，点击查看详情`
+                      : `${files.length} generated or modified files — click to inspect`}
+                  </div>
+                  <div className="space-y-1.5">
+                    {files.map((item) => {
+                      const Icon = fileIcon(item.path)
+                      return (
+                        <MotionButton
+                          key={item.path}
+                          type="button"
+                          onClick={() => selectFile(item.path)}
+                          className="group flex w-full items-center gap-3 rounded-[var(--radius-control)] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:border-line-strong hover:bg-hover"
+                        >
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-line-strong bg-elevated text-[var(--chat-inline-path)]">
+                            <Icon size={15} strokeWidth={1.7} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-mono text-[13px] font-medium text-primary">
+                              {fileName(item.path)}
+                            </span>
+                            <span className="mt-0.5 block truncate font-mono text-[11.5px] text-muted-fg">
+                              {item.path}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11.5px]">
+                            {typeof item.additions === 'number' && item.additions > 0 && (
+                              <span className="text-[var(--chat-added)]">+{item.additions}</span>
+                            )}
+                            {typeof item.deletions === 'number' && item.deletions > 0 && (
+                              <span className="text-[var(--chat-removed)]">-{item.deletions}</span>
+                            )}
+                            <ChevronRight size={14} className="text-muted-fg transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                          </span>
+                        </MotionButton>
+                      )
+                    })}
+                  </div>
                 </div>
               ) : error ? (
                 <div className="p-4 text-[13px] text-warning">{error}</div>

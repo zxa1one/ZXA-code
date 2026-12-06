@@ -16,8 +16,10 @@ export function SelectionQuotePopover() {
 
   useEffect(() => {
     let rafId = 0
+    let dragging = false
 
-    const update = () => {
+    const computeSelection = () => {
+      if (dragging) return
       const sel = window.getSelection()
       if (!sel || sel.isCollapsed || !sel.rangeCount) {
         setSelection(null)
@@ -45,22 +47,53 @@ export function SelectionQuotePopover() {
       setSelection({ text: text.slice(0, 4000), x, y })
     }
 
-    const schedule = () => {
+    const scheduleAfterFinish = () => {
       window.cancelAnimationFrame(rafId)
-      rafId = window.requestAnimationFrame(update)
+      rafId = window.requestAnimationFrame(computeSelection)
+    }
+
+    const onMouseDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-quote-popover]')) return
+      dragging = true
+      setSelection(null)
+    }
+
+    const onMouseUp = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('[data-quote-popover]')) return
+      dragging = false
+      scheduleAfterFinish()
+    }
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSelection(null)
+        return
+      }
+      if (event.shiftKey || event.key === 'Shift') {
+        scheduleAfterFinish()
+      }
+    }
+
+    const onSelectionChange = () => {
+      const sel = window.getSelection()
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        setSelection(null)
+      }
     }
 
     const clearOnScroll = () => setSelection(null)
 
-    document.addEventListener('mouseup', schedule)
-    document.addEventListener('keyup', schedule)
-    document.addEventListener('selectionchange', schedule)
+    document.addEventListener('mousedown', onMouseDown)
+    document.addEventListener('mouseup', onMouseUp)
+    document.addEventListener('keyup', onKeyUp)
+    document.addEventListener('selectionchange', onSelectionChange)
     window.addEventListener('scroll', clearOnScroll, true)
     return () => {
       window.cancelAnimationFrame(rafId)
-      document.removeEventListener('mouseup', schedule)
-      document.removeEventListener('keyup', schedule)
-      document.removeEventListener('selectionchange', schedule)
+      document.removeEventListener('mousedown', onMouseDown)
+      document.removeEventListener('mouseup', onMouseUp)
+      document.removeEventListener('keyup', onKeyUp)
+      document.removeEventListener('selectionchange', onSelectionChange)
       window.removeEventListener('scroll', clearOnScroll, true)
     }
   }, [])
@@ -69,6 +102,7 @@ export function SelectionQuotePopover() {
     <AnimatePresence>
       {selection && (
         <motion.div
+          data-quote-popover=""
           initial={{ opacity: 0, y: 4, scale: 0.96 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: 3, scale: 0.96 }}

@@ -2,6 +2,12 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v4.1.2 · 2026-12-07 00:45
+
+- 优化「划词引用提问」触发时机（macOS / Windows 同步）：鼠标拖拽选择文本过程中不再遮挡弹出，松开鼠标完成选择后才出现「引用提问」浮窗按钮。
+- 优化右上角「文件预览」交互（macOS / Windows 同步）：改为两级视图，打开默认以竖向列表清晰展示当前会话生成/修改过的所有文件（含文件名、路径与增删行数），点击任意文件进入详情预览，顶部新增「返回」按钮一键回到文件列表。
+- 修复 GitHub Actions Windows 发行工作流：移除不必要的 `.yml` 强制校验并支持手动传 `tag` 附加安装包到指定 Release。
+
 ## v4.1.1 · 2026-12-07 00:30
 
 - 新增「划词引用提问」：在对话区域选中任意文本（含 AI 回复、用户消息与代码块）时自动弹出「引用提问」浮窗按钮，点击后在输入框顶部挂载引用卡片并聚焦光标，发送时自动附带引用上下文。
@@ -56,7 +62,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/Z code.app`
-- `release/Z.code-4.1.1-arm64.dmg`
+- `release/Z.code-4.1.2-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -68,8 +74,8 @@ npm run dist:win
 
 产物：
 
-- `release/Z.code-4.1.1-x64-setup.exe`
-- `release/Z.code-4.1.1-arm64-setup.exe`
+- `release/Z.code-4.1.2-x64-setup.exe`
+- `release/Z.code-4.1.2-arm64-setup.exe`
 - `release/win-unpacked/Z code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
