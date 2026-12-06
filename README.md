@@ -1,4 +1,4 @@
-# Z code
+# ZXA code
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
@@ -18,7 +18,7 @@
 
 - 内核升级至 **Z Engine v1.1**：默认上下文窗口提升至 `128,000` Token，放宽历史上下文预算上限，并在历史裁剪时自动压缩旧轮次庞大的工具输出（保留用户消息、工具调用摘要与最终回答），彻底修复单轮工具输出过大导致的“突然失忆”问题。
 - 单轮模型请求上限调整为 **默认 100、可调范围 1–500**，同时新增连续 6 次相同报错工具调用的防死循环熔断保护。
-- 打通已授权 GitHub 能力到 Z Engine：新增内置 `github_api` 工具，自动复用 Z code 中已授权的本地凭据（macOS Keychain / Windows 凭据库或 `gh` CLI），`GET` 只读查询直接放行，写操作按四档权限审批，Token 仅留主进程且自动脱敏。
+- 打通已授权 GitHub 能力到 Z Engine：新增内置 `github_api` 工具，自动复用 ZXA code 中已授权的本地凭据（macOS Keychain / Windows 凭据库或 `gh` CLI），`GET` 只读查询直接放行，写操作按四档权限审批，Token 仅留主进程且自动脱敏。
 
 ## v3.3.0 · 2026-12-06
 
@@ -61,8 +61,8 @@ npm run dist:mac
 
 产物：
 
-- `release/mac-arm64/Z code.app`
-- `release/Z.code-4.1.2-arm64.dmg`
+- `release/mac-arm64/ZXA code.app`
+- `release/ZXA.code-4.1.2-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -74,9 +74,9 @@ npm run dist:win
 
 产物：
 
-- `release/Z.code-4.1.2-x64-setup.exe`
-- `release/Z.code-4.1.2-arm64-setup.exe`
-- `release/win-unpacked/Z code.exe`
+- `release/ZXA.code-4.1.2-x64-setup.exe`
+- `release/ZXA.code-4.1.2-arm64-setup.exe`
+- `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
 
@@ -99,7 +99,7 @@ Windows 版使用自绘标题栏加 `titleBarOverlay`，由系统在右上角绘
 
 ## 多语言
 
-Z code 内置简体中文 / English 双语系统：
+ZXA code 内置简体中文 / English 双语系统：
 
 - 默认语言为简体中文；首次启动可在 `Settings → General → Language` 切换。
 - 切换后，主界面、应用内菜单、设置导航、General、Providers、空状态、提示文案与 ARIA 标签立即更新。
@@ -144,7 +144,7 @@ npm run typecheck
 npm run build
 ```
 
-打包后可通过 `node scripts/electron-smoke.mjs "/path/to/Z code.app"` 在临时配置和模拟端点上验证桌面流程。
+打包后可通过 `node scripts/electron-smoke.mjs "/path/to/ZXA code.app"` 在临时配置和模拟端点上验证桌面流程。
 
 ## 约束摘要
 

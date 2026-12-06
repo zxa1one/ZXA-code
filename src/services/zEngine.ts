@@ -17,7 +17,7 @@ export function getDesktopBridge(): ZCodeBridge | null {
 export function getEngine(): EngineBridge {
   if (typeof window !== 'undefined' && window.zEngine) return window.zEngine
   const language = typeof document === 'undefined' ? '' : document.documentElement.lang
-  throw new Error(language.startsWith('zh') ? '请在 Z code 桌面版中使用 Z Engine。' : 'Open the Z code desktop app to use Z Engine.')
+  throw new Error(language.startsWith('zh') ? '请在 ZXA code 桌面版中使用 Z Engine。' : 'Open the ZXA code desktop app to use Z Engine.')
 }
 
 export function engineErrorMessage(error: unknown) {

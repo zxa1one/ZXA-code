@@ -307,7 +307,7 @@ export class ZEngine {
     const dialogue = messages.flatMap((message) => {
       const text = message.role === 'user' ? assemblePromptText(message.content, message.pastes) : message.content
       if (!text.trim() || message.status === 'streaming') return []
-      const speaker = message.role === 'user' ? (zh ? '你' : 'You') : 'Z code'
+      const speaker = message.role === 'user' ? (zh ? '你' : 'You') : 'ZXA code'
       return [`## ${speaker}
 
 ${text.trim()}`]

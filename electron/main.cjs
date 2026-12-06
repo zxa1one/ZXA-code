@@ -20,8 +20,8 @@ const { registerEngineIpc } = require('./engine-ipc.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
 const { createGitHub, createCredentialStore } = require('./github.cjs')
 
-const APP_NAME = 'Z code'
-const APP_ID = 'com.zcode.app'
+const APP_NAME = 'ZXA code'
+const APP_ID = 'com.zxacode.app'
 const DEV_SERVER_URL =
   process.env.ZCODE_DEV_SERVER_URL ||
   process.env.VITE_DEV_SERVER_URL ||
@@ -83,7 +83,7 @@ function isTrustedSender(event) {
 
 function assertTrustedSender(event) {
   if (!isTrustedSender(event)) {
-    throw new Error('This request did not come from the Z code window')
+    throw new Error('This request did not come from the ZXA code window')
   }
 }
 
@@ -204,7 +204,7 @@ function toggleMainWindow() {
 function trayMenu() {
   return Menu.buildFromTemplate([
     {
-      label: mainWindow?.isVisible() ? 'Hide Z code' : 'Show Z code',
+      label: mainWindow?.isVisible() ? 'Hide ZXA code' : 'Show ZXA code',
       click: () => toggleMainWindow(),
     },
     { type: 'separator' },
@@ -224,7 +224,7 @@ function trayMenu() {
     },
     { type: 'separator' },
     {
-      label: 'Quit Z code',
+      label: 'Quit ZXA code',
       accelerator: isMac ? 'Command+Q' : 'Ctrl+Q',
       click: () => app.quit(),
     },
@@ -582,7 +582,7 @@ if (!gotSingleInstanceLock) {
       applicationName: APP_NAME,
       applicationVersion: app.getVersion(),
       version: `Electron ${process.versions.electron}`,
-      copyright: 'Z code · Built-in Z Engine.',
+      copyright: 'ZXA code · Built-in Z Engine.',
       credits: 'Session history, configuration, and token usage are stored locally.',
     })
 

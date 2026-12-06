@@ -269,7 +269,7 @@ export function Sidebar() {
               <PixelDino className="h-[30px] w-auto shrink-0" />
               <div className="min-w-0">
                 <div className="text-[16px] font-semibold tracking-[-0.018em] text-primary">
-                  Z code
+                  ZXA code
                 </div>
                 <MotionButton
                   type="button"

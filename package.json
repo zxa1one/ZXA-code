@@ -1,9 +1,9 @@
 {
-  "name": "z-code",
+  "name": "zxa-code",
   "private": true,
   "version": "4.1.2",
-  "description": "Z code — local-first desktop coding app powered by Z Engine",
-  "author": "Z code",
+  "description": "ZXA code — local-first desktop coding app powered by Z Engine",
+  "author": "ZXA code",
   "type": "module",
   "main": "electron/main.cjs",
   "scripts": {

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { createGitHubDesktopFixture, verifyGitHubDesktop } from '../tests/fixtures/github-desktop.mjs'
 
 const application = process.argv[2]
-if (!application) throw new Error('Usage: node scripts/electron-smoke.mjs "/path/to/Z code.app"')
+if (!application) throw new Error('Usage: node scripts/electron-smoke.mjs "/path/to/ZXA code.app"')
 const home = await realpath(await mkdtemp(path.join(tmpdir(), 'zcode-desktop-')))
 const project = path.join(home, 'workspace')
 await mkdir(project)
@@ -130,7 +130,7 @@ const port = probePort.address().port
 await new Promise((resolve, reject) => probePort.close((error) => error ? reject(error) : resolve()))
 
 const github = await createGitHubDesktopFixture(home)
-const child = spawn(path.join(application, 'Contents/MacOS/Z code'), [
+const child = spawn(path.join(application, 'Contents/MacOS/ZXA code'), [
   '--zcode-smoke-test', `--user-data-dir=${path.join(home, 'profile')}`, `--remote-debugging-port=${port}`,
 ], { env: {
   ...process.env, ...github.env, ZCODE_SMOKE_HOME: home, ZCODE_SMOKE_EDITOR_ARGS: editorArgs,
@@ -753,7 +753,7 @@ try {
     const screenshot = await call('Page.captureScreenshot', { format: 'png', fromSurface: true })
     await writeFile(process.env.ZCODE_SMOKE_SCREENSHOT, Buffer.from(screenshot.data, 'base64'))
   }
-  console.log('Packaged Z code passed request budget and chat recap, keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
+  console.log('Packaged ZXA code passed request budget and chat recap, keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
 } catch (error) {
   console.error('Mock events:', events, 'model requests:', requests.length)
   throw error

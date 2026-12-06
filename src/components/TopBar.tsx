@@ -36,7 +36,7 @@ export function TopBar() {
   const projectName = useAppStore(
     (state) =>
       state.projects.find((project) => project.id === state.selectedProjectId)?.name ??
-      'Z code',
+      'ZXA code',
   )
 
   const toggleSidebar = useAppStore((state) => state.toggleSidebar)

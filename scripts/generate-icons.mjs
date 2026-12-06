@@ -52,7 +52,7 @@ const dinoPaths = pixelRects({ x: 0, y: 0, size: 1 })
 const appIconPaths = pixelRects({ x: OFFSET_X, y: OFFSET_Y, size: PIXEL_SCALE })
 
 const appIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_SIZE}" height="${ICON_SIZE}" viewBox="0 0 ${ICON_SIZE} ${ICON_SIZE}">
-  <title>Z code</title>
+  <title>ZXA code</title>
   <desc>Black 20 by 21 pixel dinosaur on a white squircle with a pale outline.</desc>
   <rect x="${SQUIRCLE_X}" y="${SQUIRCLE_Y}" width="${SQUIRCLE_SIZE}" height="${SQUIRCLE_SIZE}" rx="${ICON_RADIUS}" fill="#FFFFFF" stroke="#E4E4E8" stroke-width="6"/>
   <g fill="#000000" shape-rendering="crispEdges">
@@ -62,7 +62,7 @@ const appIconSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${ICON_SIZE}"
 `
 
 const dinoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${dino.width}" height="${dino.height}" viewBox="0 0 ${dino.width} ${dino.height}">
-  <title>Z code dinosaur</title>
+  <title>ZXA code dinosaur</title>
   <desc>Classic 20 by 21 pixel dinosaur. Dark pixels are opaque; all other cells are transparent.</desc>
   <g fill="#000000" shape-rendering="crispEdges">
     ${dinoPaths}

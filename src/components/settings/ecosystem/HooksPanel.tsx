@@ -15,7 +15,7 @@ const loadHooks = () => hooks().list()
 const events: HookEvent[] = ['post_edit', 'pre_command', 'turn_finish']
 const templates = {
   format: { event: 'post_edit', command: './node_modules/.bin/prettier --write "$ZCODE_FILE_PATH"' },
-  notify: { event: 'turn_finish', command: `osascript -e 'display notification "Z Engine finished a turn" with title "Z code"'` },
+  notify: { event: 'turn_finish', command: `osascript -e 'display notification "Z Engine finished a turn" with title "ZXA code"'` },
 } satisfies Record<string, { event: HookEvent; command: string }>
 
 function HookForm({ initial, onClose }: { initial: { event: HookEvent; command: string }; onClose: () => void }) {

@@ -21,7 +21,7 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
       const transcript = await engine.transcript(id, language)
       const result = await saveDialog({
         title: language === 'zh-CN' ? '分享对话' : 'Share conversation',
-        defaultPath: 'Z code.md',
+        defaultPath: 'ZXA code.md',
         filters: [{ name: 'Markdown', extensions: ['md'] }],
       })
       if (result.canceled || !result.filePath) return false

@@ -51,7 +51,7 @@ const schemas: Record<ToolName, ToolSchema['function']> = {
   },
   github_api: {
     name: 'github_api',
-    description: 'Call the GitHub REST API using the user’s authorized GitHub account in Z code (Keychain PAT or gh CLI). Pass a repo-relative path like "actions/runs?per_page=5", "releases", or "pulls", or an absolute API path like "/repos/owner/repo/releases". Use GET for read-only inspection; POST/PATCH/DELETE require write permission.',
+    description: 'Call the GitHub REST API using the user’s authorized GitHub account in ZXA code (Keychain PAT or gh CLI). Pass a repo-relative path like "actions/runs?per_page=5", "releases", or "pulls", or an absolute API path like "/repos/owner/repo/releases". Use GET for read-only inspection; POST/PATCH/DELETE require write permission.',
     parameters: {
       type: 'object',
       properties: {

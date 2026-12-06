@@ -15,9 +15,9 @@ const hostMatchesTarget = winRequested
     : true
 
 module.exports = {
-  appId: 'com.zcode.app',
-  productName: 'Z code',
-  copyright: 'Z code',
+  appId: 'com.zxacode.app',
+  productName: 'ZXA code',
+  copyright: 'ZXA code',
   directories: {
     output: 'release',
     buildResources: 'build',
@@ -26,7 +26,7 @@ module.exports = {
   asar: true,
   npmRebuild: false,
   electronDist: hostMatchesTarget && fs.existsSync(hostDist) ? hostDist : undefined,
-  artifactName: 'Z.code-${version}-${arch}.${ext}',
+  artifactName: 'ZXA.code-${version}-${arch}.${ext}',
   mac: {
     category: 'public.app-category.developer-tools',
     target: [
@@ -43,7 +43,7 @@ module.exports = {
     darkModeSupport: true,
   },
   dmg: {
-    title: 'Z code ${version}',
+    title: 'ZXA code ${version}',
     contents: [
       { x: 150, y: 240, type: 'file' },
       { x: 430, y: 240, type: 'link', path: '/Applications' },
@@ -66,8 +66,8 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     createDesktopShortcut: true,
     createStartMenuShortcut: true,
-    shortcutName: 'Z code',
-    artifactName: 'Z.code-${version}-${arch}-setup.${ext}',
-    uninstallDisplayName: 'Z code',
+    shortcutName: 'ZXA code',
+    artifactName: 'ZXA.code-${version}-${arch}-setup.${ext}',
+    uninstallDisplayName: 'ZXA code',
   },
 }
