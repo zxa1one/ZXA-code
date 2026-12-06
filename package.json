@@ -14,7 +14,7 @@
     "preview": "vite preview",
     "icons": "node scripts/generate-icons.mjs",
     "dist:mac": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64",
-    "dist:win": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --win",
+    "dist:win": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --win --publish never",
     "build:engine": "tsc -p tsconfig.engine.json",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.engine.json",
     "test": "npm run build:engine && node --test tests/*.test.mjs"
