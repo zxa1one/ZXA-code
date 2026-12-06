@@ -607,7 +607,7 @@ if (!gotSingleInstanceLock) {
       keychain: createCredentialStore({ directory: path.join(dataHome, '.zcode') }),
       open: (url) => shell.openExternal(url),
     })
-    engine = new ZEngine(path.join(dataHome, '.zcode'), (event) => sendToRenderer('zengine:event', event))
+    engine = new ZEngine(path.join(dataHome, '.zcode'), (event) => sendToRenderer('zengine:event', event), { github })
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
 
     installPackagedContentSecurityPolicy()

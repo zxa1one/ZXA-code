@@ -21,10 +21,11 @@ import type { StoredSession } from './storage/sessions.js'
 import { Telemetry } from './storage/telemetry.js'
 import { identifier } from './storage/files.js'
 import { mutateWorkspace } from './tools/index.js'
+import type { GitHubBridge } from './tools/index.js'
 import { workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
-export const VERSION = '1.0'
+export const VERSION = '1.1'
 
 interface ActiveTurn {
   controller: AbortController
@@ -108,14 +109,16 @@ export class ZEngine {
   readonly hooks: Hooks
   readonly workspaceFiles = new WorkspaceFiles()
   readonly approvals = new ApprovalGate()
+  readonly #github?: GitHubBridge
   readonly #active = new Map<string, ActiveTurn>()
   readonly #maintenance = new Set<string>()
   readonly #deleting = new Set<string>()
   readonly #emit: (event: EngineEvent) => void
   #closed = false
 
-  constructor(directory: string, emit: (event: EngineEvent) => void) {
+  constructor(directory: string, emit: (event: EngineEvent) => void, options?: { github?: GitHubBridge }) {
     this.directory = directory
+    this.#github = options?.github
     this.config = new ConfigStore(directory)
     this.sessions = new Sessions(path.join(directory, 'sessions'))
     this.telemetry = new Telemetry(directory)
@@ -246,7 +249,7 @@ export class ZEngine {
           engineDirectory: await realpath(this.directory).catch(() => path.resolve(this.directory)),
           checkpoints: this.checkpoints,
           commandLogs: this.commandLogs,
-          approvals: this.approvals, mcp: this.mcp, skills: this.skills, hooks: this.hooks,
+          approvals: this.approvals, mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
           save: () => this.sessions.save(session),
           emit: (event) => this.#emit({ ...event, sessionId: id, turnId: input.turnId }),
           usage: (usage) => this.#recordUsage(id, input.turnId, model.providerID, model.modelID, usage),

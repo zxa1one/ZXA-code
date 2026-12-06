@@ -26,7 +26,7 @@ export class OutputBuffer {
   }
 }
 
-export const defaultContextTokens = 32_000
+export const defaultContextTokens = 128_000
 
 export function estimateTextTokens(text: string) {
   const nonAscii = text.match(/[^\x00-\x7F]/gu)?.length ?? 0

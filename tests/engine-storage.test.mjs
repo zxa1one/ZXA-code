@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { ZEngine } from '../dist-electron/index.js'
+import { recentHistory } from '../dist-electron/core/loop.js'
 import { isProseRewrite } from '../dist-electron/core/rewrite.js'
 import { ConfigStore } from '../dist-electron/storage/config.js'
 import { Telemetry } from '../dist-electron/storage/telemetry.js'
@@ -73,13 +74,35 @@ test('rewrite-only routing recognizes supplied prose and preserves file-edit and
   assert.equal(isProseRewrite({ text: 'Rewrite the file in the project. Then run tests and provide results.' }), false)
 })
 
-test('the request budget defaults to 25 and preserves the configured 1–100 range', async (t) => {
+test('the request budget defaults to 100 and preserves the configured 1–500 range', async (t) => {
   const config = new ConfigStore(await temporary(t))
-  assert.equal(await config.maxRounds(), 25)
-  for (const [value, expected] of [[42, 42], [0, 1], [101, 100], [2.5, 25]]) {
+  assert.equal(await config.maxRounds(), 100)
+  for (const [value, expected] of [[42, 42], [0, 1], [501, 500], [2.5, 100]]) {
     await config.update({ preferences: { maxRounds: value } })
     assert.equal(await config.maxRounds(), expected)
   }
+})
+
+test('recentHistory compacts oversized tool turns instead of dropping all prior context', () => {
+  const hugeToolOutput = 'x'.repeat(120_000)
+  const turns = [
+    {
+      messageId: 'm1', turnId: 't1',
+      messages: [
+        { role: 'user', content: '帮我查一下那两处配置问题' },
+        { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'read_file', arguments: '{}' } }] },
+        { role: 'tool', tool_call_id: 'c1', content: hugeToolOutput },
+        { role: 'assistant', content: '找到了两处：第一处是 build-windows.yml，第二处是 electron-builder.config.cjs。' },
+      ],
+    },
+  ]
+  const history = recentHistory(turns, 24_000)
+  assert.equal(history.length, 2)
+  assert.equal(history[0].role, 'user')
+  assert.match(String(history[0].content), /那两处配置问题/)
+  assert.equal(history[1].role, 'assistant')
+  assert.match(String(history[1].content), /build-windows\.yml/)
+  assert.match(String(history[1].content), /read_file/)
 })
 
 test('tool turns reserve the final request and recover from work outside the project', async (t) => {
@@ -215,7 +238,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '1.0' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: '1.1' })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)

@@ -96,7 +96,7 @@ export function DataEngineSettingsPage() {
                 <input type="number" min={requestBudget.min} max={requestBudget.max} step={1} required
                   aria-label={t('settings.dataEngine.requestLimit')} value={limitDraft}
                   onChange={(event) => setLimitDraft(event.target.value)} disabled={busy || savedLimit === undefined}
-                  className="h-9 w-20 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[14px] tabular-nums text-primary" />
+                  className="h-9 w-24 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[14px] tabular-nums text-primary" />
                 <MotionButton type="submit" disabled={busy || savedLimit === undefined || !validLimit || savedLimit === limit} className={buttonClass}>
                   {t('common.save')}
                 </MotionButton>

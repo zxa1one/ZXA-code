@@ -5,7 +5,7 @@ import { aborted } from './errors.js'
 
 export const readOnlyTools = ['list_dir', 'read_file', 'search_text'] as const
 export const mutationTools = ['write_file', 'edit_file', 'run_command'] as const
-export type ToolName = typeof readOnlyTools[number] | typeof mutationTools[number] | 'read_skill'
+export type ToolName = typeof readOnlyTools[number] | typeof mutationTools[number] | 'read_skill' | 'github_api'
 
 // Recognize destructive primitives even when a command uses quotes, absolute
 // executable paths, wrappers, or multiple shell statements.
@@ -53,6 +53,12 @@ export function dangerousCommand(command: string): boolean {
 
 export function permissionFor(mode: PermissionMode, tool: ToolName, command = '') {
   if (tool === 'read_skill' || (readOnlyTools as readonly string[]).includes(tool)) return 'allow'
+  if (tool === 'github_api') {
+    const readOnly = !command || command.toUpperCase() === 'GET'
+    if (readOnly) return 'allow'
+    if (mode === 'plan') return 'deny'
+    return mode === 'full-access' ? 'allow' : 'ask'
+  }
   if (!(mutationTools as readonly string[]).includes(tool) || (tool === 'run_command' && dangerousCommand(command))) return 'deny'
   if (mode === 'plan') return 'deny'
   if (mode === 'ask' || (mode === 'auto-edit' && tool === 'run_command')) return 'ask'

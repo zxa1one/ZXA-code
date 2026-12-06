@@ -293,7 +293,7 @@ try {
     await writeFile(path.join(directory, `${name}.png`), Buffer.from(captured.data, 'base64'))
   }
 
-  await waitText('在线 · Z Engine v1.0')
+  await waitText('在线 · Z Engine v1.1')
   assert.equal(await evaluate('window.zcode.getAppInfo().then((info) => info.isPackaged)'), true)
   assert.equal(await evaluate('window.zEngine.session.list().then((list) => list.length)'), 0)
   await click('打开设置')

@@ -49,12 +49,42 @@ const schemas: Record<ToolName, ToolSchema['function']> = {
     name: 'run_command', description: 'Run a shell command in the project. Defaults to a 60-second timeout. Use it to verify work. Make source edits with file tools.',
     parameters: { type: 'object', properties: { command: text, timeout_seconds: integer }, required: ['command'], additionalProperties: false },
   },
+  github_api: {
+    name: 'github_api',
+    description: 'Call the GitHub REST API using the user’s authorized GitHub account in Z code (Keychain PAT or gh CLI). Pass a repo-relative path like "actions/runs?per_page=5", "releases", or "pulls", or an absolute API path like "/repos/owner/repo/releases". Use GET for read-only inspection; POST/PATCH/DELETE require write permission.',
+    parameters: {
+      type: 'object',
+      properties: {
+        method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'DELETE'] },
+        path: { type: 'string', description: 'Repo-relative route (e.g. "actions/runs") or absolute GitHub API route (e.g. "/user").' },
+        body: { type: 'object', description: 'Optional JSON request body for POST/PATCH/DELETE.' },
+      },
+      required: ['path'],
+      additionalProperties: false,
+    },
+  },
 }
 
-export function toolDefinitions(mode: PermissionMode, skillsAvailable = false): ToolSchema[] {
+export interface GitHubBridge {
+  apiRequest: (input: {
+    directory: string
+    method?: string
+    route: string
+    body?: Record<string, unknown>
+    signal?: AbortSignal
+  }) => Promise<{ status: number; route: string; output: string }>
+}
+
+export function toolDefinitions(mode: PermissionMode, skillsAvailable = false, githubAvailable = false): ToolSchema[] {
   const definitions = mode === 'plan'
-    ? [...readOnlyTools, ...(skillsAvailable ? ['read_skill' as const] : [])].map((name) => schemas[name])
-    : Object.values(schemas).filter(({ name }) => name !== 'read_skill' || skillsAvailable)
+    ? [
+      ...readOnlyTools,
+      ...(skillsAvailable ? ['read_skill' as const] : []),
+      ...(githubAvailable ? ['github_api' as const] : []),
+    ].map((name) => schemas[name])
+    : Object.values(schemas).filter(({ name }) => (
+      (name !== 'read_skill' || skillsAvailable) && (name !== 'github_api' || githubAvailable)
+    ))
   return definitions.map((definition) => ({ type: 'function', function: definition }))
 }
 
@@ -87,6 +117,7 @@ interface ToolContext {
   approvals: ApprovalGate
   hooks: Hooks
   skills: Skills
+  github?: GitHubBridge
   selectedSkills?: SkillSelection[]
   onApproval: (request: PendingPermission) => void
   onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void
@@ -130,7 +161,11 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
   signal.throwIfAborted()
   if (!Object.hasOwn(schemas, tool)) throw new Error(`Unknown tool: ${tool}`)
   const name = tool as ToolName
-  const command = name === 'run_command' ? string(input, 'command') : ''
+  const command = name === 'run_command'
+    ? string(input, 'command')
+    : name === 'github_api'
+      ? (input.method === undefined ? 'GET' : string(input, 'method').toUpperCase())
+      : ''
   const decision = permissionFor(context.mode, name, command)
   if (decision === 'deny') {
     throw new Error(name === 'run_command' && dangerousCommand(command)
@@ -174,6 +209,21 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       return { output: await context.skills.readByName(
         string(input, 'name'), root, input.path === undefined ? undefined : string(input, 'path'), context.selectedSkills,
       ) }
+    case 'github_api': {
+      if (!context.github) throw new Error('GitHub integration is unavailable in this environment.')
+      const method = command || 'GET'
+      const route = string(input, 'path')
+      const body = input.body === undefined
+        ? undefined
+        : (input.body && typeof input.body === 'object' && !Array.isArray(input.body)
+          ? input.body as Record<string, unknown>
+          : (() => { throw new Error('Tool parameter "body" must be a JSON object.') })())
+      if (method !== 'GET') {
+        await approve([`${method} ${route}`], body ? headTail(JSON.stringify(body, null, 2), 4000) : undefined)
+      }
+      const response = await context.github.apiRequest({ directory: root, method, route, body, signal })
+      return { output: headTail(`HTTP ${response.status} ${method} ${response.route}\n${response.output}`) }
+    }
     case 'run_command': {
       if (!command.trim() || command.length > 24_000) throw new Error('Command is empty or exceeds 24,000 characters.')
       await approve([command])

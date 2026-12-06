@@ -2,6 +2,12 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v4.1.0 · 2026-12-07 00:15
+
+- 内核升级至 **Z Engine v1.1**：默认上下文窗口提升至 `128,000` Token，放宽历史上下文预算上限，并在历史裁剪时自动压缩旧轮次庞大的工具输出（保留用户消息、工具调用摘要与最终回答），彻底修复单轮工具输出过大导致的“突然失忆”问题。
+- 单轮模型请求上限调整为 **默认 100、可调范围 1–500**，同时新增连续 6 次相同报错工具调用的防死循环熔断保护。
+- 打通已授权 GitHub 能力到 Z Engine：新增内置 `github_api` 工具，自动复用 Z code 中已授权的本地凭据（macOS Keychain / Windows 凭据库或 `gh` CLI），`GET` 只读查询直接放行，写操作按四档权限审批，Token 仅留主进程且自动脱敏。
+
 ## v3.3.0 · 2026-12-06
 
 - 补齐 Windows 发行链路：Electron 主进程按 `win32` / `darwin` 分支处理标题栏、托盘与编辑器启动，安装包使用 NSIS（x64 + arm64）与 Windows 专用图标。
@@ -44,7 +50,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/Z code.app`
-- `release/Z.code-3.3.0-arm64.dmg`
+- `release/Z.code-4.1.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -56,8 +62,8 @@ npm run dist:win
 
 产物：
 
-- `release/Z.code-3.3.0-x64-setup.exe`
-- `release/Z.code-3.3.0-arm64-setup.exe`
+- `release/Z.code-4.1.0-x64-setup.exe`
+- `release/Z.code-4.1.0-arm64-setup.exe`
 - `release/win-unpacked/Z code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
@@ -90,7 +96,7 @@ Z code 内置简体中文 / English 双语系统：
 
 ## 桌面端验证
 
-1. 启动后确认左上角显示「在线 · Z Engine v1.0」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
+1. 启动后确认左上角显示「在线 · Z Engine v1.1」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
 2. 添加本地项目目录，选择模型并发送消息。生成期间点击停止按钮，或按 `Esc`、`⌘.`。
 3. 在「需要批准」模式中让模型修改项目内的测试文件。检查审批卡中的 Diff 并允许。回复结束后点击「撤回本轮修改」并确认，然后检查文件内容。
 4. 在「设置 → 数据与引擎」查看今日 Token 用量、日志路径和数据目录。侧边栏删除对话会同时删除会话文件与快照。

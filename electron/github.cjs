@@ -454,7 +454,99 @@ function createGitHub({
     return webUrl
   }
 
-  return { getStatus, connectPat, disconnectPat, getRepository, listPullRequests, openRepository, openExternal }
+  async function apiRequest({ directory, method = 'GET', route, body, signal } = {}) {
+    const verb = String(method || 'GET').toUpperCase()
+    if (!['GET', 'POST', 'PATCH', 'DELETE'].includes(verb)) {
+      throw new Error('Unsupported GitHub HTTP method. Use GET, POST, PATCH, or DELETE.')
+    }
+    const raw = typeof route === 'string' ? route.trim() : ''
+    if (!raw || /[\r\n\0]/.test(raw) || /^https?:\/\//i.test(raw) || raw.startsWith('//')) {
+      throw new Error('GitHub API path must be a relative route such as "actions/runs" or "/repos/owner/repo/releases".')
+    }
+    let resolved = raw
+    if (!resolved.startsWith('/')) {
+      const repo = await getRepository(directory)
+      resolved = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/${resolved.replace(/^\/+/, '')}`
+    }
+    const base = new URL(apiUrl)
+    const target = new URL(resolved, base)
+    if (target.origin !== base.origin) {
+      throw new Error('GitHub API path must stay within the configured GitHub API host.')
+    }
+
+    let token
+    let patError
+    try {
+      token = await keychain.read()
+    } catch (error) {
+      patError = error
+    }
+
+    const redact = (value) => (token ? String(value).replaceAll(token, '[redacted]') : String(value))
+      .replace(/Bearer\s+[^\s"',]+/gi, 'Bearer [redacted]')
+
+    if (token) {
+      const timeoutSignal = AbortSignal.timeout(Math.max(requestTimeout, 20_000))
+      const combined = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal
+      let response
+      try {
+        response = await request(target, {
+          method: verb,
+          signal: combined,
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${token}`,
+            'User-Agent': 'Z-code',
+            'X-GitHub-Api-Version': '2022-11-28',
+            ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+          },
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        })
+      } catch (error) {
+        if (signal?.aborted) throw error
+        throw new GitHubError(timeoutSignal.aborted ? 'timeout' : 'network')
+      }
+      const text = await response.text().catch(() => '')
+      const clean = redact(text)
+      if (!response.ok) {
+        if (response.status === 401) {
+          patError = new GitHubError('invalid-token')
+        } else {
+          let detail = clean
+          try {
+            const parsed = JSON.parse(clean)
+            if (parsed?.message) detail = parsed.message
+          } catch { /* Keep raw text. */ }
+          throw new Error(`GitHub API ${verb} ${resolved} failed (HTTP ${response.status}): ${detail.slice(0, 600)}`)
+        }
+      } else {
+        let formatted = clean
+        try { formatted = clean ? JSON.stringify(JSON.parse(clean), null, 2) : '(empty response)' } catch { /* Keep text. */ }
+        return { status: response.status, route: resolved, output: formatted }
+      }
+    }
+
+    try {
+      const args = ['api', '--hostname', GH_HOST, '-X', verb, resolved]
+      if (body !== undefined) {
+        for (const [key, value] of Object.entries(body)) {
+          if (typeof value === 'string') args.push('-f', `${key}=${value}`)
+          else args.push('-F', `${key}=${JSON.stringify(value)}`)
+        }
+      }
+      const { stdout } = await gh(args, { timeout: 25_000, maxBuffer: 2 * 1024 * 1024, signal })
+      let formatted = stdout
+      try { formatted = stdout.trim() ? JSON.stringify(JSON.parse(stdout), null, 2) : '(empty response)' } catch { /* Keep text. */ }
+      return { status: 200, route: resolved, output: formatted }
+    } catch (error) {
+      if (signal?.aborted) throw error
+      if (patError && cliError(error).code === 'not-connected') throw patError
+      const detail = redact(error?.stderr || error?.message || 'GitHub API request failed.')
+      throw new Error(`GitHub API ${verb} ${resolved} failed: ${detail.slice(0, 600)}`)
+    }
+  }
+
+  return { getStatus, connectPat, disconnectPat, getRepository, listPullRequests, openRepository, openExternal, apiRequest }
 }
 
 module.exports = { createGitHub, createKeychain, createCredentialStore, createWindowsCredentialStore, parseGitHubRemote }
