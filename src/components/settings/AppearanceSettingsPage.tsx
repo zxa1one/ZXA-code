@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import {
   Footprints,
+  LayoutGrid,
   MessageSquare,
   Monitor,
   Moon,
@@ -14,10 +15,11 @@ import { defaultUserBubbleCustomColor } from '../../data/uiConfig'
 import { useI18n } from '../../i18n/useI18n'
 import { cardMotion } from '../../lib/motion'
 import { isMacPlatform } from '../../lib/platform'
-import { useAppStore } from '../../store/useAppStore'
+import { defaultMainSurfaceFeatures, useAppStore } from '../../store/useAppStore'
 import type {
   ChatWidth,
   FontScale,
+  MainSurfaceFeatures,
   MotionPreference,
   RadiusStyle,
   ThemeMode,
@@ -58,11 +60,40 @@ const appearanceDefaults = {
 }
 
 export function AppearanceSettingsPage() {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
+  const zh = language === 'zh-CN'
   const preferences = useAppStore((state) => state.preferences)
   const updatePreferences = useAppStore((state) => state.updatePreferences)
   const [hexDraft, setHexDraft] = useState(preferences.accentColor)
   const [resetPulse, setResetPulse] = useState(false)
+  const [layoutResetPulse, setLayoutResetPulse] = useState(false)
+
+  const toggleMainSurfaceFeature = (key: keyof MainSurfaceFeatures, value: boolean) => {
+    updatePreferences({
+      mainSurfaceFeatures: {
+        ...preferences.mainSurfaceFeatures,
+        [key]: value,
+      },
+    })
+  }
+
+  const resetMainSurfaceLayout = () => {
+    updatePreferences({ mainSurfaceFeatures: { ...defaultMainSurfaceFeatures } })
+    setLayoutResetPulse(true)
+    window.setTimeout(() => setLayoutResetPulse(false), 1600)
+  }
+
+  const surfaceFeatureItems: Array<{ key: keyof MainSurfaceFeatures; title: string; description: string }> = [
+    { key: 'extensions', title: zh ? '扩展中心' : 'Extensions', description: zh ? '在主界面侧边栏显示扩展管理快捷入口' : 'Show Extensions shortcut in the main sidebar' },
+    { key: 'mcp', title: 'MCP', description: zh ? '在主界面侧边栏显示 MCP 服务快捷入口' : 'Show MCP servers shortcut in the main sidebar' },
+    { key: 'skills', title: 'Skills', description: zh ? '在主界面侧边栏显示 Skills 快捷入口' : 'Show Skills shortcut in the main sidebar' },
+    { key: 'hooks', title: 'Hooks', description: zh ? '在主界面侧边栏显示 Hooks 快捷入口' : 'Show Hooks shortcut in the main sidebar' },
+    { key: 'subagents', title: zh ? '子智能体' : 'Sub-agents', description: zh ? '在主界面侧边栏显示子智能体快捷入口' : 'Show Sub-agents shortcut in the main sidebar' },
+    { key: 'knowledge', title: zh ? '知识库' : 'Knowledge Base', description: zh ? '在主界面侧边栏显示本地知识库快捷入口' : 'Show Local Knowledge Base shortcut in the main sidebar' },
+    { key: 'github', title: 'GitHub', description: zh ? '在主界面侧边栏显示 GitHub 设置快捷入口' : 'Show GitHub shortcut in the main sidebar' },
+    { key: 'tokenStats', title: zh ? 'Token 统计' : 'Token Stats', description: zh ? '在主界面侧边栏显示用量统计快捷入口' : 'Show Token usage shortcut in the main sidebar' },
+    { key: 'taskMonitor', title: zh ? '任务监控' : 'Task Monitor', description: zh ? '在主界面侧边栏显示子任务监控快捷入口' : 'Show Task monitor shortcut in the main sidebar' },
+  ]
 
   useEffect(() => {
     setHexDraft(preferences.accentColor)
@@ -377,6 +408,43 @@ export function AppearanceSettingsPage() {
                 }
                 layoutId="settings-motion-preference"
               />
+            </SettingsRow>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={LayoutGrid}
+          title={zh ? '主界面功能管理' : 'Main Interface Features'}
+          description={
+            zh
+              ? '控制高级功能是否在主界面显示快捷入口。默认全部关闭以保持极简；隐藏快捷入口不会禁用对应功能，审批与安全警告始终保持可见。'
+              : 'Choose which advanced features appear as shortcuts on the main interface. All are off by default for a minimal workspace. Hiding a shortcut never disables the feature, and security approvals are always visible.'
+          }
+        >
+          <div className="divide-y divide-line">
+            {surfaceFeatureItems.map((item) => (
+              <SettingsRow key={item.key} title={item.title} description={item.description}>
+                <Switch
+                  checked={Boolean(preferences.mainSurfaceFeatures[item.key])}
+                  onChange={(checked) => toggleMainSurfaceFeature(item.key, checked)}
+                  label={item.title}
+                />
+              </SettingsRow>
+            ))}
+            <SettingsRow
+              title={zh ? '恢复默认布局' : 'Restore Default Layout'}
+              description={zh ? '隐藏所有高级功能主界面快捷入口，回到默认极简主界面。' : 'Hide all advanced feature shortcuts and return to the default minimal workspace.'}
+            >
+              <MotionButton
+                type="button"
+                onClick={resetMainSurfaceLayout}
+                className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+              >
+                <RotateCcw size={13} strokeWidth={1.8} />
+                {layoutResetPulse
+                  ? (zh ? '已恢复默认' : 'Restored')
+                  : (zh ? '恢复默认布局' : 'Restore Default')}
+              </MotionButton>
             </SettingsRow>
           </div>
         </SettingsCard>

@@ -62,6 +62,18 @@ function persistUserProjects(projects: Project[]) {
   }
 }
 
+export const defaultMainSurfaceFeatures = {
+  extensions: false,
+  mcp: false,
+  skills: false,
+  hooks: false,
+  subagents: false,
+  knowledge: false,
+  github: false,
+  tokenStats: false,
+  taskMonitor: false,
+}
+
 const defaultPreferences: GeneralPreferences = {
   defaultEditor: 'vscode',
   startupBehavior: 'restore',
@@ -92,6 +104,7 @@ const defaultPreferences: GeneralPreferences = {
   showChatDino: true,
   hiddenModelIds: [],
   disabledProviderIds: [],
+  mainSurfaceFeatures: { ...defaultMainSurfaceFeatures },
 }
 
 
@@ -128,6 +141,10 @@ function loadPreferences(): GeneralPreferences {
         ? parsed.userBubbleCustomColor.toUpperCase() : defaultUserBubbleCustomColor,
       backgroundOpacity: opacity,
       vibrancy: Boolean(parsed.vibrancy),
+      mainSurfaceFeatures: {
+        ...defaultMainSurfaceFeatures,
+        ...(parsed.mainSurfaceFeatures && typeof parsed.mainSurfaceFeatures === 'object' ? parsed.mainSurfaceFeatures : {}),
+      },
       fontScale:
         parsed.fontScale === 'compact' ||
         parsed.fontScale === 'standard' ||

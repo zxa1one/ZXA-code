@@ -317,7 +317,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '2.0' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: '3.0' })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)

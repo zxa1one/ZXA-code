@@ -24,10 +24,27 @@ export type SettingsPageId =
   | 'providers'
   | 'models'
   | 'permissions'
+  | 'extensions'
   | 'mcp-skills'
+  | 'subagents'
+  | 'knowledge'
   | 'projects'
   | 'github'
   | 'data-engine'
+  | 'privacy'
+  | 'about'
+
+export interface MainSurfaceFeatures {
+  extensions: boolean
+  mcp: boolean
+  skills: boolean
+  hooks: boolean
+  subagents: boolean
+  knowledge: boolean
+  github: boolean
+  tokenStats: boolean
+  taskMonitor: boolean
+}
 
 export type StartupBehavior = 'restore' | 'new'
 export type TimeFormat = '24h' | '12h'
@@ -70,6 +87,7 @@ export interface GeneralPreferences {
   showChatDino: boolean
   hiddenModelIds: string[]
   disabledProviderIds: string[]
+  mainSurfaceFeatures: MainSurfaceFeatures
 }
 
 export interface ThinkingOption {

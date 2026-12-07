@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
 import { EngineNotice } from './components/EngineNotice'
 import { ProjectCreateDialog } from './components/ProjectCreateDialog'
 import { PreviewPanel } from './components/PreviewPanel'
 import { RightPanel } from './components/RightPanel'
 import { SearchPalette } from './components/SearchPalette'
-import { SettingsView } from './components/settings/SettingsView'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import { Workspace } from './components/Workspace'
+
+const SettingsView = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView })))
 import { userBubbleTints } from './data/uiConfig'
 import { getDesktopBridge } from './services/zEngine'
 import { useAppStore } from './store/useAppStore'
@@ -254,7 +255,9 @@ export default function App() {
         <div className="flex min-h-0 flex-1">
           <Sidebar />
           {settingsMode ? (
-            <SettingsView />
+            <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
+              <SettingsView />
+            </Suspense>
           ) : (
             <>
               <Workspace />

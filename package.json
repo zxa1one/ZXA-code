@@ -1,8 +1,8 @@
 {
   "name": "zxa-code",
   "private": true,
-  "version": "5.1.0",
-  "description": "ZXA code — local-first desktop coding app powered by Z Engine",
+  "version": "6.0.0",
+  "description": "ZXA code — local-first desktop coding app powered by Z Engine 3.0",
   "author": "ZXA code",
   "type": "module",
   "main": "electron/main.cjs",
@@ -17,7 +17,10 @@
     "dist:win": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --win --x64 --publish never && electron-builder --config electron-builder.config.cjs --win --arm64 --publish never",
     "build:engine": "tsc -p tsconfig.engine.json",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.engine.json",
-    "test": "npm run build:engine && node --test tests/*.test.mjs"
+    "test": "npm run build:engine && node --test tests/*.test.mjs",
+    "check:version": "node scripts/check-version-consistency.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "sbom": "node scripts/generate-sbom.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

@@ -22,7 +22,7 @@ export function DataEngineSettingsPage() {
   const [summary, setSummary] = useState<TokenSummary>()
   const [savedLimit, setSavedLimit] = useState<number>()
   const [limitDraft, setLimitDraft] = useState('')
-  const [sandbox, setSandbox] = useState<'seatbelt' | 'bubblewrap' | 'unavailable'>()
+  const [sandbox, setSandbox] = useState<'seatbelt' | 'bubblewrap' | 'windows-appcontainer' | 'unavailable'>()
 
   useEffect(() => {
     if (!window.zEngine) return

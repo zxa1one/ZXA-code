@@ -1,0 +1,36 @@
+{
+  "id": "zxa.workspace-stats",
+  "name": "Workspace Stats",
+  "version": "1.0.0",
+  "author": "ZXA code",
+  "description": "Count files and summarize language distribution inside the active workspace using sandboxed read-only APIs.",
+  "main": "index.js",
+  "engines": {
+    "zEngine": ">=3.0"
+  },
+  "permissions": [
+    "workspace:read",
+    "tools:register",
+    "ui:settings-panel"
+  ],
+  "contributes": {
+    "tools": [
+      {
+        "name": "workspace_stats",
+        "description": "Summarize file counts and file extension breakdown for a directory in the active workspace.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string", "description": "Relative directory path, defaults to '.'." },
+            "depth": { "type": "integer", "description": "Traversal depth (1-4), defaults to 3." }
+          },
+          "additionalProperties": false
+        }
+      }
+    ],
+    "settingsPanel": {
+      "title": "Workspace Stats",
+      "description": "Read-only file distribution analyzer running in an isolated ZXA Extension Worker."
+    }
+  }
+}

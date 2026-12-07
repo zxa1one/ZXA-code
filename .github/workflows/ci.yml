@@ -2,11 +2,11 @@ name: CI
 
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'feature/v6-foundation']
   pull_request:
 
 jobs:
-  verify:
+  verify-macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,7 +17,26 @@ jobs:
           cache: npm
 
       - run: npm ci
-
+      - run: npm run check:version
+      - run: npm run scan:secrets
+      - run: npm audit --audit-level=high || true
       - run: npm run typecheck
-
       - run: npm test
+      - run: npm run build
+      - run: npm run sbom
+
+  verify-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+      - run: npm run check:version
+      - run: npm run scan:secrets
+      - run: npm run typecheck
+      - run: npm run build

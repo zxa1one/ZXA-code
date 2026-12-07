@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
+  Activity,
+  BookOpen,
+  Bot,
   ChevronDown,
   Copy,
+  Gauge,
   Pencil,
   Pin,
   PinOff,
+  Plug,
+  Puzzle,
   Share2,
+  Sparkles,
   Trash2,
   FolderGit2,
   FolderPlus,
@@ -14,8 +21,8 @@ import {
   MessageSquare,
   Plus,
   Search,
-  Settings,
   SquarePen,
+  Webhook,
   X,
 } from 'lucide-react'
 import { useI18n } from '../i18n/useI18n'
@@ -28,7 +35,7 @@ import { ContextMenu } from './ui/ContextMenu'
 import { githubIssueKey } from '../services/github'
 import { useAppStore } from '../store/useAppStore'
 import type { ChatSession, Project } from '../types'
-import { PixelDino } from './PixelDino'
+import { PixelDinoSettingsButton } from './PixelDino'
 import { SettingsSidebarNav } from './settings/SettingsSidebarNav'
 import { ConfirmDialog } from './ui/ConfirmDialog'
 import { Kbd } from './ui/Controls'
@@ -139,6 +146,7 @@ export function Sidebar() {
   const sidebarGroupBy = useAppStore((state) => state.sidebarGroupBy)
   const sidebarRows = useAppStore((state) => state.sidebarRows)
   const showPullRequests = useAppStore((state) => state.showPullRequests)
+  const mainSurfaceFeatures = useAppStore((state) => state.preferences.mainSurfaceFeatures)
   const showSettledChats = useAppStore((state) => state.showSettledChats)
   const selectedProjectPath = useAppStore((state) =>
     state.projects.find(({ id }) => id === state.selectedProjectId)?.path ?? null)
@@ -265,8 +273,12 @@ export function Sidebar() {
           <SettingsSidebarNav />
         ) : (
           <>
-            <div className="flex items-center gap-3 px-3 pb-3 pl-4 pt-4">
-              <PixelDino className="h-[30px] w-auto shrink-0" />
+            <div className="flex items-center gap-2.5 px-3 pb-3 pl-3 pt-3.5">
+              <PixelDinoSettingsButton
+                onClick={() => openSettings()}
+                tooltip={language === 'zh-CN' ? `设置 / Settings (${modKey},)` : `Settings / 设置 (${modKey},)`}
+                ariaLabel={t('sidebar.openSettings')}
+              />
               <div className="min-w-0">
                 <div className="text-[16px] font-semibold tracking-[-0.018em] text-primary">
                   ZXA code
@@ -412,6 +424,96 @@ export function Sidebar() {
                     </motion.div>
                   )}
                 </AnimatePresence>
+              )}
+              {mainSurfaceFeatures.extensions && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('extensions')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Puzzle size={14} strokeWidth={1.7} />
+                  <span>{language === 'zh-CN' ? '扩展中心' : 'Extensions'}</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.mcp && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('mcp-skills')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Plug size={14} strokeWidth={1.7} />
+                  <span>MCP</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.skills && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('mcp-skills')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Sparkles size={14} strokeWidth={1.7} />
+                  <span>Skills</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.hooks && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('mcp-skills')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Webhook size={14} strokeWidth={1.7} />
+                  <span>Hooks</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.subagents && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('subagents')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Bot size={14} strokeWidth={1.7} />
+                  <span>{language === 'zh-CN' ? '子智能体' : 'Sub-agents'}</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.knowledge && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('knowledge')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <BookOpen size={14} strokeWidth={1.7} />
+                  <span>{language === 'zh-CN' ? '知识库' : 'Knowledge Base'}</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.github && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('github')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <GitPullRequest size={14} strokeWidth={1.7} />
+                  <span>GitHub</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.tokenStats && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('data-engine')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Gauge size={14} strokeWidth={1.7} />
+                  <span>{language === 'zh-CN' ? 'Token 统计' : 'Token Stats'}</span>
+                </MotionButton>
+              )}
+              {mainSurfaceFeatures.taskMonitor && (
+                <MotionButton
+                  type="button"
+                  onClick={() => openSettings('subagents')}
+                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                >
+                  <Activity size={14} strokeWidth={1.7} />
+                  <span>{language === 'zh-CN' ? '任务监控' : 'Task Monitor'}</span>
+                </MotionButton>
               )}
             </div>
 
@@ -672,19 +774,6 @@ export function Sidebar() {
                     : t('sidebar.settledHidden')}
                 </div>
               )}
-            </div>
-
-            <div className="flex h-[54px] shrink-0 items-center border-t border-line px-2.5">
-              <MotionButton
-                type="button"
-                onClick={() => openSettings()}
-                aria-label={t('sidebar.openSettings')}
-                title={t('sidebar.settingsTitle', { mod: modKey })}
-                className="flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] font-medium text-secondary transition-colors hover:bg-hover hover:text-primary"
-              >
-                <Settings size={16} strokeWidth={1.7} />
-                {t('common.settings')}
-              </MotionButton>
             </div>
           </>
         )}

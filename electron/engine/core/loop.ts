@@ -3,11 +3,14 @@ import type {
   ChatMessage, ChatMessagePart, EngineEvent, LocalizedError, ModelInfo, PromptInput, ReplyStyle, TokenCounts, ToolMessagePart,
 } from '../contracts.js'
 import type { Hooks } from '../ecosystem/hooks.js'
+import type { ExtensionManager } from '../ecosystem/extensions.js'
 import { mcpPermission } from '../ecosystem/mcp.js'
 import type { McpManager, McpTool } from '../ecosystem/mcp.js'
 import type { Skills } from '../ecosystem/skills.js'
 import { partitionReply } from '../reply.js'
 import type { Checkpoints } from '../safety/checkpoint.js'
+import type { PermissionEngine } from '../safety/permission-engine.js'
+import { sanitizeToolOutput } from '../safety/prompt-guard.js'
 import type { CommandLogs } from '../storage/command-logs.js'
 import type { StoredSession, StoredTurn } from '../storage/sessions.js'
 import { executeTool, toolActivity, toolDefinitions } from '../tools/index.js'
@@ -43,6 +46,8 @@ interface LoopInput {
   checkpoints: Checkpoints
   commandLogs: CommandLogs
   approvals: ApprovalGate
+  permissions?: PermissionEngine
+  extensions?: ExtensionManager
   mcp: McpManager
   skills: Skills
   hooks: Hooks
@@ -99,7 +104,7 @@ function argumentsObject(value: string): Record<string, unknown> {
 export async function runTurn(parameters: LoopInput) {
   const {
     session, input, assistant, userContent, model, connection, maxRounds, signal, checkpoints, commandLogs, approvals,
-    engineDirectory, mcp, skills, hooks, github, emit, save, usage,
+    permissions, extensions, engineDirectory, mcp, skills, hooks, github, emit, save, usage,
   } = parameters
   const parts = assistant.parts ??= []
   const environment = environmentDescription()
@@ -191,16 +196,79 @@ export async function runTurn(parameters: LoopInput) {
   }
 
   async function executeMcp(entry: McpTool, args: Record<string, unknown>) {
-    const decision = mcpPermission(input.mode, entry.tool.annotations?.readOnlyHint === true)
+    const readOnlyHint = entry.tool.annotations?.readOnlyHint === true
+    const decision = permissions
+      ? permissions.evaluate({
+          mode: input.mode,
+          action: 'mcp:call',
+          resource: entry.qualifiedName,
+          sessionId: session.id,
+          projectRoot: session.directory,
+          source: 'mcp',
+          readOnlyHint,
+        }).decision
+      : mcpPermission(input.mode, readOnlyHint)
     if (decision === 'deny') throw new Error('The current mode blocks this MCP tool.')
     if (decision === 'ask') {
-      const allowed = await approvals.wait({
+      const reply = await approvals.waitDecision({
         sessionID: session.id, action: entry.qualifiedName, resources: [],
         plugin: { server: entry.server, tool: entry.tool.name, arguments: headTail(JSON.stringify(args, null, 2), 4000) },
       }, signal, (request) => emit({ type: 'approval-request', request }))
-      if (!allowed) throw new Error('The user rejected this MCP call. Do not retry it without their direction.')
+      if (reply === 'reject') throw new Error('The user rejected this MCP call. Do not retry it without their direction.')
+      if (permissions && (reply === 'allow-session' || reply === 'allow-project')) {
+        await permissions.grant({
+          scope: reply === 'allow-session' ? 'session' : 'project',
+          action: 'mcp:call',
+          resourcePattern: entry.qualifiedName,
+          sessionId: session.id,
+          projectRoot: session.directory,
+        })
+      }
     }
-    return mcp.call(entry, args, signal)
+    const raw = await mcp.call(entry, args, signal)
+    const sanitized = sanitizeToolOutput('mcp-result', `${entry.server}:${entry.tool.name}`, raw.output)
+    return { ...raw, output: sanitized.content }
+  }
+
+  async function executeExtensionTool(
+    entry: { extensionId: string; extensionName: string; qualifiedName: string; tool: { name: string } },
+    args: Record<string, unknown>,
+  ) {
+    if (!extensions) throw new Error('Extension runtime is unavailable.')
+    const decision = permissions
+      ? permissions.evaluate({
+          mode: input.mode,
+          action: 'plugin:exec',
+          resource: entry.qualifiedName,
+          sessionId: session.id,
+          projectRoot: session.directory,
+          source: 'plugin',
+        }).decision
+      : (input.mode === 'plan' ? 'deny' : 'ask')
+    if (decision === 'deny') throw new Error('The current mode blocks this extension tool.')
+    if (decision === 'ask') {
+      const reply = await approvals.waitDecision({
+        sessionID: session.id,
+        action: entry.qualifiedName,
+        resources: [entry.extensionId],
+        plugin: { server: entry.extensionName, tool: entry.tool.name, arguments: headTail(JSON.stringify(args, null, 2), 4000) },
+      }, signal, (request) => emit({ type: 'approval-request', request }))
+      if (reply === 'reject') throw new Error('The user rejected this extension call. Do not retry it without their direction.')
+      if (permissions && (reply === 'allow-session' || reply === 'allow-project')) {
+        await permissions.grant({
+          scope: reply === 'allow-session' ? 'session' : 'project',
+          action: 'plugin:exec',
+          resourcePattern: entry.qualifiedName,
+          sessionId: session.id,
+          projectRoot: session.directory,
+        })
+      }
+    }
+    const result = await extensions.executeTool(entry.extensionId, entry.tool.name, args, {
+      projectRoot: session.directory,
+      signal,
+    })
+    return { output: result.output, error: undefined }
   }
 
   try {
@@ -229,6 +297,7 @@ export async function runTurn(parameters: LoopInput) {
           : httpRequests >= maxRounds - 1 || round === maxRounds - 1
             ? 'budget' : round >= softLimit - 1 ? 'adaptive' : undefined
       const pluginTools = new Map<string, McpTool>()
+      const extTools = new Map<string, { extensionId: string; extensionName: string; qualifiedName: string; tool: { name: string } }>()
       const tools = recapReason ? [] : [...builtinTools]
       if (canUseTools && !recapReason) {
         let schemaBudget = Math.min(12_000, Math.max(0, Math.floor((contextBudget - inputTokens) * 0.2)))
@@ -239,6 +308,23 @@ export async function runTurn(parameters: LoopInput) {
           tools.push(definition)
           pluginTools.set(entry.qualifiedName, entry)
           schemaBudget -= size
+        }
+        if (extensions && input.mode !== 'plan') {
+          for (const entry of await extensions.enabledTools()) {
+            const definition = {
+              type: 'function' as const,
+              function: {
+                name: entry.qualifiedName,
+                description: `[Extension ${entry.extensionName}] ${entry.tool.description}`,
+                parameters: entry.tool.parameters ?? { type: 'object', properties: {}, additionalProperties: false },
+              },
+            }
+            const size = estimateTextTokens(JSON.stringify(definition))
+            if (size > schemaBudget) continue
+            tools.push(definition)
+            extTools.set(entry.qualifiedName, entry)
+            schemaBudget -= size
+          }
         }
       }
       const instruction = recapReason ? {
@@ -288,6 +374,7 @@ export async function runTurn(parameters: LoopInput) {
             tools,
             thinking: input.thinking,
             signal,
+            maxRetries: 2,
             onDelta: (type, delta) => {
               if (!activePart || activePart.type !== type) {
                 finishReasoning()
@@ -380,22 +467,27 @@ export async function runTurn(parameters: LoopInput) {
         try {
           if (workspaceDenials >= workspaceDenialLimit) throw new Error('Tool skipped after repeated workspace boundary errors.')
           const plugin = pluginTools.get(part.name)
-          if (!plugin && !builtinTools.some(({ function: definition }) => definition.name === part.name)) {
+          const extTool = extTools.get(part.name)
+          if (!plugin && !extTool && !builtinTools.some(({ function: definition }) => definition.name === part.name)) {
             throw new Error('This tool is not available in the current mode or model.')
           }
           if (argumentError) throw argumentError
-          const result = await (plugin ? executeMcp(plugin, args) : executeTool(part.name, args, {
-            root: session.directory, engineDirectory, sessionId: session.id, turnId: assistant.id, partId: part.id,
-            signal, checkpoints, commandLogs, approvals, hooks, skills, github, selectedSkills: input.skills, mode: input.mode,
-            onApproval: (request) => emit({ type: 'approval-request', request }),
-            onOutput: (stream, content) => emit({ type: 'tool-output', category: 'command', partId: part.id, content, stream }),
-            onCommandComplete: (result) => { if (result && part.category === 'command') Object.assign(part, result) },
-            onCheckpoint: () => {
-              if (assistant.checkpoint) return
-              assistant.checkpoint = 'available'
-              emit({ type: 'checkpoint-created' })
-            },
-          }))
+          const result = await (plugin
+            ? executeMcp(plugin, args)
+            : extTool
+              ? executeExtensionTool(extTool, args)
+              : executeTool(part.name, args, {
+                  root: session.directory, engineDirectory, sessionId: session.id, turnId: assistant.id, partId: part.id,
+                  signal, checkpoints, commandLogs, approvals, permissions, hooks, skills, github, selectedSkills: input.skills, mode: input.mode,
+                  onApproval: (request) => emit({ type: 'approval-request', request }),
+                  onOutput: (stream, content) => emit({ type: 'tool-output', category: 'command', partId: part.id, content, stream }),
+                  onCommandComplete: (result) => { if (result && part.category === 'command') Object.assign(part, result) },
+                  onCheckpoint: () => {
+                    if (assistant.checkpoint) return
+                    assistant.checkpoint = 'available'
+                    emit({ type: 'checkpoint-created' })
+                  },
+                }))
           part.status = result.error ? 'error' : 'completed'
           part.error = result.error
           part.content = result.output

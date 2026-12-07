@@ -2,6 +2,17 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.0.0 · 2026-12-07
+
+- **内核升级至 Z Engine 3.0**：明确 Agent Runtime、Context Engine、Security Engine、Model Gateway、Extension Runtime、Observability Engine 与 Storage Layer 七大核心模块边界，前端通过纯 DTO 契约与主进程解耦。
+- **统一权限中心与跨平台安全沙箱**：建立独立于 UI 与模型的 `PermissionEngine`，在真实执行层覆盖文件读写、Shell、网络、GitHub 写入、MCP、扩展、子智能体与凭据保护；支持单次/本次会话/指定项目授权、撤销与审计日志；强化 macOS Seatbelt 凭据与解释器环境变量隔离，Windows 无原生 AppContainer 启动器时明确阻断危险命令（fail-closed）。
+- **提示词注入防御与统一脱敏**：将文件、命令输出、MCP、插件与知识库返回标记为不可信来源，自动识别注入指令并全链路脱敏 API Key、GitHub PAT、AWS Key、PEM 私钥与 Bearer Token。
+- **ZXA Extension System & SDK**：新增基于隔离 `worker_threads` + `vm` 的安全扩展宿主，支持清单与引擎版本校验、权限声明、安装/启停/更新/卸载与异常隔离；提供 `@zxa-code/extension-sdk` 及官方示例插件 `examples/workspace-stats-plugin`。
+- **子智能体与本地知识库**：新增可选的并行子智能体运行时（默认关闭，只读权限上限，支持并发/请求/Token/递归深度预算）与纯本地工作区知识库（增量索引 + 中英文 BM25 全文检索，默认零外发）。
+- **小恐龙统一设置入口与极简主界面**：移除底部独立设置按钮，将左上角像素小恐龙升级为带轻盈悬停像素动画与完整键盘可访问性的统一设置入口；在「外观与界面」新增「主界面功能管理」（高级功能主界面快捷入口默认全关、即时生效、与功能启用状态独立）。
+- **性能与发布安全**：`SettingsView` 与高级设置页全面懒加载 + Vite 代码分割，首屏主包体积减少 64%（`994.53 kB → 357.73 kB`）；模型请求支持 429/5xx 指数退避重试与 `Retry-After`；新增 Schema v3 升级前自动备份与一键回滚，CI/CD 集成版本一致性检查、密钥扫描、CycloneDX SBOM 与 SHA-256 校验。
+- 参阅 [v6.0.0 综合交付报告](docs/v6.0.0-foundation-report.md)、[Extension SDK 开发文档](docs/extension-sdk.md) 与 [用户设置使用说明](docs/user-settings-guide.md)。
+
 ## v5.1.0 · 2026-12-07
 
 - 左上角显示内核实际版本 **Z Engine v2.0**。模型选择器使用 DeepSeek、通义千问、智谱、Kimi、MiniMax、OpenAI、Claude 和 Gemini 的品牌标识。
@@ -78,7 +89,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-5.1.0-arm64.dmg`
+- `release/ZXA.code-6.0.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -90,8 +101,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-5.1.0-x64-setup.exe`
-- `release/ZXA.code-5.1.0-arm64-setup.exe`
+- `release/ZXA.code-6.0.0-x64-setup.exe`
+- `release/ZXA.code-6.0.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

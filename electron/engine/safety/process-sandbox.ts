@@ -6,19 +6,95 @@ import { EngineError } from '../core/errors.js'
 import { executableEnvironment } from '../ecosystem/process.js'
 import { inside } from '../tools/workspace.js'
 
-export type SandboxBackend = 'seatbelt' | 'bubblewrap'
-export const sandboxBackend = (platform = process.platform): SandboxBackend | undefined =>
-  platform === 'darwin' ? 'seatbelt' : platform === 'linux' ? 'bubblewrap' : undefined
+export type SandboxBackend = 'seatbelt' | 'bubblewrap' | 'windows-appcontainer'
 
-function unavailable() {
-  return new EngineError('sandbox-unavailable', '当前系统没有可用的命令沙箱，操作已阻止。', 'A supported command sandbox is unavailable. Execution was blocked.')
+export interface SandboxCapabilities {
+  filesystemIsolation: boolean
+  networkIsolation: boolean
+  processTreeCleanup: boolean
+  envSanitization: boolean
+  resourceLimits: boolean
+}
+
+export interface SandboxDiagnostics {
+  platform: NodeJS.Platform
+  backend: SandboxBackend | 'unavailable'
+  available: boolean
+  capabilities: SandboxCapabilities
+  reason?: string
+}
+
+export const sandboxBackend = (platform = process.platform): SandboxBackend | undefined =>
+  platform === 'darwin'
+    ? 'seatbelt'
+    : platform === 'linux'
+      ? 'bubblewrap'
+      : platform === 'win32'
+        ? 'windows-appcontainer'
+        : undefined
+
+function unavailable(reason?: string) {
+  return new EngineError(
+    'sandbox-unavailable',
+    reason ? `当前系统没有可用的命令沙箱，操作已阻止。（${reason}）` : '当前系统没有可用的命令沙箱，操作已阻止。',
+    reason ? `A supported command sandbox is unavailable. Execution was blocked. (${reason})` : 'A supported command sandbox is unavailable. Execution was blocked.',
+  )
 }
 
 export async function configuredSandbox(): Promise<SandboxBackend | 'unavailable'> {
-  const backend = sandboxBackend()
-  if (!backend) return 'unavailable'
+  const diag = await sandboxDiagnostics()
+  return diag.backend
+}
+
+export async function sandboxDiagnostics(platform = process.platform): Promise<SandboxDiagnostics> {
+  const backend = sandboxBackend(platform)
+  if (!backend) {
+    return {
+      platform,
+      backend: 'unavailable',
+      available: false,
+      capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+      reason: `Unsupported platform: ${platform}`,
+    }
+  }
+  if (backend === 'windows-appcontainer') {
+    // Windows requires a verified native AppContainer + Restricted Token + Job Object launcher.
+    // Job Object or command blacklists alone are never treated as a complete sandbox; fail closed.
+    const launcher = process.env.ZXA_WIN_SANDBOX_BIN
+    const hasLauncher = launcher ? await access(launcher, constants.X_OK).then(() => true, () => false) : false
+    if (!hasLauncher) {
+      return {
+        platform,
+        backend: 'unavailable',
+        available: false,
+        capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+        reason: 'Windows AppContainer native launcher is not installed or verified; dangerous command execution is blocked (fail-closed).',
+      }
+    }
+    return {
+      platform,
+      backend: 'windows-appcontainer',
+      available: true,
+      capabilities: { filesystemIsolation: true, networkIsolation: true, processTreeCleanup: true, envSanitization: true, resourceLimits: true },
+    }
+  }
   const location = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
-  return await access(location, constants.X_OK).then(() => backend, () => 'unavailable')
+  const ok = await access(location, constants.X_OK).then(() => true, () => false)
+  if (!ok) {
+    return {
+      platform,
+      backend: 'unavailable',
+      available: false,
+      capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+      reason: `Sandbox binary not found or not executable: ${location}`,
+    }
+  }
+  return {
+    platform,
+    backend,
+    available: true,
+    capabilities: { filesystemIsolation: true, networkIsolation: true, processTreeCleanup: true, envSanitization: true, resourceLimits: true },
+  }
 }
 
 const runtimeCandidates = [
@@ -29,7 +105,7 @@ const runtimeCandidates = [
 
 // Keep common project credentials out of child-process data access even when
 // the project itself is writable. Metadata remains available to shell tools.
-const secretNames = '(^|/)([.]env([.](local|development|production|test|staging)([.]local)?)?|[.]ssh|[.]aws|[.]gnupg|[.]git-credentials|[.]npmrc|[.]netrc|id_rsa|id_ed25519)(/|$)'
+const secretNames = '(^|/)([.]env([.](local|development|production|test|staging)([.]local)?)?|[.]ssh|[.]aws|[.]gnupg|[.]kube|[.]docker/config[.]json|[.]git-credentials|[.]npmrc|[.]netrc|[.]pypirc|id_rsa|id_ed25519|.*[.]pem|.*[.]p12|.*[.]pfx)(/|$)'
 
 function sandboxContains(parent: string, file: string) {
   if (process.platform === 'darwin') {
@@ -50,7 +126,7 @@ function environment(scratch: string, runtime: string[], overrides: NodeJS.Proce
     if (/^(?:LANG|LC_[A-Z_]+|TZ|TERM)$/.test(name) && value !== undefined) selected[name] = value
   }
   for (const [name, value] of Object.entries(overrides)) {
-    if (/^(?:PATH|HOME|TMPDIR|TMP|TEMP|SHELL|ENV|BASH_ENV|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|DYLD_.*|LD_.*)$/i.test(name)) continue
+    if (/^(?:PATH|HOME|TMPDIR|TMP|TEMP|SHELL|ENV|BASH_ENV|NODE_OPTIONS|ELECTRON_RUN_AS_NODE|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|RUBYOPT|DYLD_.*|LD_.*)$/i.test(name)) continue
     if (value !== undefined) selected[name] = value
   }
   const allowedPath = (trusted.PATH ?? '').split(path.delimiter)
@@ -68,10 +144,15 @@ export async function prepareSandbox(options: {
   env?: NodeJS.ProcessEnv
   readableFiles?: string[]
 }) {
-  const backend = sandboxBackend()
-  if (!backend) throw unavailable()
-  const executable = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
-  await access(executable, constants.X_OK).catch(() => { throw unavailable() })
+  const diag = await sandboxDiagnostics()
+  if (!diag.available || diag.backend === 'unavailable') throw unavailable(diag.reason)
+  const backend = diag.backend
+  const executable = backend === 'seatbelt'
+    ? '/usr/bin/sandbox-exec'
+    : backend === 'bubblewrap'
+      ? '/usr/bin/bwrap'
+      : process.env.ZXA_WIN_SANDBOX_BIN!
+  await access(executable, constants.X_OK).catch(() => { throw unavailable(diag.reason) })
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), 'zengine-sandbox-')))
   const cleanup = () => rm(scratch, { recursive: true, force: true })
   try {
