@@ -2,6 +2,16 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v5.1.0 · 2026-12-07
+
+[下载安装包（macOS arm64、Windows x64 与 Windows arm64）](https://github.com/zxa1one/ZXA-code-release/releases/tag/v5.1.0) · [v5.1.0 源码](https://github.com/zxa1one/ZXA-code/tree/v5.1.0)
+
+- 左上角显示 **Z Engine v2.0**，模型选择器使用 DeepSeek、通义千问、智谱、Kimi、MiniMax、OpenAI、Claude 和 Gemini 的品牌标识。
+- 离开应用窗口后，任务完成可发送系统通知。点击通知返回对应对话，可在「设置 → 通用」关闭。
+- 长对话按当前任务保留相关历史，中断后可在原对话继续。连续的本地只读工具最多四路并行，请求上限默认 100 次、最高 500 次。
+- 提供方密钥迁移至系统保护的加密存储。macOS 沙箱通过实测，Linux 后端待实机验证。Windows 版会阻止依赖命令沙箱的 Shell、Shell Hooks 和本地 STDIO MCP。
+- 58 项测试、类型检查、生产构建和 macOS 打包回归通过。 [架构、五轮审查和基准结果](https://github.com/zxa1one/ZXA-code/blob/v5.1.0/docs/z-engine-v2.md)
+
 ## v4.1.3 · 2026-12-07 01:52
 
 - 正式更名为 **ZXA code**：全面更新应用名称、AppId（`com.zxacode.app`）、窗口标题、菜单栏、界面双语文案、图标元数据与双端安装包产物名（底层 `~/.zcode` 本地数据目录与凭据标识向下兼容，历史记录与配置无缝保留）。曾安装过旧版 `Z code` 的用户安装新版 `ZXA code` 后可直接删除/卸载旧版 `Z code`。
