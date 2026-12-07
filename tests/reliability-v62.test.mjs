@@ -50,7 +50,19 @@ test('Windows does not trust a filesystem executable supplied through the enviro
     if (previous === undefined) delete process.env.ZXA_WIN_SANDBOX_BIN
     else process.env.ZXA_WIN_SANDBOX_BIN = previous
   })
-  assert.equal((await sandboxDiagnostics('win32')).available, false)
+  const diag = await sandboxDiagnostics('win32')
+  if (process.platform === 'win32' && diag.available) {
+    assert.equal(diag.backend, 'windows-appcontainer')
+    const { prepareSandbox } = await import('../dist-electron/safety/process-sandbox.js')
+    const prep = await prepareSandbox({ command: 'cmd.exe', args: ['/d', '/q', '/c', 'exit 0'], cwd: directory })
+    try {
+      assert.notEqual(path.resolve(prep.executable), path.resolve(file))
+    } finally {
+      await prep.cleanup()
+    }
+  } else {
+    assert.equal(diag.available, false)
+  }
 })
 
 test('a corrupt session stays on disk while healthy conversations remain available', async (t) => {

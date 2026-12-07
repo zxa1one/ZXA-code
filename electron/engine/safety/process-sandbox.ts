@@ -22,7 +22,7 @@ async function resolveTrustedWindowsLauncher(): Promise<{ executable: string } |
   if (resourcesPath) {
     candidates.push(path.join(resourcesPath, 'windows-sandbox', arch, 'zxa-win-sandbox.exe'))
   }
-  candidates.push(path.resolve(MODULE_DIR, '..', '..', '..', 'native', 'windows-sandbox', 'bin', arch, 'zxa-win-sandbox.exe'))
+  candidates.push(path.resolve(MODULE_DIR, '..', '..', 'native', 'windows-sandbox', 'bin', arch, 'zxa-win-sandbox.exe'))
 
   for (const candidate of candidates) {
     const ok = await access(candidate, constants.X_OK).then(() => true, () => false)

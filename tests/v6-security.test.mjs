@@ -114,12 +114,19 @@ test('PermissionEngine enforces grants, revocation, fail-closed rules, and deleg
   }
 })
 
-test('sandboxDiagnostics fails closed on Windows without verified AppContainer launcher', async () => {
+test('sandboxDiagnostics verifies real launcher or fails closed on Windows', async () => {
   const winDiag = await sandboxDiagnostics('win32')
   assert.equal(winDiag.platform, 'win32')
-  assert.equal(winDiag.available, false)
-  assert.equal(winDiag.backend, 'unavailable')
-  assert.ok(winDiag.reason?.includes('fail-closed'))
+  if (process.platform === 'win32' && winDiag.available) {
+    assert.equal(winDiag.backend, 'windows-appcontainer')
+    assert.equal(winDiag.capabilities.filesystemIsolation, true)
+    assert.equal(winDiag.capabilities.networkIsolation, true)
+    assert.equal(winDiag.capabilities.processTreeCleanup, true)
+  } else {
+    assert.equal(winDiag.available, false)
+    assert.equal(winDiag.backend, 'unavailable')
+    assert.ok(winDiag.reason?.includes('fail-closed'))
+  }
 
   if (process.platform === 'darwin') {
     const macDiag = await sandboxDiagnostics('darwin')
