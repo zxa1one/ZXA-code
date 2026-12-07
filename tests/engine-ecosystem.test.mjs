@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -77,6 +77,8 @@ test('MCP stdio discovers paginated tools, isolates connection failure and clean
   const root = await temporary(t)
   const config = path.join(root, 'mcp.json')
   const good = stdio({ ZCODE_TEST_MCP_TRACK_PID: '1', ZCODE_TEST_MCP_PREFIX: 'env-ok' })
+  const marker = 'mcp-test-' + randomUUID()
+  if (process.platform === 'linux') good.args.push(marker)
   await writeFile(config, JSON.stringify({ mcpServers: {
     stalled: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] },
     good,
@@ -93,12 +95,22 @@ test('MCP stdio discovers paginated tools, isolates connection failure and clean
   assert.equal((await mcp.call(inspect, { value: 'yes' }, signal())).output, 'env-ok:inspect:yes')
   await until(() => findServer(mcp, 'stalled')?.status === 'error', 'unresponsive MCP server did not time out')
   assert.match(findServer(mcp, 'stalled').error, /timed out/)
-  const readPids = async () => (await mcp.call(
-    mcp.tools('plan').get('mcp__good__inspect'), { value: '__test_pids' }, signal(),
-  )).output.split(' ').map(Number)
-  const exited = (pids) => pids.every((pid) => {
+  const procMatches = async (pid) => (await readFile(`/proc/${pid}/cmdline`, 'utf8').catch(() => '')).split('\0').includes(marker)
+  const readPids = async () => {
+    if (process.platform !== 'linux') return (await mcp.call(
+      mcp.tools('plan').get('mcp__good__inspect'), { value: '__test_pids' }, signal(),
+    )).output.split(' ').map(Number)
+    const matches = await Promise.all((await readdir('/proc')).filter((id) => /^\d+$/.test(id))
+      .map(async (pid) => await procMatches(pid) ? Number(pid) : undefined))
+    const pids = matches.filter(Boolean)
+    assert.ok(pids.length >= 2, 'Host process table should show the isolated fixture')
+    return pids.sort((a, b) => a - b)
+  }
+  const exited = async (pids) => process.platform === 'linux'
+    ? !(await Promise.all(pids.map(procMatches))).some(Boolean)
+    : pids.every((pid) => {
     try { process.kill(pid, 0); return false } catch (error) { assert.equal(error.code, 'ESRCH'); return true }
-  })
+    })
   const originalPids = await readPids()
   await mcp.setEnabled('good', false)
   assert.equal(findServer(mcp, 'good').status, 'disabled')

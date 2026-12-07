@@ -1,11 +1,13 @@
-import { cp, mkdir, readFile, realpath, rm, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { appendFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { Worker } from 'node:worker_threads'
 import { EngineError } from '../core/errors.js'
 import { sanitizeToolOutput } from '../safety/prompt-guard.js'
-import { missing, readJSON, serialQueue, writeJSON } from '../storage/files.js'
+import { readJSON, serialQueue, writeJSON } from '../storage/files.js'
 import { listDir, readFileLines } from '../tools/read.js'
-import { inside, resolveTarget } from '../tools/workspace.js'
+import { inside, readState, resolveTarget, workspaceRoot } from '../tools/workspace.js'
+import { extensionIsolation } from '../safety/extension-sandbox.js'
+import { runExtensionHost } from './extension-host.js'
 
 export type ExtensionPermission =
   | 'workspace:read'
@@ -49,16 +51,19 @@ export interface InstalledExtension {
   updatedAt: number
   installPath: string
   lastError?: string
+  sourcePath?: string
+  isolation?: 'verified' | 'unavailable'
+  revision?: string
 }
 
 interface StoredRegistry {
   version: 1
-  extensions: Record<string, { enabled: boolean; installedAt: number; updatedAt: number; lastError?: string }>
+  extensions: Record<string, ExtensionRecord>
 }
 
 const EXTENSION_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
-const ENGINE_VERSION_NUM = 3.0
+const ENGINE_VERSION_NUM = 3.1
 
 function parseMinEngineVersion(constraint: string): number | null {
   const match = /^(?:>=|\^|~)?\s*(\d+(?:\.\d+)?)$/.exec(constraint.trim())
@@ -83,7 +88,7 @@ export function validateManifest(raw: unknown): ExtensionManifest {
   if (!name || name.length > 80) throw new EngineError('extension-manifest', '扩展名称无效。', 'Invalid extension name.')
   if (!SEMVER_RE.test(version)) throw new EngineError('extension-manifest', '扩展版本必须符合 SemVer 格式（例如 1.0.0）。', 'Extension version must follow SemVer (e.g. 1.0.0).')
   if (!author || author.length > 80) throw new EngineError('extension-manifest', '扩展作者信息无效。', 'Invalid extension author.')
-  if (!main || path.isAbsolute(main) || main.includes('..') || !/\.(?:mjs|js)$/i.test(main)) {
+  if (!main || path.isAbsolute(main) || path.win32.isAbsolute(main) || main.includes('..') || main.includes(':') || main.includes('\0') || !/\.(?:mjs|js)$/i.test(main)) {
     throw new EngineError('extension-manifest', '扩展入口文件必须是扩展目录内的相对 .js/.mjs 文件。', 'Extension main entry must be a relative .js/.mjs file inside the extension folder.')
   }
   const engines = obj.engines && typeof obj.engines === 'object' ? obj.engines as Record<string, unknown> : undefined
@@ -140,92 +145,73 @@ export function validateManifest(raw: unknown): ExtensionManifest {
   }
 }
 
-// Isolated worker runner script: executes untrusted plugin code inside a vm context
-// with NO access to Node globals, require, process, fs, net, or Electron APIs.
-const ISOLATED_WORKER_SCRIPT = `
-const { parentPort, workerData } = require('node:worker_threads');
-const vm = require('node:vm');
-
-let nextReqId = 1;
-const pending = new Map();
-
-parentPort.on('message', (msg) => {
-  if (msg && msg.type === 'rpc-response' && pending.has(msg.id)) {
-    const { resolve, reject } = pending.get(msg.id);
-    pending.delete(msg.id);
-    if (msg.error) reject(new Error(msg.error));
-    else resolve(msg.result);
-  }
-});
-
-function callHost(method, args) {
-  return new Promise((resolve, reject) => {
-    const id = nextReqId++;
-    pending.set(id, { resolve, reject });
-    parentPort.postMessage({ type: 'rpc-request', id, method, args });
-  });
+interface ExtensionRecord {
+  enabled: boolean
+  installedAt: number
+  updatedAt: number
+  digest?: string
+  sourcePath?: string
 }
 
-(async () => {
-  try {
-    const logs = [];
-    const ctx = Object.freeze({
-      extensionId: workerData.extensionId,
-      permissions: Object.freeze([...workerData.permissions]),
-      log: (msg) => { if (logs.length < 50) logs.push(String(msg).slice(0, 300)); },
-      workspace: Object.freeze({
-        listFiles: (relPath = '.', depth = 2) => callHost('workspace:listFiles', { path: relPath, depth }),
-        readFile: (relPath, startLine = 1, endLine = 200) => callHost('workspace:readFile', { path: relPath, startLine, endLine }),
-      }),
-    });
+const digestPattern = /^[a-f0-9]{64}$/
+const legacyNotice = 'Reinstall the extension to confirm its permissions and verify its files.'
 
-    const sandbox = Object.create(null);
-    sandbox.Object = Object;
-    sandbox.Array = Array;
-    sandbox.String = String;
-    sandbox.Number = Number;
-    sandbox.Boolean = Boolean;
-    sandbox.Math = Math;
-    sandbox.Date = Date;
-    sandbox.JSON = JSON;
-    sandbox.RegExp = RegExp;
-    sandbox.Map = Map;
-    sandbox.Set = Set;
-    sandbox.Error = Error;
-    sandbox.Promise = Promise;
-    sandbox.console = Object.freeze({ log: ctx.log, warn: ctx.log, error: ctx.log });
-    sandbox.__exports = {};
+function extensionError(code: string, message: string) {
+  return new EngineError(code, `扩展：${message}`, message)
+}
 
-    const wrapped = '(function(exports){\\n' + workerData.code + '\\n})(this.__exports);';
-    const script = new vm.Script(wrapped, { filename: workerData.entryName });
-    const vmContext = vm.createContext(sandbox, {
-      codeGeneration: { strings: false, wasm: false },
-    });
-    script.runInContext(vmContext, { timeout: 3000 });
-
-    const mod = sandbox.__exports && (sandbox.__exports.default || sandbox.__exports);
-    if (!mod || typeof mod.executeTool !== 'function') {
-      throw new Error('Extension must export executeTool(toolName, args, ctx).');
+async function readPackage(source: string) {
+  const root = await workspaceRoot(source)
+  const read = async (relative: string, limit: number) => {
+    const expected = path.resolve(root, relative)
+    if (await resolveTarget(root, relative) !== expected) {
+      throw extensionError('extension-entry', 'Extension files must be regular files inside the package.')
     }
-    const output = await mod.executeTool(workerData.toolName, workerData.args, ctx);
-    parentPort.postMessage({
-      type: 'done',
-      result: typeof output === 'string' ? output : JSON.stringify(output, null, 2),
-      logs,
-    });
-  } catch (err) {
-    parentPort.postMessage({
-      type: 'error',
-      error: err && err.message ? err.message : String(err),
-    });
+    const file = await readState(expected, limit)
+    if (!file) throw extensionError('extension-entry', 'An extension file is missing.')
+    return file.bytes
   }
-})();
-`
+  const rawManifest = await read('zxa-extension.json', 32 * 1024)
+  const manifest = validateManifest(JSON.parse(rawManifest.toString('utf8')))
+  const code = await read(manifest.main, 128 * 1024)
+  const digest = createHash('sha256').update(JSON.stringify([
+    createHash('sha256').update(rawManifest).digest('hex'),
+    createHash('sha256').update(code).digest('hex'),
+  ])).digest('hex')
+  return { root, manifest, rawManifest, digest, code }
+}
+
+async function verifiedPath(candidate: string, actual: string) {
+  return actual === path.join(await realpath(path.dirname(candidate)), path.basename(candidate))
+}
+
+function rpcArguments(method: string, input: unknown) {
+  if (!['listFiles', 'readFile'].includes(method) || !input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('Unsupported extension RPC request.')
+  }
+  const { path: relative, depth, startLine, endLine } = input as Record<string, unknown>
+  if (typeof relative !== 'string' || !relative || relative.length > 1024 || relative.includes('\0') ||
+      path.isAbsolute(relative) || path.win32.isAbsolute(relative) || relative.includes(':') ||
+      relative.split(/[/\\]/).includes('..')) {
+    throw new Error('A relative workspace path is required.')
+  }
+  const validNumber = (value: unknown, max: number): value is number =>
+    typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= max
+  const keys = Object.keys(input)
+  if (method === 'listFiles' && keys.length === 2 && validNumber(depth, 4)) return { relative, depth }
+  if (method === 'readFile' && keys.length === 3 && validNumber(startLine, 1_000_000) &&
+      validNumber(endLine, 1_000_000) && endLine >= startLine && endLine - startLine < 200) {
+    return { relative, startLine, endLine }
+  }
+  throw new Error('Invalid extension RPC parameters.')
+}
 
 export class ExtensionManager {
   readonly registryPath: string
   readonly extensionsDir: string
   readonly #queue = serialQueue()
+  readonly #auditQueue = serialQueue()
+  readonly #active = new Map<AbortController, string>()
   readonly #notify?: () => void
 
   constructor(engineDirectory: string, notify?: () => void) {
@@ -235,260 +221,234 @@ export class ExtensionManager {
   }
 
   async #readRegistry(): Promise<StoredRegistry> {
-    const data = await readJSON<StoredRegistry>(this.registryPath).catch(() => undefined)
-    return data && data.version === 1 && data.extensions ? data : { version: 1, extensions: {} }
+    const data = await readJSON<StoredRegistry>(this.registryPath)
+    const entries = data?.version === 1 ? Object.entries(data.extensions ?? {}) : []
+    const extensions = Object.assign(Object.create(null) as StoredRegistry['extensions'],
+      Object.fromEntries(entries.filter(([id, value]) => EXTENSION_ID_RE.test(id) && value && typeof value === 'object')))
+    return { version: 1, extensions }
   }
 
-  async #writeRegistry(registry: StoredRegistry): Promise<void> {
-    await writeJSON(this.registryPath, registry)
+  #revisionPath(id: string, digest?: string) {
+    return path.join(this.extensionsDir, digest && digestPattern.test(digest) ? `${id}-${digest}` : id)
   }
 
-  async #loadManifestFrom(dir: string): Promise<ExtensionManifest> {
-    const manifestPath = path.join(dir, 'zxa-extension.json')
-    const raw = await readJSON<unknown>(manifestPath).catch(() => undefined)
-    const manifest = validateManifest(raw)
-    const rootReal = await realpath(dir)
-    const entryReal = await realpath(path.join(dir, manifest.main)).catch(() => {
-      throw new EngineError('extension-entry', `找不到扩展入口文件：${manifest.main}`, `Extension entry file not found: ${manifest.main}`)
+  async #audit(extensionId: string, method: string, allowed: boolean) {
+    await this.#auditQueue(async () => {
+      const filename = path.join(path.dirname(this.registryPath), 'extension-audit.jsonl')
+      const size = await stat(filename).then((info) => info.size, () => 0)
+      if (size >= 256 * 1024) {
+        await rm(filename + '.old', { force: true })
+        await rename(filename, filename + '.old')
+      }
+      await appendFile(filename, JSON.stringify({ time: Date.now(), extensionId, method, allowed }) + '\n', { mode: 0o600 })
     })
-    if (!inside(rootReal, entryReal)) {
-      throw new EngineError('extension-entry', '扩展入口文件越出插件目录边界。', 'Extension entry escapes plugin directory.')
+  }
+
+  #cancel(id: string) {
+    for (const [controller, executingId] of this.#active) {
+      if (executingId === id) controller.abort()
     }
-    return manifest
+  }
+
+  async inspect(sourceDir: string) {
+    const { manifest, digest } = await readPackage(sourceDir)
+    const prior = (await this.list()).find((item) => item.id === manifest.id)
+    return { manifest, digest, previousPermissions: prior?.manifest.permissions }
   }
 
   async list(): Promise<InstalledExtension[]> {
     const registry = await this.#readRegistry()
+    if (!Object.keys(registry.extensions).length) return []
+    const isolation = await extensionIsolation()
     const items: InstalledExtension[] = []
     for (const [id, meta] of Object.entries(registry.extensions)) {
-      const installPath = path.join(this.extensionsDir, id)
+      const installPath = this.#revisionPath(id, meta.digest)
+      let manifest: ExtensionManifest = { id, name: id, version: '0.0.0', author: 'unknown', main: 'index.js',
+        engines: { zEngine: '>=3.0' }, permissions: [] }
+      let lastError: string | undefined
       try {
-        const manifest = await this.#loadManifestFrom(installPath)
-        items.push({
-          id,
-          manifest,
-          enabled: meta.enabled,
-          installedAt: meta.installedAt,
-          updatedAt: meta.updatedAt,
-          installPath,
-          lastError: meta.lastError,
-        })
+        const installed = await readPackage(installPath)
+        manifest = installed.manifest
+        if (manifest.id !== id || !(await verifiedPath(installPath, installed.root))) throw new Error('Extension package identity does not match.')
+        if (!meta.digest) lastError = legacyNotice
+        else if (installed.digest !== meta.digest) lastError = 'Extension files changed. Reinstall to verify them.'
       } catch (error) {
-        items.push({
-          id,
-          manifest: {
-            id,
-            name: id,
-            version: '0.0.0',
-            author: 'unknown',
-            main: 'index.js',
-            engines: { zEngine: '>=3.0' },
-            permissions: [],
-          },
-          enabled: false,
-          installedAt: meta.installedAt,
-          updatedAt: meta.updatedAt,
-          installPath,
-          lastError: error instanceof Error ? error.message : String(error),
-        })
+        lastError = error instanceof Error ? error.message : 'Extension package unavailable.'
       }
+      items.push({ id, manifest, enabled: Boolean(meta.enabled && !lastError), installedAt: meta.installedAt,
+        updatedAt: meta.updatedAt, installPath, sourcePath: meta.sourcePath,
+        isolation: isolation.available ? 'verified' : 'unavailable', revision: meta.digest, lastError })
     }
     return items.sort((a, b) => a.manifest.name.localeCompare(b.manifest.name))
   }
 
-  async install(sourceDir: string, options?: { enable?: boolean }): Promise<InstalledExtension> {
+  async install(sourceDir: string, options?: { expectedDigest?: string; enable?: boolean; expectedId?: string }): Promise<InstalledExtension> {
     return this.#queue(async () => {
-      const resolvedSource = await realpath(sourceDir)
-      const info = await stat(resolvedSource)
-      if (!info.isDirectory()) throw new EngineError('extension-source', '扩展安装路径必须是目录。', 'Extension source must be a directory.')
-      const manifest = await this.#loadManifestFrom(resolvedSource)
+      const pkg = await readPackage(sourceDir)
+      const { id } = pkg.manifest
+      if ((options?.expectedId && options.expectedId !== id) ||
+          (options?.expectedDigest && options.expectedDigest !== pkg.digest)) {
+        throw extensionError('extension-changed', 'The package changed after review. Review it again before installing.')
+      }
       await mkdir(this.extensionsDir, { recursive: true, mode: 0o700 })
-      const targetDir = path.join(this.extensionsDir, manifest.id)
+      if (!(await lstat(this.extensionsDir)).isDirectory()) throw extensionError('extension-source', 'Invalid extension storage directory.')
       const registry = await this.#readRegistry()
-      const existing = registry.extensions[manifest.id]
-      await rm(targetDir, { recursive: true, force: true })
-      await cp(resolvedSource, targetDir, { recursive: true })
+      const previous = registry.extensions[id]
+      const target = this.#revisionPath(id, pkg.digest)
+      // Install a new immutable revision before atomically updating the active registry entry.
+      const expected = await stat(target).then(() => true, () => false)
+      if (expected) {
+        const installed = await readPackage(target).catch(() => undefined)
+        if (!installed || !(await verifiedPath(target, installed.root)) || installed.digest !== pkg.digest) {
+          throw extensionError('extension-integrity', 'Stored revision is damaged. Uninstall it before reinstalling.')
+        }
+      } else {
+        const staged = await mkdtemp(path.join(this.extensionsDir, '.install-'))
+        try {
+          const filename = path.join(staged, pkg.manifest.main)
+          await mkdir(path.dirname(filename), { recursive: true, mode: 0o700 })
+          await writeFile(filename, pkg.code, { mode: 0o600, flag: 'wx' })
+          await writeFile(path.join(staged, 'zxa-extension.json'), pkg.rawManifest, { mode: 0o600, flag: 'wx' })
+          await rename(staged, target)
+        } finally {
+          await rm(staged, { recursive: true, force: true })
+        }
+      }
       const now = Date.now()
-      registry.extensions[manifest.id] = {
-        enabled: options?.enable ?? existing?.enabled ?? true,
-        installedAt: existing?.installedAt ?? now,
-        updatedAt: now,
+      registry.extensions[id] = { enabled: options?.enable ?? previous?.enabled ?? true,
+        installedAt: previous?.installedAt ?? now, updatedAt: now, digest: pkg.digest, sourcePath: pkg.root }
+      await writeJSON(this.registryPath, registry)
+      this.#cancel(id)
+      if (previous?.digest && previous.digest !== pkg.digest) {
+        await rm(this.#revisionPath(id, previous.digest), { recursive: true, force: true }).catch(() => undefined)
       }
-      await this.#writeRegistry(registry)
       this.#notify?.()
-      return {
-        id: manifest.id,
-        manifest,
-        enabled: registry.extensions[manifest.id].enabled,
-        installedAt: registry.extensions[manifest.id].installedAt,
-        updatedAt: now,
-        installPath: targetDir,
-      }
+      return { id, manifest: pkg.manifest, enabled: registry.extensions[id].enabled,
+        installedAt: registry.extensions[id].installedAt, updatedAt: now, installPath: target, sourcePath: pkg.root }
     })
   }
 
-  async update(id: string, sourceDir: string): Promise<InstalledExtension> {
-    if (!EXTENSION_ID_RE.test(id)) throw new Error('Invalid extension ID.')
-    const manifest = await this.#loadManifestFrom(await realpath(sourceDir))
-    if (manifest.id !== id) {
-      throw new EngineError('extension-update', `更新包 ID（${manifest.id}）与目标扩展（${id}）不一致。`, `Update package ID (${manifest.id}) does not match target extension (${id}).`)
-    }
-    return this.install(sourceDir)
+  update(id: string, sourceDir: string, expectedDigest: string) {
+    if (!EXTENSION_ID_RE.test(id) || !digestPattern.test(expectedDigest)) throw new Error('Invalid extension update.')
+    return this.install(sourceDir, { expectedId: id, expectedDigest })
   }
 
   async setEnabled(id: string, enabled: boolean): Promise<void> {
     await this.#queue(async () => {
       const registry = await this.#readRegistry()
-      if (!registry.extensions[id]) throw new EngineError('extension-not-found', `未找到扩展：${id}`, `Extension not found: ${id}`)
-      registry.extensions[id].enabled = Boolean(enabled)
-      registry.extensions[id].updatedAt = Date.now()
-      await this.#writeRegistry(registry)
+      const record = registry.extensions[id]
+      if (!record) throw extensionError('extension-not-found', 'Extension not found.')
+      if (enabled && !record.digest) throw extensionError('extension-integrity', legacyNotice)
+      record.enabled = enabled
+      record.updatedAt = Date.now()
+      await writeJSON(this.registryPath, registry)
+      if (!enabled) this.#cancel(id)
       this.#notify?.()
     })
   }
 
   async uninstall(id: string): Promise<void> {
+    if (!EXTENSION_ID_RE.test(id)) throw new Error('Invalid extension ID.')
     await this.#queue(async () => {
-      if (!EXTENSION_ID_RE.test(id)) throw new Error('Invalid extension ID.')
       const registry = await this.#readRegistry()
+      const record = registry.extensions[id]
+      if (!record) return
       delete registry.extensions[id]
-      await rm(path.join(this.extensionsDir, id), { recursive: true, force: true })
-      await this.#writeRegistry(registry)
+      await writeJSON(this.registryPath, registry)
+      this.#cancel(id)
+      await rm(this.#revisionPath(id, record.digest), { recursive: true, force: true })
       this.#notify?.()
     })
   }
 
-  async enabledTools(): Promise<Array<{ extensionId: string; extensionName: string; qualifiedName: string; tool: ExtensionToolContribution; permissions: ExtensionPermission[] }>> {
+  async enabledTools() {
     const installed = await this.list()
-    const result: Array<{ extensionId: string; extensionName: string; qualifiedName: string; tool: ExtensionToolContribution; permissions: ExtensionPermission[] }> = []
-    for (const ext of installed) {
-      if (!ext.enabled || ext.lastError) continue
-      if (!ext.manifest.permissions.includes('tools:register')) continue
-      for (const tool of ext.manifest.contributes?.tools ?? []) {
-        result.push({
-          extensionId: ext.id,
-          extensionName: ext.manifest.name,
-          qualifiedName: `ext_${ext.id.replace(/[^a-z0-9_]/gi, '_')}_${tool.name}`,
-          tool,
-          permissions: ext.manifest.permissions,
-        })
-      }
-    }
-    return result
+    const tools = installed.flatMap((ext) => {
+      if (!ext.enabled || ext.lastError || !ext.revision || ext.isolation !== 'verified' ||
+          !ext.manifest.permissions.includes('tools:register')) return []
+      return (ext.manifest.contributes?.tools ?? []).map((tool) => ({
+        extensionId: ext.id,
+        extensionName: ext.manifest.name,
+        qualifiedName: `ext_${ext.id.replace(/[^a-z0-9_]/gi, '_')}_${tool.name}`,
+        resource: `${ext.id}:${tool.name}:${ext.revision}`,
+        revision: ext.revision!,
+        tool,
+        permissions: ext.manifest.permissions,
+      }))
+    })
+    const counts = new Map<string, number>()
+    for (const tool of tools) counts.set(tool.qualifiedName, (counts.get(tool.qualifiedName) ?? 0) + 1)
+    return tools.filter((tool) => counts.get(tool.qualifiedName) === 1)
   }
 
   async executeTool(
     extensionId: string,
     toolName: string,
     args: Record<string, unknown>,
-    options: { projectRoot: string; signal?: AbortSignal; timeoutMs?: number },
+    options: { projectRoot: string; signal?: AbortSignal; timeoutMs?: number; revision?: string; authorize?: () => boolean },
   ): Promise<{ output: string; logs: string[]; durationMs: number }> {
     const started = performance.now()
-    const registry = await this.#readRegistry()
-    const meta = registry.extensions[extensionId]
-    if (!meta || !meta.enabled) {
-      throw new EngineError('extension-disabled', `扩展 ${extensionId} 未安装或已禁用。`, `Extension ${extensionId} is not installed or is disabled.`)
+    const meta = (await this.#readRegistry()).extensions[extensionId]
+    if (!meta?.enabled) throw extensionError('extension-disabled', 'Extension is not installed or is disabled.')
+    if (!meta.digest || !digestPattern.test(meta.digest)) throw extensionError('extension-integrity', legacyNotice)
+    if (options.revision && options.revision !== meta.digest) {
+      throw extensionError('extension-changed', 'The extension changed. Review a new tool call before continuing.')
     }
-    const installDir = path.join(this.extensionsDir, extensionId)
-    const manifest = await this.#loadManifestFrom(installDir)
-    if (!manifest.permissions.includes('tools:register')) {
-      throw new EngineError('extension-permission', `扩展 ${extensionId} 未声明 tools:register 权限。`, `Extension ${extensionId} lacks tools:register permission.`)
+    const target = this.#revisionPath(extensionId, meta.digest)
+    const pkg = await readPackage(target)
+    if (!(await verifiedPath(target, pkg.root)) || pkg.manifest.id !== extensionId || pkg.digest !== meta.digest) {
+      throw extensionError('extension-integrity', 'Extension files changed. Reinstall to verify them.')
     }
-    const entryPath = path.join(installDir, manifest.main)
-    const code = await readFile(entryPath, 'utf8')
-    const projectRoot = await realpath(options.projectRoot)
-    const timeoutMs = Math.max(500, Math.min(options.timeoutMs ?? 10_000, 30_000))
-    const canReadWorkspace = manifest.permissions.includes('workspace:read')
-
-    return await new Promise((resolve, reject) => {
-      const worker = new Worker(ISOLATED_WORKER_SCRIPT, {
-        eval: true,
-        env: {},
-        resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
-        workerData: {
-          extensionId: manifest.id,
-          permissions: manifest.permissions,
-          code,
-          entryName: manifest.main,
-          toolName,
-          args,
+    const { permissions, contributes } = pkg.manifest
+    if (!permissions.includes('tools:register') || !contributes?.tools?.some((tool) => tool.name === toolName)) {
+      throw extensionError('extension-permission', 'Extension has not declared this tool.')
+    }
+    const projectRoot = await workspaceRoot(options.projectRoot)
+    const engineDirectory = await realpath(path.dirname(this.registryPath))
+    if (projectRoot === path.parse(projectRoot).root || inside(projectRoot, engineDirectory) || inside(engineDirectory, projectRoot)) {
+      throw extensionError('extension-scope', 'Select a project that is separate from engine storage.')
+    }
+    const isolation = await extensionIsolation()
+    if (!isolation.available) throw extensionError('extension-isolation', isolation.reason ?? 'Extension isolation unavailable.')
+    if (this.#active.size >= 2) throw extensionError('extension-busy', 'Too many extensions are running.')
+    const controller = new AbortController()
+    const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal
+    this.#active.set(controller, extensionId)
+    const check = async () => {
+      signal.throwIfAborted()
+      const record = (await this.#readRegistry()).extensions[extensionId]
+      if (!record?.enabled || record.digest !== pkg.digest || options.authorize?.() === false) {
+        throw extensionError('extension-permission', 'Extension authorization has been revoked.')
+      }
+    }
+    try {
+      await check()
+      const result = await runExtensionHost({
+        extensionId, permissions, args, toolName, code: pkg.code.toString('utf8'), signal,
+        timeoutMs: Math.max(500, Math.min(options.timeoutMs ?? 10_000, 30_000)),
+        handle: async (method, input, rpcSignal) => {
+          let allowed = false
+          try {
+            await check()
+            rpcSignal.throwIfAborted()
+            if (!permissions.includes('workspace:read')) throw new Error('Permission denied: extension does not declare workspace:read.')
+            const request = rpcArguments(method, input)
+            const output = 'depth' in request && request.depth !== undefined
+              ? await listDir(projectRoot, request.relative, request.depth, rpcSignal, true)
+              : await readFileLines(projectRoot, request.relative, request.startLine!, request.endLine!, rpcSignal, true)
+            await check()
+            allowed = true
+            return sanitizeToolOutput('workspace-file', extensionId, output).content
+          } finally {
+            await this.#audit(extensionId, method === 'listFiles' || method === 'readFile' ? method : 'unknown', allowed)
+          }
         },
       })
-      let settled = false
-      const finish = (fn: () => void) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        options.signal?.removeEventListener('abort', onAbort)
-        void worker.terminate().catch(() => undefined)
-        fn()
-      }
-      const onAbort = () => finish(() => reject(new EngineError('aborted', '扩展执行已取消。', 'Extension execution aborted.')))
-      options.signal?.addEventListener('abort', onAbort, { once: true })
-      const timer = setTimeout(() => {
-        finish(() => reject(new EngineError('extension-timeout', `扩展 ${extensionId} 执行超时（${timeoutMs}ms）。`, `Extension ${extensionId} timed out after ${timeoutMs}ms.`)))
-      }, timeoutMs)
-      timer.unref?.()
-
-      worker.on('message', async (msg: { type: string; id?: number; method?: string; args?: Record<string, unknown>; result?: string; logs?: string[]; error?: string }) => {
-        if (msg.type === 'rpc-request' && typeof msg.id === 'number') {
-          try {
-            if (!canReadWorkspace) {
-              throw new Error('Permission denied: extension does not declare workspace:read.')
-            }
-            if (msg.method === 'workspace:listFiles') {
-              const rel = typeof msg.args?.path === 'string' ? msg.args.path : '.'
-              const depth = typeof msg.args?.depth === 'number' ? Math.max(1, Math.min(4, Math.floor(msg.args.depth))) : 2
-              const listing = await listDir(projectRoot, rel, depth, options.signal ?? new AbortController().signal)
-              worker.postMessage({ type: 'rpc-response', id: msg.id, result: listing })
-            } else if (msg.method === 'workspace:readFile') {
-              const rel = typeof msg.args?.path === 'string' ? msg.args.path : ''
-              const startLine = typeof msg.args?.startLine === 'number' ? Math.max(1, Math.floor(msg.args.startLine)) : 1
-              const endLine = typeof msg.args?.endLine === 'number' ? Math.max(startLine, Math.min(startLine + 200, Math.floor(msg.args.endLine))) : startLine + 199
-              const resolved = await resolveTarget(projectRoot, rel)
-              const relSafe = path.relative(projectRoot, resolved)
-              const text = await readFileLines(projectRoot, relSafe, startLine, endLine, options.signal ?? new AbortController().signal)
-              worker.postMessage({ type: 'rpc-response', id: msg.id, result: text })
-            } else {
-              throw new Error(`Unsupported host RPC method: ${String(msg.method)}`)
-            }
-          } catch (error) {
-            worker.postMessage({ type: 'rpc-response', id: msg.id, error: error instanceof Error ? error.message : String(error) })
-          }
-          return
-        }
-        if (msg.type === 'done') {
-          const sanitized = sanitizeToolOutput('plugin-result', `${extensionId}:${toolName}`, msg.result ?? '')
-          finish(() => resolve({
-            output: sanitized.content,
-            logs: Array.isArray(msg.logs) ? msg.logs : [],
-            durationMs: Math.round(performance.now() - started),
-          }))
-          return
-        }
-        if (msg.type === 'error') {
-          finish(() => reject(new EngineError('extension-runtime', `扩展 ${extensionId} 执行失败：${msg.error}`, `Extension ${extensionId} failed: ${msg.error}`)))
-        }
-      })
-
-      worker.on('error', (error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        finish(() => reject(new EngineError('extension-runtime', `扩展 ${extensionId} 运行异常：${message}`, `Extension ${extensionId} crashed: ${message}`)))
-      })
-      worker.on('exit', (code) => {
-        if (!settled && code !== 0) {
-          finish(() => reject(new EngineError('extension-runtime', `扩展 ${extensionId} 异常退出（exit ${code}）。`, `Extension ${extensionId} exited unexpectedly (${code}).`)))
-        }
-      })
-    })
-  }
-}
-
-export async function missingExtensionDir(dir: string): Promise<boolean> {
-  try {
-    await stat(dir)
-    return false
-  } catch (error) {
-    return missing(error)
+      await check()
+      return { ...result, output: sanitizeToolOutput('plugin-result', `${extensionId}:${toolName}`, result.output).content,
+        durationMs: Math.round(performance.now() - started) }
+    } finally {
+      this.#active.delete(controller)
+    }
   }
 }

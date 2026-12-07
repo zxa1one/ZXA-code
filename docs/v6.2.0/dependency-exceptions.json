@@ -1,0 +1,23 @@
+[
+  {
+    "module": "glob",
+    "advisory": "https://github.com/advisories/GHSA-c6wh-w8c3-cv3g",
+    "owner": "zxa1one",
+    "expires": "2027-01-31",
+    "reason": "The packaging tool depends on a pre-Promise glob API. The audit's proposed electron-builder downgrade discards newer packaging fixes. The production graph is unaffected and package builds run on the controlled checkout."
+  },
+  {
+    "module": "minimatch",
+    "advisory": "https://github.com/advisories/GHSA-g3hv-75wg-m249",
+    "owner": "zxa1one",
+    "expires": "2027-01-31",
+    "reason": "The affected versions are used by electron-builder. Packaging patterns are repository-controlled, and switching the transitive matcher major requires macOS and Windows installer validation."
+  },
+  {
+    "module": "minimatch",
+    "advisory": "https://github.com/advisories/GHSA-c859-jr93-m5j4",
+    "owner": "zxa1one",
+    "expires": "2027-01-31",
+    "reason": "The affected versions are confined to repository-controlled packaging inputs. Recheck when a compatible electron-builder update is available."
+  }
+]

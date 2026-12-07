@@ -154,6 +154,19 @@ test('shell streams both channels and aborts or times out an independent process
   assert.match(completed.output, /^(?:outerr|errout)$/)
   assert.ok(chunks.some(([stream, chunk]) => stream === 'stdout' && chunk === 'out'))
   assert.ok(chunks.some(([stream, chunk]) => stream === 'stderr' && chunk === 'err'))
+  if (process.platform === 'linux') {
+    const heartbeat = path.join(root, 'heartbeat')
+    await assert.rejects(runCommand(
+      '(while :; do printf x >> heartbeat; sleep 0.03; done) & while [ ! -s heartbeat ]; do sleep 0.01; done; echo ready; wait',
+      root, controller.signal, () => controller.abort(),
+    ), /Generation stopped/)
+    const snapshot = await readFile(heartbeat, 'utf8')
+    assert.ok(snapshot.length > 0)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    assert.equal(await readFile(heartbeat, 'utf8'), snapshot)
+    assert.match((await runCommand('sleep 90', root, new AbortController().signal, () => {}, 60)).error, /timed out/)
+    return
+  }
   let pid
   const pending = runCommand('sleep 90 & printf "%s\\n" "$!"; wait', root, controller.signal, (_stream, data) => {
     pid = Number(data.trim())

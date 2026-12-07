@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('zcode', {
     ipcRenderer.invoke('zcode:preferences:set-menu-bar', Boolean(enabled)),
 
   getAppInfo: () => ipcRenderer.invoke('zcode:app:info'),
+  checkUpdate: () => ipcRenderer.invoke('zcode:app:check-update'),
   showWindow: () => ipcRenderer.invoke('zcode:app:show'),
   clearCache: () => ipcRenderer.invoke('zcode:app:clear-cache'),
   openExternal: (url) => ipcRenderer.invoke('zcode:app:open-external', url),
@@ -114,6 +115,7 @@ contextBridge.exposeInMainWorld('zEngine', {
   },
   extensions: {
     list: engineCall('extensions:list'),
+    inspect: engineCall('extensions:inspect'),
     install: engineCall('extensions:install'),
     setEnabled: engineCall('extensions:setEnabled'),
     uninstall: engineCall('extensions:uninstall'),

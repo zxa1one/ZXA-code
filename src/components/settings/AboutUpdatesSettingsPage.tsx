@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ExternalLink, Info, ShieldCheck } from 'lucide-react'
 import type { SandboxDiagnostics } from '../../../electron/engine/contracts'
 import { useI18n } from '../../i18n/useI18n'
-import { getDesktopBridge, getEngine } from '../../services/zEngine'
+import { engineErrorMessage, getDesktopBridge, getEngine } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
 import { PixelDino } from '../PixelDino'
 import { MotionButton } from '../ui/MotionButton'
@@ -12,8 +12,11 @@ export function AboutUpdatesSettingsPage() {
   const { language } = useI18n()
   const zh = language === 'zh-CN'
   const engineVersion = useAppStore((state) => state.engineVersion)
-  const [appVersion, setAppVersion] = useState('6.0.0')
+  const [appVersion, setAppVersion] = useState('—')
   const [sandbox, setSandbox] = useState<SandboxDiagnostics | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [updateError, setUpdateError] = useState('')
+  const [update, setUpdate] = useState<Awaited<ReturnType<NonNullable<ReturnType<typeof getDesktopBridge>>['checkUpdate']>>>()
 
   useEffect(() => {
     void getDesktopBridge()?.getAppInfo().then((info) => {
@@ -26,6 +29,20 @@ export function AboutUpdatesSettingsPage() {
 
   const openUrl = (url: string) => {
     void getDesktopBridge()?.openExternal(url).catch(() => {})
+  }
+
+  async function checkUpdate() {
+    const desktop = getDesktopBridge()
+    if (!desktop || checking) return
+    setChecking(true)
+    setUpdateError('')
+    try {
+      setUpdate(await desktop.checkUpdate())
+    } catch (error) {
+      setUpdateError(engineErrorMessage(error))
+    } finally {
+      setChecking(false)
+    }
   }
 
   return (
@@ -43,7 +60,7 @@ export function AboutUpdatesSettingsPage() {
         <SettingsCard
           icon={Info}
           title="ZXA code"
-          description={zh ? 'Foundation Update · v6.0.0' : 'Foundation Update · v6.0.0'}
+          description="Reliability Update"
         >
           <div className="divide-y divide-line">
             <div className="flex items-center gap-4 px-4 py-4">
@@ -53,7 +70,7 @@ export function AboutUpdatesSettingsPage() {
               <div>
                 <div className="text-[15px] font-semibold text-primary">ZXA code v{appVersion}</div>
                 <div className="mt-0.5 text-[13px] text-muted-fg">
-                  Z Engine {engineVersion || '3.0'} · Local-First AI Agent Workbench
+                  Z Engine {engineVersion || '—'} · Local-First AI Agent Workbench
                 </div>
               </div>
             </div>
@@ -76,13 +93,28 @@ export function AboutUpdatesSettingsPage() {
             >
               <MotionButton
                 type="button"
-                onClick={() => openUrl('https://github.com/zxa1one/ZXA-code-release')}
+                onClick={() => void checkUpdate()}
+                disabled={checking}
                 className="flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-elevated px-3 text-[12.5px] text-secondary hover:bg-hover hover:text-primary"
               >
                 <ExternalLink size={13} />
-                {zh ? '检查发布版本' : 'Check Releases'}
+                {checking ? (zh ? '正在检查…' : 'Checking…') : (zh ? '检查更新' : 'Check for Updates')}
               </MotionButton>
             </SettingsRow>
+            {(update || updateError) && (
+              <div className="space-y-2 px-4 py-3 text-[12.5px] text-secondary" role="status">
+                {updateError || (update && (
+                  <>
+                    <p>{zh ? '最新发布版本' : 'Latest release'} v{update.version}{!update.available && (zh ? ' · 当前版本已是最新或更新' : ' · Current version is up to date')}</p>
+                    {update.notes && <p className="max-h-40 overflow-auto whitespace-pre-wrap">{update.notes}</p>}
+                    <p>{zh ? '仅查询发布信息。自动安装需配置可信签名。' : 'Release information only. Automatic installation requires configured signing trust.'}</p>
+                    <MotionButton type="button" onClick={() => openUrl(update.url)}>
+                      {zh ? '打开发布页' : 'Open Release'}
+                    </MotionButton>
+                  </>
+                ))}
+              </div>
+            )}
           </div>
         </SettingsCard>
 

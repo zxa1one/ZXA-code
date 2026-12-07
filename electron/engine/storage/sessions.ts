@@ -33,6 +33,22 @@ export class Sessions {
 
   #file(id: string) { return path.join(this.directory, `${identifier(id)}.json`) }
 
+  async #read(id: string) {
+    try {
+      const session = await readJSON<StoredSession>(this.#file(id))
+      if (session === undefined) return undefined
+      if (session?.schemaVersion !== 1 || session.id !== id || typeof session.title !== 'string' ||
+          typeof session.directory !== 'string' || typeof session.projectId !== 'string' ||
+          !Number.isFinite(session.updatedAt) || !Array.isArray(session.messages) || !Array.isArray(session.turns)) {
+        throw new SyntaxError('Invalid conversation data.')
+      }
+      return session
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error
+      throw new EngineError('session-corrupt', '会话数据损坏，原文件已保留。可从备份恢复。', 'Conversation data is damaged. The original file was kept and can be recovered from backup.')
+    }
+  }
+
   async create(input: { projectId: string; directory: string; title: string }) {
     const session: StoredSession = {
       schemaVersion: 1,
@@ -49,7 +65,7 @@ export class Sessions {
   }
 
   async get(id: string) {
-    const session = await readJSON<StoredSession>(this.#file(id))
+    const session = await this.#read(id)
     if (!session) throw new EngineError('session-not-found', '找不到此对话。', 'Conversation not found.', 404)
     return session
   }
@@ -57,10 +73,18 @@ export class Sessions {
   async list() {
     await mkdir(this.directory, { recursive: true, mode: 0o700 })
     const entries = await readdir(this.directory, { withFileTypes: true })
-    const sessions = await Promise.all(entries.filter((entry) => (
+    const candidates = entries.filter((entry) => (
       entry.isFile() && /^[a-zA-Z0-9_-]{1,100}\.json$/.test(entry.name)
-    )).map((entry) => readJSON<StoredSession>(path.join(this.directory, entry.name))))
-    return sessions.filter((session): session is StoredSession => Boolean(session)).sort((a, b) => b.updatedAt - a.updatedAt)
+    ))
+    const sessions: StoredSession[] = []
+    for (let offset = 0; offset < candidates.length; offset += 16) {
+      const results = await Promise.allSettled(candidates.slice(offset, offset + 16).map((entry) => this.#read(entry.name.slice(0, -5))))
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value) sessions.push(result.value)
+        if (result.status === 'rejected' && result.reason?.details?.code !== 'session-corrupt') throw result.reason
+      }
+    }
+    return sessions.sort((a, b) => b.updatedAt - a.updatedAt)
   }
 
   save(session: StoredSession) { return writeJSON(this.#file(session.id), session) }

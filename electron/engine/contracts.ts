@@ -89,6 +89,8 @@ export interface InstalledExtension {
   updatedAt: number
   installPath: string
   lastError?: string
+  sourcePath?: string
+  isolation?: 'verified' | 'unavailable'
 }
 
 export interface SubAgentConfig {
@@ -395,7 +397,8 @@ export interface EngineBridge {
   }
   extensions?: {
     list: () => Promise<InstalledExtension[]>
-    install: (sourceDir: string) => Promise<InstalledExtension>
+    inspect: (sourceDir: string) => Promise<{ manifest: ExtensionManifest; digest: string; previousPermissions?: ExtensionPermission[] }>
+    install: (sourceDir: string, expectedDigest: string) => Promise<InstalledExtension>
     setEnabled: (id: string, enabled: boolean) => Promise<void>
     uninstall: (id: string) => Promise<void>
   }

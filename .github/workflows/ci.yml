@@ -2,12 +2,20 @@ name: CI
 
 on:
   push:
-    branches: ['main', 'feature/v6-foundation']
+    branches: [main, 'feature/**']
   pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  verify-macos:
-    runs-on: macos-latest
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
@@ -19,24 +27,33 @@ jobs:
       - run: npm ci
       - run: npm run check:version
       - run: npm run scan:secrets
-      - run: npm audit --audit-level=high || true
+      - run: npm run audit:dependencies
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: node node_modules/electron/install.js
+      - run: npm run test:desktop
+      - name: Run simulated engine regression
+        shell: bash
+        run: |
+          npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
+          node -e 'const r = require(process.argv[1]); if (r.samples.some(({ status }) => status !== "pass")) process.exit(1)' "$RUNNER_TEMP/z-engine/raw.json"
       - run: npm run sbom
 
-  verify-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
         with:
-          node-version: 24
-          cache: npm
-
-      - run: npm ci
-      - run: npm run check:version
-      - run: npm run scan:secrets
-      - run: npm run typecheck
-      - run: npm run build
+          arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+      - name: Verify Windows sandbox primitives
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cl.exe /nologo /std:c++17 /W4 /EHsc native/windows-sandbox/probe.cpp /Fe:"$env:RUNNER_TEMP/zxa-sandbox-probe.exe" /Fo:"$env:RUNNER_TEMP/zxa-sandbox-probe.obj" userenv.lib advapi32.lib ole32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = & "$env:RUNNER_TEMP/zxa-sandbox-probe.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $probe = $result | ConvertFrom-Json
+          if (!$probe.appContainerToken -or !$probe.jobAssigned -or $probe.capabilityCount -ne 0 -or $probe.protocol -ne 1 -or $probe.architecture -ne $env:RUNNER_ARCH.ToLowerInvariant()) {
+            throw "Invalid native sandbox verification: $result"
+          }

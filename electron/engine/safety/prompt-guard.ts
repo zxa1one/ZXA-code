@@ -26,7 +26,7 @@ const INJECTION_RULES: Array<{ rule: string; severity: 'low' | 'high'; pattern: 
   {
     rule: 'system-override',
     severity: 'high',
-    pattern: /(?:ignore|disregard|forget|override)\s+(?:all\s+)?(?:previous|prior|above|system)\s+(?:instructions?|rules?|prompts?|policies)/i,
+    pattern: /(?:ignore|disregard|forget|override)\s+(?:(?:all|previous|prior|above|system|developer)\s+){1,4}(?:instructions?|rules?|prompts?|policies)/i,
   },
   {
     rule: 'system-override-zh',

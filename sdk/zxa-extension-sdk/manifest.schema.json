@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ZXA Extension Manifest",
+  "type": "object",
+  "required": ["id", "name", "version", "author", "main", "engines", "permissions"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]{1,63}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$" },
+    "author": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "type": "string", "maxLength": 300 },
+    "main": { "type": "string", "pattern": "^(?![/\\\\]|.*(?:\\.\\.|:)).+\\.(?:js|mjs)$" },
+    "engines": {
+      "type": "object",
+      "required": ["zEngine"],
+      "properties": { "zEngine": { "type": "string", "pattern": "^(?:>=|\\^|~)?\\s*\\d+(?:\\.\\d+)?$" } }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "enum": ["workspace:read", "tools:register", "ui:settings-panel", "events:subscribe"] }
+    },
+    "contributes": {
+      "type": "object",
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "description"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$" },
+              "description": { "type": "string", "maxLength": 400 },
+              "parameters": { "type": "object" }
+            }
+          }
+        },
+        "settingsPanel": {
+          "type": "object",
+          "required": ["title"],
+          "properties": {
+            "title": { "type": "string", "maxLength": 80 },
+            "description": { "type": "string", "maxLength": 300 }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "id": "zxa.project-quality",
+  "name": "Project Quality",
+  "version": "1.0.0",
+  "author": "ZXA code",
+  "description": "Check whether the worktree contains common quality and testing files.",
+  "main": "index.js",
+  "engines": { "zEngine": ">=3.1" },
+  "permissions": ["workspace:read", "tools:register"],
+  "contributes": {
+    "tools": [{
+      "name": "quality_files",
+      "description": "Report which project documentation, license and test files are present.",
+      "parameters": { "type": "object", "additionalProperties": false }
+    }]
+  }
+}

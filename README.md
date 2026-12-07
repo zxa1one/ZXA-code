@@ -2,6 +2,12 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.2.0 · Reliability Update
+
+开发分支验收中。Z Engine 3.1 加入独立扩展宿主、共享 HTTP 请求预算、会话恢复和发布门禁。扩展在 Linux 上通过隔离自检后运行。macOS 与 Windows 的扩展执行、Windows 生产沙箱和正式签名仍待验收。
+
+[更新日志](docs/v6.2.0/CHANGELOG.md) · [开发清单](docs/v6.2.0/reliability-checklist.md) · [安全边界](docs/v6.2.0/security.md) · [构建与回滚](docs/v6.2.0/operations.md) · [内核基准](benchmarks/z-engine/README.md)
+
 ## v6.1.0 · 2026-12-07
 
 - **左侧栏紧凑化与三态模式**：默认展开宽度优化为 `224px`，支持 `190–300px` 自由拖拽调宽（双击还原默认），新增 `48px` 迷你侧栏模式（保留小恐龙设置入口、新建对话、搜索及用户开启的扩展快捷图标）与完全隐藏模式，宽度与折叠状态自动持久化。

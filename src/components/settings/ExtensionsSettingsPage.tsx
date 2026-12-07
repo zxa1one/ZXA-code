@@ -48,7 +48,15 @@ export function ExtensionsSettingsPage() {
         title: zh ? '选择包含 zxa-extension.json 的扩展目录' : 'Select extension directory containing zxa-extension.json',
       })
       if (!selected) return
-      const installed = await getEngine().extensions!.install(selected)
+      const extensions = getEngine().extensions!
+      const { manifest, digest, previousPermissions } = await extensions.inspect(selected)
+      const permissions = manifest.permissions.join(', ') || (zh ? '无' : 'none')
+      const previous = previousPermissions?.join(', ') || (zh ? '无' : 'none')
+      const permissionSummary = previousPermissions ? `${previous} → ${permissions}` : permissions
+      if (!window.confirm(zh
+        ? `${manifest.name} · v${manifest.version}\n来源：${selected}\n权限：${permissionSummary}\n\n确认安装？`
+        : `${manifest.name} · v${manifest.version}\nSource: ${selected}\nPermissions: ${permissionSummary}\n\nInstall this extension?`)) return
+      const installed = await extensions.install(selected, digest)
       setNotice(zh ? `已安装扩展：${installed.manifest.name} v${installed.manifest.version}` : `Installed ${installed.manifest.name} v${installed.manifest.version}`)
       await refresh()
     } catch (error) {
@@ -94,8 +102,8 @@ export function ExtensionsSettingsPage() {
         title={zh ? '扩展管理' : 'Extensions'}
         description={
           zh
-            ? '所有第三方扩展均运行在隔离沙箱 Worker 中，禁止直接访问 Electron 主进程、Node 全局能力、模型密钥或未授权文件。'
-            : 'All extensions run inside an isolated sandboxed worker with zero direct access to Electron main process, Node globals, model keys, or unauthorized files.'
+            ? '扩展按需在独立进程中运行，由系统沙箱隔离。无法验证隔离的平台会阻止执行。'
+            : 'Extensions start on demand in a separate process under an operating-system sandbox. Execution is blocked when isolation cannot be verified.'
         }
       />
 
@@ -147,7 +155,7 @@ export function ExtensionsSettingsPage() {
                   description={
                     ext.lastError
                       ? `${zh ? '加载异常：' : 'Error: '}${ext.lastError}`
-                      : `${ext.manifest.description ?? ext.id} · ${zh ? '作者' : 'By'} ${ext.manifest.author} · ${zh ? '权限' : 'Permissions'}: ${ext.manifest.permissions.join(', ') || 'none'}`
+                      : `${ext.manifest.description ?? ext.id} · ${zh ? '作者' : 'By'} ${ext.manifest.author} · ${zh ? '权限' : 'Permissions'}: ${ext.manifest.permissions.join(', ') || 'none'} · ${ext.isolation === 'verified' ? (zh ? '系统隔离已验证' : 'OS isolation verified') : (zh ? '无法验证系统隔离' : 'OS isolation unavailable')}`
                   }
                 >
                   <div className="flex items-center gap-2.5">

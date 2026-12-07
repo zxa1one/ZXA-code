@@ -24,7 +24,7 @@ export function fixtureServer({ calls = [], prefix = 'fixture', pids } = {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const child = process.env.ZCODE_TEST_MCP_TRACK_PID
-    ? spawn('/bin/sh', ['-c', 'trap "" TERM; sleep 120'], { stdio: 'ignore' })
+    ? spawn('/bin/sh', ['-c', 'trap "" TERM; sleep 120; :', process.argv[2] ?? 'mcp-fixture'], { stdio: 'ignore' })
     : undefined
   const server = fixtureServer({ prefix: process.env.ZCODE_TEST_MCP_PREFIX, pids: child ? [process.pid, child.pid] : undefined })
   await server.connect(new StdioServerTransport())

@@ -4,18 +4,69 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag (e.g. v6.0.0) to build and attach installers'
+        description: Existing version tag to build (for example, v6.2.0)
         required: true
+      publish:
+        description: Publish a signed release after all checks pass
+        type: boolean
+        default: false
   push:
     tags: ['v*']
 
+permissions:
+  contents: read
+
 jobs:
-  macos:
-    runs-on: macos-latest
-    permissions:
-      contents: write
+  source:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.source.outputs.tag }}
+      sha: ${{ steps.source.outputs.sha }}
+    steps:
+      - name: Validate tag
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]'
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Record source
+        id: source
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          SHA="$(git rev-parse HEAD)"
+          test "$SHA" = "$(git rev-parse "refs/tags/$TAG^{commit}")"
+          printf 'tag=%s\nsha=%s\n' "$TAG" "$SHA" >> "$GITHUB_OUTPUT"
+      - name: Require completed release acceptance
+        if: inputs.publish == true
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: node -e 'const review = require("./docs/" + process.env.TAG + "/release-acceptance.json"); if (review.ready !== true) throw new Error("The release has unresolved acceptance requirements.")'
+
+  build:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-latest
+            platform: mac
+            name: macos-arm64
+          - runner: windows-latest
+            platform: win
+            name: windows
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
 
       - uses: actions/setup-node@v4
         with:
@@ -23,121 +74,154 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - name: Version consistency & security checks
+      - run: npm run check:version
         env:
-          RELEASE_TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-        run: |
-          npm run check:version
-          npm run scan:secrets
-          npm audit --audit-level=high || true
+          RELEASE_TAG: ${{ needs.source.outputs.tag }}
+      - run: npm run scan:secrets
+      - run: npm run audit:dependencies
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
-      - name: Check macOS signing credentials
+      - run: npm run build
+      - run: node node_modules/electron/install.js
+      - run: npm run test:desktop
+      - name: Run simulated engine regression
+        shell: bash
         run: |
-          if [ -z "${CSC_LINK:-}" ]; then
-            echo "::warning::macOS Developer ID signing certificate (CSC_LINK) is not configured; artifact will be ad-hoc signed."
-          fi
-        env:
-          CSC_LINK: ${{ secrets.MACOS_CSC_LINK }}
-      - run: npm run dist:mac
+          npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
+          node -e 'const r = require(process.argv[1]); if (r.samples.some(({ status }) => status !== "pass")) process.exit(1)' "$RUNNER_TEMP/z-engine/raw.json"
+
+      - name: Build and verify macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
         env:
           CSC_LINK: ${{ secrets.MACOS_CSC_LINK }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_CSC_KEY_PASSWORD }}
-      - run: npm run sbom
-      - run: mv release/SHA256SUMS.txt release/SHA256SUMS-macos.txt
-
-      - name: Extract release notes from README
-        id: notes
-        shell: bash
+          ZXA_REQUIRE_SIGNING: ${{ inputs.publish }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          TAG: ${{ needs.source.outputs.tag }}
         run: |
-          TAG="${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
-          node -e '
-            const fs = require("node:fs");
-            const tag = process.argv[1];
-            const md = fs.readFileSync("README.md", "utf8");
-            const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const match = md.match(new RegExp(`^## ${escaped}\\b[\\s\\S]*?(?=^## |(?![\\s\\S]))`, "m"));
-            fs.writeFileSync("release-notes.md", match ? match[0].trim() + "\n" : `Release ${tag}\n`);
-          ' "$TAG"
+          if [[ -n "${APPLE_API_KEY_CONTENT:-}" ]]; then
+            umask 077
+            export APPLE_API_KEY="$RUNNER_TEMP/authenticate-notarization.p8"
+            printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY"
+            trap 'rm -f "$APPLE_API_KEY"' EXIT
+            unset APPLE_API_KEY_CONTENT
+          fi
+          npm run dist:mac
+          test -s "release/ZXA.code-${TAG#v}-arm64.dmg"
+          APP='release/mac-arm64/ZXA code.app'
+          codesign --verify --deep --strict "$APP"
+          if [[ -n "${CSC_LINK:-}" ]]; then
+            spctl --assess --type execute "$APP"
+            xcrun stapler validate "$APP"
+            printf 'notarized\n' > release/signing-status.txt
+          else
+            printf 'ad-hoc\n' > release/signing-status.txt
+          fi
+
+      - name: Build and verify Windows installers
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+          ZXA_REQUIRE_SIGNING: ${{ inputs.publish }}
+          TAG: ${{ needs.source.outputs.tag }}
+        run: |
+          npm run dist:win
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = $env:TAG.Substring(1)
+          $status = 'authenticode'
+          foreach ($arch in 'x64', 'arm64') {
+            $installer = "release/ZXA.code-$version-$arch-setup.exe"
+            if (!(Test-Path -LiteralPath $installer -PathType Leaf)) { throw "Missing installer $installer" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($signature.Status -ne 'Valid') {
+              if ($env:ZXA_REQUIRE_SIGNING -eq 'true' -or $env:WIN_CSC_LINK) { throw "Invalid signature $($signature.Status)" }
+              $status = 'unsigned'
+            }
+          }
+          Set-Content -Path release/signing-status.txt -Value $status -Encoding utf8
+
+      - run: npm run sbom
 
       - uses: actions/upload-artifact@v4
         with:
-          name: zxa-code-macos
+          name: zxa-${{ matrix.name }}
           path: |
             release/*.dmg
+            release/*.exe
             release/*.cdx.json
-            release/SHA256SUMS-macos.txt
+            release/SHA256SUMS.txt
+            release/signing-status.txt
           if-no-files-found: error
 
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          name: ZXA code ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          body_path: release-notes.md
-          files: |
-            release/*.dmg
-            release/*.cdx.json
-            release/SHA256SUMS-macos.txt
-          fail_on_unmatched_files: true
-
-  windows:
-    runs-on: windows-latest
-    permissions:
-      contents: write
+  validate-windows-arm64:
+    needs: source
+    runs-on: windows-11-arm
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          ref: ${{ needs.source.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-
       - run: npm ci
-      - name: Version consistency & security checks
-        shell: bash
-        env:
-          RELEASE_TAG: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-        run: |
-          npm run check:version
-          npm run scan:secrets
       - run: npm run typecheck
-      - run: npm run dist:win
+      - run: npm run lint
+      - run: npm test
+
+  assemble:
+    needs: [source, build, validate-windows-arm64]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: zxa-*
+          path: artifacts
+      - name: Verify and assemble release assets
         env:
-          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
-      - run: npm run sbom
-      - shell: bash
-        run: mv release/SHA256SUMS.txt release/SHA256SUMS-windows.txt
-
-      - name: Extract release notes from README
-        shell: bash
-        run: |
-          TAG="${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
-          node -e '
-            const fs = require("node:fs");
-            const tag = process.argv[1];
-            const md = fs.readFileSync("README.md", "utf8");
-            const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-            const match = md.match(new RegExp(`^## ${escaped}\\b[\\s\\S]*?(?=^## |(?![\\s\\S]))`, "m"));
-            fs.writeFileSync("release-notes.md", match ? match[0].trim() + "\n" : `Release ${tag}\n`);
-          ' "$TAG"
-
+          TAG: ${{ needs.source.outputs.tag }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        run: node scripts/assemble-release.mjs
       - uses: actions/upload-artifact@v4
         with:
-          name: zxa-code-windows
-          path: |
-            release/*-x64-setup.exe
-            release/*-arm64-setup.exe
-            release/SHA256SUMS-windows.txt
+          name: verified-release
+          path: verified-release/
           if-no-files-found: error
 
-      - uses: softprops/action-gh-release@v2
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    needs: [source, assemble]
+    runs-on: ubuntu-latest
+    environment: formal-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
         with:
-          tag_name: ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          name: ZXA code ${{ inputs.tag != '' && inputs.tag || github.ref_name }}
-          body_path: release-notes.md
-          files: |
-            release/*-x64-setup.exe
-            release/*-arm64-setup.exe
-            release/SHA256SUMS-windows.txt
-          fail_on_unmatched_files: true
+          ref: refs/tags/${{ needs.source.outputs.tag }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-release
+          path: verified-release
+      - name: Create new signed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.source.outputs.tag }}
+          SOURCE_SHA: ${{ needs.source.outputs.sha }}
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          test "$(cat verified-release/signing-macos.txt)" = notarized
+          test "$(cat verified-release/signing-windows.txt)" = authenticode
+          (cd verified-release && sha256sum -c SHA256SUMS.txt)
+          gh release create "$TAG" --verify-tag --title "ZXA code $TAG" --notes-file verified-release/CHANGELOG.md verified-release/*

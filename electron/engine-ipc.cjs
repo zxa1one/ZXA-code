@@ -102,7 +102,12 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'security:revokeGrant': (grantId) => engine.permissions.revoke(assertString(grantId, 'grantId', 128)),
     'security:auditLog': (limit) => engine.permissions.auditLog(typeof limit === 'number' ? limit : 100),
     'extensions:list': () => engine.extensions.list(),
-    'extensions:install': (sourceDir) => engine.extensions.install(assertString(sourceDir, 'sourceDir', 4096)),
+    'extensions:inspect': (sourceDir) => engine.extensions.inspect(assertString(sourceDir, 'sourceDir', 4096)),
+    'extensions:install': (sourceDir, digest) => {
+      const directory = assertString(sourceDir, 'sourceDir', 4096)
+      if (typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest)) throw new Error('Invalid IPC parameter: digest')
+      return engine.extensions.install(directory, { expectedDigest: digest })
+    },
     'extensions:setEnabled': (id, enabled) => engine.extensions.setEnabled(assertString(id, 'id', 128), assertBoolean(enabled, 'enabled')),
     'extensions:uninstall': (id) => engine.extensions.uninstall(assertString(id, 'id', 128)),
     'subagents:getConfig': () => engine.subagents.getConfig(),
@@ -133,7 +138,7 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'data:openFolder': async () => open(await engine.config.ensureDirectory()),
     'data:listBackups': () => engine.migrations.listBackups(),
     'data:createBackup': (tag) => engine.migrations.createBackup(typeof tag === 'string' ? tag : 'manual'),
-    'data:restoreBackup': (id) => engine.migrations.restoreBackup(assertString(id, 'id', 128)),
+    'data:restoreBackup': (id) => engine.restoreBackup(assertString(id, 'id', 128)),
   }
 
   for (const [method, handle] of Object.entries(handlers)) {

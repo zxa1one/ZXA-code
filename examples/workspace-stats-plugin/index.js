@@ -1,5 +1,4 @@
-// Example ZXA code v6.0+ sandboxed extension.
-// Runs in an isolated VM worker with no access to Node globals, fs, process, or secrets.
+// Example ZXA code extension. Read workspace data through the extension context.
 
 exports.executeTool = async function executeTool(toolName, args, ctx) {
   if (toolName !== 'workspace_stats') {

@@ -1,22 +1,30 @@
-import { opendir } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, opendir } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { headTail, OutputBuffer } from '../core/context.js'
-import { decodeText, ignored, protectedWorkspaceEntry, readState, resolveTarget } from './workspace.js'
+import { decodeText, ignored, linuxWorkspaceDescriptor, protectedWorkspaceEntry, readState, resolveTarget } from './workspace.js'
 
 const FILE_SCAN_LIMIT = 2 * 1024 * 1024
 
-export async function listDir(root: string, relative: string, depth: number, signal: AbortSignal) {
+export async function listDir(root: string, relative: string, depth: number, signal: AbortSignal, verifyDescriptor = false) {
   const directory = await resolveTarget(root, relative)
   const lines: string[] = []
   async function visit(current: string, level: number) {
     signal.throwIfAborted()
     if (lines.length >= 400) return
     const entries = []
-    for await (const entry of await opendir(current)) {
-      signal.throwIfAborted()
-      if (!ignored.has(entry.name) && !protectedWorkspaceEntry(entry.name)) entries.push(entry)
-      if (entries.length >= 400) break
+    const handle = verifyDescriptor ? await open(current, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW) : undefined
+    try {
+      const directory = handle ? await linuxWorkspaceDescriptor(root, current, handle.fd) : current
+      for await (const entry of await opendir(directory)) {
+        signal.throwIfAborted()
+        if (!ignored.has(entry.name) && !protectedWorkspaceEntry(entry.name)) entries.push(entry)
+        if (entries.length >= 400) break
+      }
+      if (handle) await linuxWorkspaceDescriptor(root, current, handle.fd)
+    } finally {
+      await handle?.close()
     }
     entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
     for (const entry of entries) {
@@ -31,9 +39,9 @@ export async function listDir(root: string, relative: string, depth: number, sig
   return headTail([`${path.relative(root, directory) || '.'}/`, ...lines, ...(lines.length >= 400 ? ['[… 400 entry limit …]'] : [])].join('\n'))
 }
 
-export async function readFileLines(root: string, relative: string, start: number, end: number, signal: AbortSignal) {
+export async function readFileLines(root: string, relative: string, start: number, end: number, signal: AbortSignal, verifyDescriptor = false) {
   const file = await resolveTarget(root, relative)
-  const state = await readState(file, 16 * 1024 * 1024)
+  const state = await readState(file, 16 * 1024 * 1024, verifyDescriptor ? root : undefined)
   signal.throwIfAborted()
   if (!state) throw new Error(`File not found: ${relative}`)
   const lines = decodeText(state.bytes).split(/\r?\n/)

@@ -9,9 +9,9 @@ export const ignored = new Set(['.git', 'node_modules', 'dist', 'release', '.DS_
 
 export function protectedWorkspaceEntry(name: string) {
   const file = name.toLowerCase()
-  return ['.ssh', '.aws', '.gnupg', '.git', '.git-credentials', '.npmrc', '.netrc', 'id_rsa', 'id_ed25519'].includes(file) ||
+  return ['.ssh', '.aws', '.gnupg', '.git', '.git-credentials', '.npmrc', '.netrc', '.kube', '.docker', '.pypirc', 'id_rsa', 'id_ed25519'].includes(file) ||
     (/^\.env(?:\.|$)/.test(file) && !/\.(?:example|sample|template)$/.test(file)) ||
-    /\.(?:key|p12|pfx|keychain-db)$/.test(file)
+    /\.(?:pem|key|p12|pfx|keychain-db)$/.test(file)
 }
 
 function assertWorkspaceEntries(root: string, target: string) {
@@ -108,7 +108,15 @@ export interface FileState {
   mode: number
 }
 
-export async function readState(file: string, maxBytes = MAX_EDIT_BYTES): Promise<FileState | null> {
+export async function linuxWorkspaceDescriptor(root: string, file: string, fd: number) {
+  const descriptor = `/proc/self/fd/${fd}`
+  const actual = await realpath(descriptor)
+  if (actual !== file || !inside(root, actual)) throw boundaryError(path.relative(root, file))
+  assertWorkspaceEntries(root, actual)
+  return descriptor
+}
+
+export async function readState(file: string, maxBytes = MAX_EDIT_BYTES, linuxRoot?: string): Promise<FileState | null> {
   let handle
   try {
     // Windows has no O_NOFOLLOW/O_NONBLOCK equivalents for this use; symlinks are rejected by lstat beforehand.
@@ -121,8 +129,10 @@ export async function readState(file: string, maxBytes = MAX_EDIT_BYTES): Promis
     throw error
   }
   try {
+    if (linuxRoot) await linuxWorkspaceDescriptor(linuxRoot, file, handle.fd)
     const info = await handle.stat()
     if (!info.isFile()) throw new Error('Target must be a regular file.')
+    if (linuxRoot && info.nlink !== 1) throw new Error('Extension reads require a file with a single directory entry.')
     if (info.size > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit.`)
     const chunks: Buffer[] = []
     let length = 0
@@ -134,6 +144,7 @@ export async function readState(file: string, maxBytes = MAX_EDIT_BYTES): Promis
       if (length > maxBytes) throw new Error(`File exceeds the ${maxBytes} byte limit.`)
       chunks.push(buffer.subarray(0, bytesRead))
     }
+    if (linuxRoot) await linuxWorkspaceDescriptor(linuxRoot, file, handle.fd)
     return { bytes: Buffer.concat(chunks, length), mode: info.mode & 0o777 }
   } finally {
     await handle.close()

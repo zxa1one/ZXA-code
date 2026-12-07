@@ -1,0 +1,8 @@
+{
+  "ready": false,
+  "blocking": [
+    "Windows native workspace sandbox has not been implemented and verified on x64 and ARM64.",
+    "macOS extension isolation has not been implemented and verified.",
+    "Developer ID, notarization, Authenticode and application update signing trust have not been verified with production credentials."
+  ]
+}

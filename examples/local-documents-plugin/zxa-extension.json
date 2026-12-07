@@ -1,0 +1,22 @@
+{
+  "id": "zxa.local-documents",
+  "name": "Local Documents",
+  "version": "1.0.0",
+  "author": "ZXA code",
+  "description": "Search a bounded excerpt from a selected Markdown or text file.",
+  "main": "index.js",
+  "engines": { "zEngine": ">=3.1" },
+  "permissions": ["workspace:read", "tools:register"],
+  "contributes": {
+    "tools": [{
+      "name": "find_document_text",
+      "description": "Find a case-insensitive literal in the first 200 lines of a Markdown or text document.",
+      "parameters": {
+        "type": "object",
+        "properties": { "path": { "type": "string" }, "query": { "type": "string" } },
+        "required": ["path", "query"],
+        "additionalProperties": false
+      }
+    }]
+  }
+}

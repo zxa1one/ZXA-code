@@ -58,24 +58,12 @@ export async function sandboxDiagnostics(platform = process.platform): Promise<S
     }
   }
   if (backend === 'windows-appcontainer') {
-    // Windows requires a verified native AppContainer + Restricted Token + Job Object launcher.
-    // Job Object or command blacklists alone are never treated as a complete sandbox; fail closed.
-    const launcher = process.env.ZXA_WIN_SANDBOX_BIN
-    const hasLauncher = launcher ? await access(launcher, constants.X_OK).then(() => true, () => false) : false
-    if (!hasLauncher) {
-      return {
-        platform,
-        backend: 'unavailable',
-        available: false,
-        capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
-        reason: 'Windows AppContainer native launcher is not installed or verified; dangerous command execution is blocked (fail-closed).',
-      }
-    }
     return {
       platform,
-      backend: 'windows-appcontainer',
-      available: true,
-      capabilities: { filesystemIsolation: true, networkIsolation: true, processTreeCleanup: true, envSanitization: true, resourceLimits: true },
+      backend: 'unavailable',
+      available: false,
+      capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+      reason: 'A verified Windows AppContainer launcher is unavailable; sandboxed execution is blocked (fail-closed).',
     }
   }
   const location = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
@@ -147,11 +135,8 @@ export async function prepareSandbox(options: {
   const diag = await sandboxDiagnostics()
   if (!diag.available || diag.backend === 'unavailable') throw unavailable(diag.reason)
   const backend = diag.backend
-  const executable = backend === 'seatbelt'
-    ? '/usr/bin/sandbox-exec'
-    : backend === 'bubblewrap'
-      ? '/usr/bin/bwrap'
-      : process.env.ZXA_WIN_SANDBOX_BIN!
+  if (backend !== 'seatbelt' && backend !== 'bubblewrap') throw unavailable(diag.reason)
+  const executable = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
   await access(executable, constants.X_OK).catch(() => { throw unavailable(diag.reason) })
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), 'zengine-sandbox-')))
   const cleanup = () => rm(scratch, { recursive: true, force: true })
@@ -189,7 +174,7 @@ export async function prepareSandbox(options: {
     }
     const mounts = ['/usr', '/bin', '/sbin', '/lib', '/lib64'].filter((file) =>
       runtime.includes(file) || (file === '/bin' || file === '/sbin' || file.startsWith('/lib')))
-    const args = ['--unshare-all', '--disable-userns', '--new-session', '--die-with-parent', '--cap-drop', 'ALL', '--proc', '/proc', '--dev', '/dev']
+    const args = ['--unshare-all', '--unshare-user', '--disable-userns', '--new-session', '--die-with-parent', '--cap-drop', 'ALL', '--proc', '/proc', '--dev', '/dev']
     for (const file of mounts) args.push('--ro-bind-try', file, file)
     args.push('--bind', scratch, scratch)
     if (root) args.push(options.writable ? '--bind' : '--ro-bind', root, root)

@@ -30,7 +30,7 @@
     ],
     "settingsPanel": {
       "title": "Workspace Stats",
-      "description": "Read-only file distribution analyzer running in an isolated ZXA Extension Worker."
+      "description": "Read-only file distribution analyzer running in the isolated ZXA Extension Host."
     }
   }
 }

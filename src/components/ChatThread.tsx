@@ -282,6 +282,35 @@ function PermissionCard({
   )
 }
 
+const MessageRow = memo(function MessageRow({
+  message, sessionId, directory, timeFormat, busy, latest, awaitingApproval, historical,
+}: {
+  message: ChatMessage
+  sessionId: string
+  directory: string
+  timeFormat: TimeFormat
+  busy: boolean
+  latest: boolean
+  awaitingApproval: boolean
+  historical: boolean
+}) {
+  return (
+    <motion.div
+      initial={historical ? false : { opacity: 0, y: 5 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={floatingSpring}
+      className={message.role === 'user' ? 'pb-2' : undefined}
+      style={historical && message.role === 'assistant'
+        ? { contentVisibility: 'auto', containIntrinsicBlockSize: 'auto 160px' }
+        : undefined}
+    >
+      {message.role === 'user' ? <UserMessage message={message} sessionId={sessionId} />
+        : <AssistantMessage message={message} timeFormat={timeFormat} sessionId={sessionId} directory={directory}
+            busy={busy} latest={latest} awaitingApproval={awaitingApproval} />}
+    </motion.div>
+  )
+})
+
 export function ChatThread({ session }: { session: ChatSession }) {
   const { language, t } = useI18n()
   const timeFormat = useAppStore((state) => state.preferences.timeFormat)
@@ -324,17 +353,10 @@ export function ChatThread({ session }: { session: ChatSession }) {
       ) : (
         <div className="space-y-4">
           {session.messages.map((message, index) => (
-            <motion.div key={message.id}
-              initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={floatingSpring}
-              className={message.role === 'user' ? 'pb-2' : undefined}>
-              {message.role === 'user' ? (
-                <UserMessage message={message} sessionId={session.id} />
-              ) : (
-                <AssistantMessage message={message} timeFormat={timeFormat} sessionId={session.id}
-                  directory={session.directory} busy={session.busy} latest={index === session.messages.length - 1}
-                  awaitingApproval={index === session.messages.length - 1 && pendingPermissions.length > 0} />
-              )}
-            </motion.div>
+            <MessageRow key={message.id} message={message} sessionId={session.id} directory={session.directory}
+              timeFormat={timeFormat} busy={session.busy} latest={index === session.messages.length - 1}
+              awaitingApproval={index === session.messages.length - 1 && pendingPermissions.length > 0}
+              historical={index + 30 < session.messages.length} />
           ))}
 
           {!session.messages.length && !session.busy && (

@@ -3,6 +3,7 @@ import path from 'node:path'
 
 const root = process.cwd()
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
+const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'))
 const engineSrc = await readFile(path.join(root, 'electron/engine/index.ts'), 'utf8')
 const engineMatch = /export const VERSION = '([^']+)'/.exec(engineSrc)
 
@@ -17,6 +18,10 @@ const releaseTag = process.env.RELEASE_TAG || process.argv[2]
 
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(appVersion)) {
   console.error(`Invalid package.json version: ${appVersion}`)
+  process.exit(1)
+}
+if (lock.version !== appVersion || lock.packages?.['']?.version !== appVersion || !/^\d+\.\d+$/.test(engineVersion)) {
+  console.error('Package, lockfile or engine version does not match the release contract.')
   process.exit(1)
 }
 

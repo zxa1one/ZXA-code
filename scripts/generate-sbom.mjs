@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -9,16 +10,21 @@ const outDir = path.join(root, 'release')
 await mkdir(outDir, { recursive: true })
 
 const components = []
+const references = new Set()
 const packages = lock.packages ?? {}
 for (const [pkgPath, meta] of Object.entries(packages)) {
   if (!pkgPath || !meta || typeof meta !== 'object') continue
-  const name = pkgPath.replace(/^node_modules\//, '')
+  const name = meta.name ?? pkgPath.replace(/^node_modules\//, '').split('/node_modules/').at(-1)
   if (!name || !meta.version) continue
+  const purl = `pkg:npm/${name.split('/').map(encodeURIComponent).join('/')}@${encodeURIComponent(meta.version)}`
+  if (references.has(purl)) continue
+  references.add(purl)
   components.push({
     type: 'library',
     name,
     version: meta.version,
-    purl: `pkg:npm/${name.startsWith('@') ? name.replace('/', '%2F') : name}@${meta.version}`,
+    'bom-ref': purl,
+    purl,
     ...(meta.license ? { licenses: [{ license: { id: meta.license } }] } : {}),
   })
 }
@@ -51,8 +57,9 @@ for (const file of files.sort()) {
   const full = path.join(outDir, file)
   const info = await stat(full).catch(() => undefined)
   if (!info?.isFile()) continue
-  const hash = createHash('sha256').update(await readFile(full)).digest('hex')
-  checksumLines.push(`${hash}  ${file}`)
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(full)) hash.update(chunk)
+  checksumLines.push(`${hash.digest('hex')}  ${file}`)
 }
 const sumsPath = path.join(outDir, 'SHA256SUMS.txt')
 await writeFile(sumsPath, checksumLines.join('\n') + (checksumLines.length ? '\n' : ''), 'utf8')

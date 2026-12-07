@@ -23,6 +23,7 @@ const { registerEngineIpc } = require('./engine-ipc.cjs')
 const { createCompletionNotifier } = require('./completion-notifications.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
 const { createGitHub, createKeychain, createCredentialStore } = require('./github.cjs')
+const { checkLatestRelease } = require('./update-check.cjs')
 
 const APP_NAME = 'ZXA code'
 const APP_ID = 'com.zxacode.app'
@@ -30,6 +31,9 @@ const DEV_SERVER_URL =
   process.env.ZCODE_DEV_SERVER_URL ||
   process.env.VITE_DEV_SERVER_URL ||
   'http://127.0.0.1:5173'
+const smokeHome = process.argv.includes('--zcode-smoke-test') && path.isAbsolute(process.env.ZCODE_SMOKE_HOME || '')
+  ? process.env.ZCODE_SMOKE_HOME : undefined
+const useDevServer = !app.isPackaged && !smokeHome
 
 const isMac = process.platform === 'darwin'
 const isWindows = process.platform === 'win32'
@@ -74,7 +78,7 @@ function isAppUrl(input) {
   try {
     const url = new URL(input)
     if (url.protocol === 'file:') return fileURLToPath(url) === indexFile
-    return !app.isPackaged && url.origin === new URL(DEV_SERVER_URL).origin
+    return useDevServer && url.origin === new URL(DEV_SERVER_URL).origin
   } catch {
     return false
   }
@@ -176,7 +180,7 @@ function createWindow() {
     }
   })
 
-  if (!app.isPackaged) {
+  if (useDevServer) {
     void mainWindow.loadURL(DEV_SERVER_URL)
   } else {
     void mainWindow.loadFile(indexFile)
@@ -574,6 +578,13 @@ function registerIpcHandlers() {
     }
   })
 
+  let updateLookup
+  ipcMain.handle('zcode:app:check-update', async (event) => {
+    assertTrustedSender(event)
+    updateLookup ??= checkLatestRelease(app.getVersion()).finally(() => { updateLookup = undefined })
+    return updateLookup
+  })
+
   ipcMain.handle('zcode:app:show', async (event) => {
     assertTrustedSender(event)
     showMainWindow()
@@ -619,8 +630,6 @@ if (!gotSingleInstanceLock) {
     }
 
     // The desktop smoke test runs a disposable profile with a mock provider.
-    const smokeHome = process.argv.includes('--zcode-smoke-test') && path.isAbsolute(process.env.ZCODE_SMOKE_HOME || '')
-      ? process.env.ZCODE_SMOKE_HOME : undefined
     const dataHome = smokeHome ?? homedir()
     const smokeGitHub = smokeHome && process.env.ZCODE_SMOKE_GITHUB_ORIGIN
       ? new URL(process.env.ZCODE_SMOKE_GITHUB_ORIGIN) : null

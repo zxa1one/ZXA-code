@@ -21,6 +21,14 @@ interface ZCodeBridge {
   }) => Promise<string | null>
   setShowInMenuBar: (enabled: boolean) => Promise<boolean>
   getAppInfo: () => Promise<ZCodeAppInfo>
+  checkUpdate: () => Promise<{
+    currentVersion: string
+    version: string
+    available: boolean
+    notes: string
+    url: string
+    verification: 'release-metadata-only'
+  }>
   showWindow: () => Promise<boolean>
   clearCache: () => Promise<boolean>
   openExternal: (url: string) => Promise<boolean>

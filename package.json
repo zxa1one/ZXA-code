@@ -1,8 +1,8 @@
 {
   "name": "zxa-code",
   "private": true,
-  "version": "6.1.0",
-  "description": "ZXA code — local-first desktop coding app powered by Z Engine 3.0",
+  "version": "6.2.0",
+  "description": "ZXA code — local-first desktop coding app powered by Z Engine 3.1",
   "author": "ZXA code",
   "type": "module",
   "main": "electron/main.cjs",
@@ -13,14 +13,18 @@
     "build": "tsc -b && npm run build:engine && vite build",
     "preview": "vite preview",
     "icons": "node scripts/generate-icons.mjs",
-    "dist:mac": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --mac --arm64 --publish never",
-    "dist:win": "npm run icons && npm run build && electron-builder --config electron-builder.config.cjs --win --x64 --publish never && electron-builder --config electron-builder.config.cjs --win --arm64 --publish never",
+    "dist:mac": "npm run icons && npm run build && node scripts/build-installers.mjs mac",
+    "dist:win": "npm run icons && npm run build && node scripts/build-installers.mjs win",
     "build:engine": "tsc -p tsconfig.engine.json",
     "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.engine.json",
     "test": "npm run build:engine && node --test tests/*.test.mjs",
     "check:version": "node scripts/check-version-consistency.mjs",
     "scan:secrets": "node scripts/scan-secrets.mjs",
-    "sbom": "node scripts/generate-sbom.mjs"
+    "sbom": "node scripts/generate-sbom.mjs",
+    "benchmark:engine": "node benchmarks/z-engine/run.mjs",
+    "lint": "eslint .",
+    "audit:dependencies": "node scripts/audit-dependencies.mjs",
+    "test:desktop": "node scripts/smoke-desktop-window.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -35,7 +39,12 @@
     "yaml": "^2.9.1",
     "zustand": "^5.1.0"
   },
+  "overrides": {
+    "tar": "8.1.4"
+  },
   "devDependencies": {
+    "@babel/core": "^8.1.5",
+    "@babel/eslint-parser": "^8.1.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
@@ -43,6 +52,7 @@
     "autoprefixer": "^10.7.1",
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
+    "eslint": "^10.16.0",
     "postcss": "^8.5.34",
     "tailwindcss": "^3.4.19",
     "typescript": "~7.0.2",

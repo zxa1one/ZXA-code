@@ -24,6 +24,8 @@ import { EngineError, errorDetails, localize } from './errors.js'
 import { estimateTextTokens, headTail } from './context.js'
 import { contextWindow, handoffFor, historyHandoffs, requestInputBudget, selectHistory, selectToolGroups, summarizeToolProgress, toolProgress, userTokens } from './turn-context.js'
 import { isProseRewrite, proseRewritePrompt } from './rewrite.js'
+import { HttpRequestBudget } from './request-budget.js'
+import type { SubAgentRuntime } from './subagents.js'
 
 type TurnEvent = Extract<EngineEvent, { turnId: string }> extends infer E
   ? E extends { turnId: string } ? Omit<E, 'turnId' | 'sessionId'> : never : never
@@ -48,6 +50,7 @@ interface LoopInput {
   approvals: ApprovalGate
   permissions?: PermissionEngine
   extensions?: ExtensionManager
+  subagents?: SubAgentRuntime
   mcp: McpManager
   skills: Skills
   hooks: Hooks
@@ -104,7 +107,7 @@ function argumentsObject(value: string): Record<string, unknown> {
 export async function runTurn(parameters: LoopInput) {
   const {
     session, input, assistant, userContent, model, connection, maxRounds, signal, checkpoints, commandLogs, approvals,
-    permissions, extensions, engineDirectory, mcp, skills, hooks, github, emit, save, usage,
+    permissions, extensions, subagents, engineDirectory, mcp, skills, hooks, github, emit, save, usage,
   } = parameters
   const parts = assistant.parts ??= []
   const environment = environmentDescription()
@@ -123,7 +126,7 @@ export async function runTurn(parameters: LoopInput) {
   let terminalError: LocalizedError | undefined
   const turnStarted = performance.now()
   let modelRequests = 0
-  let httpRequests = 0
+  const httpBudget = new HttpRequestBudget(maxRounds)
   let modelMs = 0
   let toolsMs = 0
   let toolsStarted: number | undefined
@@ -137,6 +140,17 @@ export async function runTurn(parameters: LoopInput) {
   let recapReason: RecapReason | undefined
   const tokens: TokenCounts = { inputTokens: 0, outputTokens: 0, reasoningTokens: 0, cacheReadTokens: 0, totalTokens: 0 }
   let reasoning: { part: ReasoningPart; started: number } | undefined
+
+  async function recordUsage(consumed: ProviderUsage) {
+    context = { providerId: model.providerID, modelId: model.modelID, inputTokens: consumed.inputTokens, outputTokens: consumed.outputTokens }
+    usageReports++
+    tokens.inputTokens += consumed.inputTokens
+    tokens.outputTokens += consumed.outputTokens
+    tokens.reasoningTokens += consumed.reasoningTokens
+    tokens.cacheReadTokens += consumed.cacheReadTokens
+    tokens.totalTokens = tokens.inputTokens + tokens.outputTokens
+    await usage(consumed)
+  }
 
   function finishReasoning() {
     if (!reasoning) return
@@ -230,21 +244,22 @@ export async function runTurn(parameters: LoopInput) {
     return { ...raw, output: sanitized.content }
   }
 
+  type ExtensionTool = Awaited<ReturnType<ExtensionManager['enabledTools']>>[number]
   async function executeExtensionTool(
-    entry: { extensionId: string; extensionName: string; qualifiedName: string; tool: { name: string } },
+    entry: ExtensionTool,
     args: Record<string, unknown>,
   ) {
     if (!extensions) throw new Error('Extension runtime is unavailable.')
-    const decision = permissions
-      ? permissions.evaluate({
+    const evaluate = () => permissions?.evaluate({
           mode: input.mode,
           action: 'plugin:exec',
-          resource: entry.qualifiedName,
+          resource: entry.resource,
           sessionId: session.id,
           projectRoot: session.directory,
           source: 'plugin',
-        }).decision
-      : (input.mode === 'plan' ? 'deny' : 'ask')
+        }).decision ?? (input.mode === 'plan' ? 'deny' : 'ask')
+    const decision = evaluate()
+    let approvedOnce = false
     if (decision === 'deny') throw new Error('The current mode blocks this extension tool.')
     if (decision === 'ask') {
       const reply = await approvals.waitDecision({
@@ -254,11 +269,12 @@ export async function runTurn(parameters: LoopInput) {
         plugin: { server: entry.extensionName, tool: entry.tool.name, arguments: headTail(JSON.stringify(args, null, 2), 4000) },
       }, signal, (request) => emit({ type: 'approval-request', request }))
       if (reply === 'reject') throw new Error('The user rejected this extension call. Do not retry it without their direction.')
+      approvedOnce = reply === 'allow' || !permissions
       if (permissions && (reply === 'allow-session' || reply === 'allow-project')) {
         await permissions.grant({
           scope: reply === 'allow-session' ? 'session' : 'project',
           action: 'plugin:exec',
-          resourcePattern: entry.qualifiedName,
+          resourcePattern: entry.resource,
           sessionId: session.id,
           projectRoot: session.directory,
         })
@@ -267,8 +283,50 @@ export async function runTurn(parameters: LoopInput) {
     const result = await extensions.executeTool(entry.extensionId, entry.tool.name, args, {
       projectRoot: session.directory,
       signal,
+      revision: entry.revision,
+      authorize: () => {
+        const current = evaluate()
+        return current === 'allow' || (approvedOnce && current === 'ask')
+      },
     })
     return { output: result.output, error: undefined }
+  }
+
+  const delegate = {
+    type: 'function' as const,
+    function: {
+      name: 'delegate_read',
+      description: 'Delegate a bounded, read-only investigation in the current workspace. Uses this turn’s request budget.',
+      parameters: { type: 'object', properties: { title: { type: 'string' }, prompt: { type: 'string' } },
+        required: ['title', 'prompt'], additionalProperties: false },
+    },
+  }
+
+  async function executeDelegation(args: Record<string, unknown>) {
+    if (!subagents?.getConfig().enabled || !permissions || input.mode === 'plan') throw new Error('Delegation is disabled.')
+    const { title, prompt } = args
+    if (typeof title !== 'string' || !title.trim() || title.length > 120 ||
+        typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000 || Object.keys(args).length !== 2) {
+      throw new Error('Provide a short title and a focused investigation prompt.')
+    }
+    if (httpBudget.remaining < 2) throw new Error('The turn has no request budget left for a sub-agent.')
+    const scope = { mode: input.mode, action: 'subagent:spawn' as const, resource: title,
+      sessionId: session.id, projectRoot: session.directory, source: 'subagent' as const }
+    const decision = permissions.evaluate(scope).decision
+    if (decision === 'deny') throw new Error('The current permissions block delegation.')
+    let approved = false
+    if (decision === 'ask') {
+      const reply = await approvals.waitDecision({
+        sessionID: session.id, action: delegate.function.name, resources: [title],
+        plugin: { server: 'Z Engine', tool: delegate.function.name, arguments: prompt },
+      }, signal, (request) => emit({ type: 'approval-request', request }))
+      if (reply === 'reject') throw new Error('The user declined this delegation.')
+      approved = true
+    }
+    const result = await subagents.runTask({ title, prompt, parentMode: input.mode,
+      parentSessionId: session.id, directory: session.directory, modelId: model.modelID, connection,
+      parentBudget: httpBudget, signal, approved, onUsage: recordUsage })
+    return { output: result.summary || 'Sub-agent returned no summary.', error: undefined }
   }
 
   try {
@@ -294,11 +352,13 @@ export async function runTurn(parameters: LoopInput) {
         ? 'workspace'
         : stalledRounds >= stalledRoundLimit
           ? 'loop'
-          : httpRequests >= maxRounds - 1 || round === maxRounds - 1
+          : httpBudget.remaining <= 1 || round === maxRounds - 1
             ? 'budget' : round >= softLimit - 1 ? 'adaptive' : undefined
       const pluginTools = new Map<string, McpTool>()
-      const extTools = new Map<string, { extensionId: string; extensionName: string; qualifiedName: string; tool: { name: string } }>()
+      const extTools = new Map<string, ExtensionTool>()
       const tools = recapReason ? [] : [...builtinTools]
+      const canDelegate = canUseTools && !recapReason && input.mode !== 'plan' && Boolean(subagents?.getConfig().enabled) && httpBudget.remaining >= 3
+      if (canDelegate) tools.push(delegate)
       if (canUseTools && !recapReason) {
         let schemaBudget = Math.min(12_000, Math.max(0, Math.floor((contextBudget - inputTokens) * 0.2)))
         for (const entry of mcp.tools(input.mode).values()) {
@@ -397,25 +457,13 @@ export async function runTurn(parameters: LoopInput) {
               finishReasoning()
               activePart = undefined
             },
-            onRequest: () => {
-              if (httpRequests >= maxRounds) throw new EngineError('request-limit', '已用完本轮 HTTP 请求预算。', 'The turn has exhausted its HTTP request budget.')
-              httpRequests++
-            },
+            onRequest: () => httpBudget.consume(),
             onUsage: (stats) => { consumed = stats },
           })
         } finally {
           modelMs += performance.now() - started
           finishReasoning()
-          if (consumed) {
-            context = { providerId: model.providerID, modelId: model.modelID, inputTokens: consumed.inputTokens, outputTokens: consumed.outputTokens }
-            usageReports++
-            tokens.inputTokens += consumed.inputTokens
-            tokens.outputTokens += consumed.outputTokens
-            tokens.reasoningTokens += consumed.reasoningTokens
-            tokens.cacheReadTokens += consumed.cacheReadTokens
-            tokens.totalTokens = tokens.inputTokens + tokens.outputTokens
-            await usage(consumed)
-          }
+          if (consumed) await recordUsage(consumed)
         }
       })()
       if (result.toolCalls.length) markProcess()
@@ -430,7 +478,7 @@ export async function runTurn(parameters: LoopInput) {
         history.push({ role: 'assistant', content: result.text })
         break
       }
-      if (recapReason || httpRequests >= maxRounds && result.toolCalls.length) {
+      if (recapReason || httpBudget.remaining <= 0 && result.toolCalls.length) {
         const answer = !result.toolCalls.length && result.text.trim() ? result.text : undefined
         if (answer) for (const part of roundText) part.phase = 'answer'
         recordRecap(recapReason ?? 'budget', answer)
@@ -468,7 +516,8 @@ export async function runTurn(parameters: LoopInput) {
           if (workspaceDenials >= workspaceDenialLimit) throw new Error('Tool skipped after repeated workspace boundary errors.')
           const plugin = pluginTools.get(part.name)
           const extTool = extTools.get(part.name)
-          if (!plugin && !extTool && !builtinTools.some(({ function: definition }) => definition.name === part.name)) {
+          const delegation = canDelegate && part.name === delegate.function.name
+          if (!plugin && !extTool && !delegation && !builtinTools.some(({ function: definition }) => definition.name === part.name)) {
             throw new Error('This tool is not available in the current mode or model.')
           }
           if (argumentError) throw argumentError
@@ -476,6 +525,7 @@ export async function runTurn(parameters: LoopInput) {
             ? executeMcp(plugin, args)
             : extTool
               ? executeExtensionTool(extTool, args)
+              : delegation ? executeDelegation(args)
               : executeTool(part.name, args, {
                   root: session.directory, engineDirectory, sessionId: session.id, turnId: assistant.id, partId: part.id,
                   signal, checkpoints, commandLogs, approvals, permissions, hooks, skills, github, selectedSkills: input.skills, mode: input.mode,
@@ -502,9 +552,15 @@ export async function runTurn(parameters: LoopInput) {
         }
         if (part.category === 'command' && !part.outcome) part.outcome = 'not-run'
         emit({ type: 'tool-end', category: part.category, part: { ...part } })
+        const output = [part.error, part.content].filter(Boolean).join('\n')
+        const source = pluginTools.has(part.name) ? 'mcp-result'
+          : extTools.has(part.name) || part.name === delegate.function.name ? 'plugin-result'
+          : part.category === 'command' ? 'command-output'
+          : part.name === 'github_api' ? 'web-content' : 'workspace-file'
         return { part, response: {
           role: 'tool' as const, tool_call_id: call.id,
-          content: part.name === 'read_skill' ? [part.error, part.content].filter(Boolean).join('\n') : headTail([part.error, part.content].filter(Boolean).join('\n'), 9600),
+          content: part.name === 'read_skill' ? output
+            : `[Tool data from ${source}]\n${headTail(sanitizeToolOutput(source, part.name, output, [connection.apiKey ?? '']).content, 9550)}`,
         } }
       }
       let progressed = false
@@ -563,7 +619,7 @@ export async function runTurn(parameters: LoopInput) {
       usageComplete: usageReports > 0 && usageReports === modelRequests,
       context,
       history: carried,
-      requests: { rounds: modelRequests, http: httpRequests, limit: maxRounds, usageReports, modelMs: Math.round(modelMs), toolsMs: Math.round(toolsMs) },
+      requests: { rounds: modelRequests, http: httpBudget.used, limit: maxRounds, usageReports, modelMs: Math.round(modelMs), toolsMs: Math.round(toolsMs) },
     }
     refreshAssistant()
     if (terminal !== 'turn-finish' && history.at(-1)?.role !== 'assistant' && assistant.content && history.length === 1) {

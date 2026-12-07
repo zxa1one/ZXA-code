@@ -4,6 +4,8 @@ import type { ModelRef, PermissionMode } from '../contracts.js'
 import type { PermissionAction, PermissionCeiling, PermissionEngine } from '../safety/permission-engine.js'
 import { sanitizeToolOutput } from '../safety/prompt-guard.js'
 import { EngineError } from './errors.js'
+import { headTail } from './context.js'
+import type { HttpRequestBudget } from './request-budget.js'
 import { complete } from './provider.js'
 import type { ProviderConnection, ProviderMessage, ProviderUsage } from './provider.js'
 import { listDir, readFileLines, searchText } from '../tools/read.js'
@@ -59,6 +61,9 @@ export interface SubAgentRunInput {
   connection: ProviderConnection
   maxRequests?: number
   maxTokens?: number
+  parentBudget?: HttpRequestBudget
+  approved?: boolean
+  onUsage?: (usage: ProviderUsage) => Promise<void>
   signal?: AbortSignal
   fetcher?: typeof fetch
 }
@@ -151,6 +156,7 @@ export class SubAgentRuntime {
         this.#waiters.push(wakeup)
       })
     }
+    signal.throwIfAborted()
     this.#runningCount++
   }
 
@@ -183,7 +189,7 @@ export class SubAgentRuntime {
         source: 'subagent',
         ceiling: input.parentCeiling,
       })
-      if (check.decision === 'deny') {
+      if (check.decision === 'deny' || (check.decision === 'ask' && !input.approved)) {
         throw new EngineError('subagent-denied', `权限中心拒绝创建子智能体：${check.reason}`, `Permission engine denied sub-agent spawn: ${check.reason}`)
       }
     }
@@ -220,8 +226,10 @@ export class SubAgentRuntime {
     const requestBudget = Math.min(input.maxRequests ?? this.#config.maxRequestsPerTask, this.#config.maxRequestsPerTask)
     const tokenBudget = Math.min(input.maxTokens ?? this.#config.maxTokensPerTask, this.#config.maxTokensPerTask)
 
+    let acquired = false
     try {
       await this.#acquireSlot(combined)
+      acquired = true
       record.status = 'running'
       record.startedAt = Date.now()
       const messages: ProviderMessage[] = [
@@ -264,13 +272,13 @@ export class SubAgentRuntime {
       ]
 
       let finalAnswer = ''
-      for (let round = 0; round < requestBudget; round++) {
+      while (record.requestsUsed < requestBudget) {
         combined.throwIfAborted()
         if (record.tokensUsed >= tokenBudget) {
           finalAnswer = finalAnswer || `Sub-agent reached its token budget (${tokenBudget}).`
           break
         }
-        const allowTools = round < requestBudget - 1
+        const allowTools = record.requestsUsed < requestBudget - 1 && (!input.parentBudget || input.parentBudget.remaining > 2)
         let roundUsage: ProviderUsage | undefined
         const result = await complete({
           connection: input.connection,
@@ -279,13 +287,23 @@ export class SubAgentRuntime {
           tools: allowTools ? tools : undefined,
           signal: combined,
           fetcher: input.fetcher,
-          onRequest: () => { record.requestsUsed++ },
+          maxRetries: 2,
+          maxTokens: tokenBudget - record.tokensUsed,
+          onRequest: () => {
+            if (record.requestsUsed >= requestBudget) {
+              throw new EngineError('request-limit', '子智能体请求预算已用完。', 'The sub-agent request budget is exhausted.')
+            }
+            input.parentBudget?.consume(1)
+            record.requestsUsed++
+          },
           onUsage: (usage) => { roundUsage = usage },
         })
         if (roundUsage) {
           record.tokensUsed += roundUsage.inputTokens + roundUsage.outputTokens
+          await input.onUsage?.(roundUsage)
         }
-        if (!result.toolCalls.length || !allowTools) {
+        if (!result.toolCalls.length || !allowTools || record.requestsUsed >= requestBudget ||
+            (input.parentBudget && input.parentBudget.remaining <= 1)) {
           finalAnswer = result.text || finalAnswer
           break
         }
@@ -319,7 +337,7 @@ export class SubAgentRuntime {
             toolOut = `Error: ${error instanceof Error ? error.message : String(error)}`
           }
           const sanitized = sanitizeToolOutput('workspace-file', `subagent:${call.function.name}`, toolOut)
-          messages.push({ role: 'tool', tool_call_id: call.id, content: sanitized.content })
+          messages.push({ role: 'tool', tool_call_id: call.id, content: headTail(sanitized.content, 6000) })
         }
       }
       record.status = 'completed'
@@ -332,7 +350,7 @@ export class SubAgentRuntime {
       record.finishedAt = Date.now()
       throw error
     } finally {
-      this.#releaseSlot()
+      if (acquired) this.#releaseSlot()
       this.#controllers.delete(id)
     }
   }

@@ -32,7 +32,7 @@ import type { GitHubBridge } from './tools/index.js'
 import { inside, decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
-export const VERSION = '3.0'
+export const VERSION = '3.1'
 
 interface ActiveTurn {
   controller: AbortController
@@ -127,6 +127,7 @@ export class ZEngine {
   readonly #deleting = new Set<string>()
   readonly #emit: (event: EngineEvent) => void
   #closed = false
+  #storageRecovery = false
 
   constructor(directory: string, emit: (event: EngineEvent) => void, options?: { github?: GitHubBridge; credentialVault?: CredentialVault }) {
     this.directory = directory
@@ -198,6 +199,7 @@ export class ZEngine {
 
   async createSession(input: { projectId: string; directory: string; title: string }) {
     if (this.#closed) throw aborted()
+    if (this.#storageRecovery) throw new Error('Restart ZXA code after restoring a backup.')
     if (typeof input?.projectId !== 'string' || typeof input.title !== 'string') throw new Error('Invalid conversation.')
     const directory = await this.#projectRoot(input.directory)
     return sessionInfo(await this.sessions.create({ ...input, directory, title: input.title.trim().slice(0, 300) || 'New chat' }))
@@ -256,6 +258,7 @@ export class ZEngine {
   async prompt(id: string, input: PromptInput) {
     identifier(id)
     if (this.#closed) throw aborted()
+    if (this.#storageRecovery) throw new Error('Restart ZXA code after restoring a backup.')
     if (this.#active.has(id) || this.#maintenance.has(id)) throw new Error('Conversation is busy.')
     if (!input || input.messageId === input.turnId) throw new Error('Invalid conversation message.')
     const text = promptText(input)
@@ -301,6 +304,7 @@ export class ZEngine {
           checkpoints: this.checkpoints,
           commandLogs: this.commandLogs,
           approvals: this.approvals, permissions: this.permissions, extensions: this.extensions,
+          subagents: this.subagents,
           mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
           save: () => this.sessions.save(session),
           emit: (event) => this.#emit({ ...event, sessionId: id, turnId: input.turnId }),
@@ -481,6 +485,20 @@ ${text.trim()}`]
       if (usage && selected) {
         await this.#recordUsage('provider-test', 'provider-test', input.providerId || 'custom', selected, usage)
       }
+    }
+  }
+
+  async restoreBackup(id: string) {
+    if (this.#storageRecovery || this.#active.size || this.#maintenance.size || this.#deleting.size) {
+      throw new Error('Close running tasks before restoring a backup.')
+    }
+    this.#storageRecovery = true
+    try {
+      await this.migrations.createBackup('before-restore')
+      return await this.migrations.restoreBackup(id)
+    } catch (error) {
+      this.#storageRecovery = false
+      throw error
     }
   }
 
