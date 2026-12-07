@@ -7,6 +7,19 @@ import { EngineError } from '../core/errors.js'
 export const MAX_EDIT_BYTES = 4 * 1024 * 1024
 export const ignored = new Set(['.git', 'node_modules', 'dist', 'release', '.DS_Store'])
 
+export function protectedWorkspaceEntry(name: string) {
+  const file = name.toLowerCase()
+  return ['.ssh', '.aws', '.gnupg', '.git', '.git-credentials', '.npmrc', '.netrc', 'id_rsa', 'id_ed25519'].includes(file) ||
+    (/^\.env(?:\.|$)/.test(file) && !/\.(?:example|sample|template)$/.test(file)) ||
+    /\.(?:key|p12|pfx|keychain-db)$/.test(file)
+}
+
+function assertWorkspaceEntries(root: string, target: string) {
+  if (path.relative(root, target).split(path.sep).some(protectedWorkspaceEntry)) {
+    throw new EngineError('protected-file', '文件包含凭据或受保护的工作区元数据。', 'The file contains credentials or protected workspace metadata.')
+  }
+}
+
 function boundaryError(target: string) {
   return new EngineError('workspace-boundary', `拒绝访问项目目录以外的路径：${target}`, `Path is outside the project directory: ${target}`)
 }
@@ -32,6 +45,7 @@ export async function resolveTarget(root: string, target: string, allowMissing =
   if (typeof target !== 'string' || !target || target.includes('\0')) throw new Error('A valid workspace path is required.')
   const candidate = path.resolve(root, target)
   if (!inside(root, candidate)) throw boundaryError(target)
+  assertWorkspaceEntries(root, candidate)
   const components = path.relative(root, candidate).split(path.sep).filter(Boolean)
   // Repeat this check on each operation, including rollback, since directories can be replaced.
   if (!samePath(await realpath(root), root)) throw boundaryError(target)
@@ -43,6 +57,7 @@ export async function resolveTarget(root: string, target: string, allowMissing =
       if (info.isSymbolicLink()) {
         const actual = await realpath(current)
         if (!inside(root, actual)) throw boundaryError(target)
+        assertWorkspaceEntries(root, actual)
         // Canonical paths make aliases share a checkpoint and preserve symlinks when files are replaced.
         current = actual
       } else if (index < components.length - 1 && !info.isDirectory()) {

@@ -68,7 +68,7 @@ test('four UI permission modes map to their tool gates', () => {
   assert.equal(permissionFor('plan', 'github_api', 'POST'), 'deny')
   assert.equal(permissionFor('ask', 'github_api', 'GET'), 'allow')
   assert.equal(permissionFor('ask', 'github_api', 'POST'), 'ask')
-  assert.equal(permissionFor('full-access', 'github_api', 'POST'), 'allow')
+  assert.equal(permissionFor('full-access', 'github_api', 'POST'), 'ask')
   for (const command of ['rm -rf /', 'rm -rf /tmp/..', "sudo /bin/rm -fr '/' --no-preserve-root", 'echo ok; rm --recursive /*', 'rm -rf ${IFS}/', '/sbin/mkfs.ext4 /dev/disk2', 'dd if=image of=/dev/rdisk0', 'sudo diskutil eraseDisk APFS test disk0', 'cat image > /dev/disk0']) {
     assert.equal(dangerousCommand(command), true, command)
     assert.equal(permissionFor('full-access', 'run_command', command), 'deny', command)

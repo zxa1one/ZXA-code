@@ -193,6 +193,13 @@ export default function App() {
         case 'open-folder':
           if (typeof payload === 'string' && payload) addProjectDirectory(payload)
           break
+        case 'open-session':
+          if (typeof payload === 'string') {
+            const state = useAppStore.getState()
+            state.closeSettings()
+            void state.openSession(payload)
+          }
+          break
         default:
           break
       }

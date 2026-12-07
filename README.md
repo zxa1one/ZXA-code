@@ -2,6 +2,15 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v5.1.0 · 2026-12-07
+
+- 左上角显示内核实际版本 **Z Engine v2.0**。模型选择器使用 DeepSeek、通义千问、智谱、Kimi、MiniMax、OpenAI、Claude 和 Gemini 的品牌标识。
+- ZXA code 窗口失焦时，任务完成可发送系统通知。点击通知回到对话，可在「设置 → 通用」关闭。
+- 长对话携带近期进度，并按当前提问找回相关的早期决定。重启后可在原对话继续，未确认的操作先核验再执行。
+- 连续的本地只读调用最多四路并行。根据新进展分配请求，重复无进展时提前收尾。默认上限 100 次，最高 500 次，兼容重试计入上限。
+- 提供方 API Key 迁移至系统加密存储。命令与 Hooks 在项目沙箱内运行，扩展调用和 GitHub 写操作保留独立审批。
+- macOS 使用 Seatbelt 沙箱。Windows 缺少可交付的隔离后端，此版本明确禁用模型 Shell、Shell Hooks 和本地 STDIO MCP。参阅 [架构、安全边界、五轮审查和对照测试](docs/z-engine-v2.md)。
+
 ## v4.1.3 · 2026-12-07 01:52
 
 - 正式更名为 **ZXA code**：全面更新应用名称、AppId（`com.zxacode.app`）、窗口标题、菜单栏、界面双语文案、图标元数据与双端安装包产物名（底层 `~/.zcode` 本地数据目录与凭据标识向下兼容，历史记录与配置无缝保留）。曾安装过旧版 `Z code` 的用户安装新版 `ZXA code` 后可直接删除/卸载旧版 `Z code`。
@@ -69,7 +78,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-4.1.3-arm64.dmg`
+- `release/ZXA.code-5.1.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -81,8 +90,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-4.1.3-x64-setup.exe`
-- `release/ZXA.code-4.1.3-arm64-setup.exe`
+- `release/ZXA.code-5.1.0-x64-setup.exe`
+- `release/ZXA.code-5.1.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
@@ -115,7 +124,7 @@ ZXA code 内置简体中文 / English 双语系统：
 
 ## 桌面端验证
 
-1. 启动后确认左上角显示「在线 · Z Engine v1.1」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
+1. 此开发分支启动后，左上角显示「在线 · Z Engine v2.0」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
 2. 添加本地项目目录，选择模型并发送消息。生成期间点击停止按钮，或按 `Esc`、`⌘.`。
 3. 在「需要批准」模式中让模型修改项目内的测试文件。检查审批卡中的 Diff 并允许。回复结束后点击「撤回本轮修改」并确认，然后检查文件内容。
 4. 在「设置 → 数据与引擎」查看今日 Token 用量、日志路径和数据目录。侧边栏删除对话会同时删除会话文件与快照。

@@ -5,6 +5,8 @@ import { endpoint } from '../core/provider.js'
 import type { ProviderConnection } from '../core/provider.js'
 import { EngineError } from '../core/errors.js'
 import { normalizeRequestBudget } from '../core/request-budget.js'
+import { credentialUnavailable } from './credentials.js'
+import type { CredentialVault } from './credentials.js'
 import { missing, readJSON, serialQueue, writeJSON } from './files.js'
 
 interface ModelConfig {
@@ -18,7 +20,8 @@ interface ModelConfig {
 
 interface StoredProvider {
   name?: string
-  apiKey?: string
+  apiKey?: string // v1 legacy input, migrated before use.
+  credential?: { version: 1; ciphertext: string }
   settings: Omit<ProviderConnection, 'apiKey'>
   models?: Record<string, ModelConfig>
 }
@@ -55,7 +58,7 @@ function redact(data: Config): Record<string, unknown> {
         name: provider.name,
         settings: { baseURL: provider.settings?.baseURL, reasoning: provider.settings?.reasoning },
         models: provider.models,
-        hasApiKey: Boolean(provider.apiKey),
+        hasApiKey: Boolean(provider.credential || provider.apiKey),
       },
     ])),
   }
@@ -65,12 +68,44 @@ export class ConfigStore {
   readonly path: string
   readonly #queue = serialQueue()
 
-  constructor(directory: string) {
+  constructor(directory: string, private readonly vault?: CredentialVault) {
     this.path = path.join(directory, 'config.json')
   }
 
   async #read() {
     return await readJSON<Config>(this.path) ?? {}
+  }
+
+  async #seal(id: string, baseURL: string, key: string) {
+    try {
+      if (!this.vault) throw credentialUnavailable()
+      const material = JSON.stringify([id, endpoint(baseURL, 'chat/completions').href, key])
+      const ciphertext = await this.vault.seal(material)
+      if (!ciphertext || await this.vault.open(ciphertext) !== material) throw credentialUnavailable()
+      return { version: 1 as const, ciphertext }
+    } catch {
+      throw credentialUnavailable()
+    }
+  }
+
+  async #encryptLegacy(data: Config) {
+    let changed = false
+    for (const [id, provider] of Object.entries(data.providers ?? {})) {
+      if (!Object.hasOwn(provider, 'apiKey')) continue
+      if (!provider.credential && provider.apiKey?.trim()) {
+        provider.credential = await this.#seal(id, provider.settings.baseURL, provider.apiKey.trim())
+      }
+      delete provider.apiKey
+      changed = true
+    }
+    return changed
+  }
+
+  migrateCredentials() {
+    return this.#queue(async () => {
+      const data = await this.#read()
+      if (await this.#encryptLegacy(data)) await writeJSON(this.path, data)
+    })
   }
 
   async legacyMcp() {
@@ -119,17 +154,22 @@ export class ConfigStore {
           if (typeof settings.baseURL !== 'string') throw new Error('Provider Base URL is required.')
           const target = endpoint(settings.baseURL, 'chat/completions')
           const same = old?.settings?.baseURL && endpoint(old.settings.baseURL, 'chat/completions').href === target.href
-          const apiKey = typeof value.apiKey === 'string' ? value.apiKey.trim() : same ? old.apiKey : undefined
+          const key = typeof value.apiKey === 'string' ? value.apiKey.trim() : undefined
+          const credential = key !== undefined
+            ? key ? await this.#seal(id, settings.baseURL, key) : undefined
+            : same ? old.credential : undefined
           if (value.models !== undefined && !object(value.models)) throw new Error('Invalid model configuration.')
           data.providers[id] = {
             name: typeof value.name === 'string' ? value.name.trim() : old?.name ?? id,
             settings: { baseURL: settings.baseURL.trim(), reasoning: settings.reasoning },
             models: (value.models as StoredProvider['models']) ?? old?.models,
-            apiKey,
+            credential,
+            ...(key === undefined && same && old.apiKey ? { apiKey: old.apiKey } : {}),
           }
         }
       }
       if (object(patch.preferences)) data.preferences = { ...data.preferences, ...patch.preferences }
+      await this.#encryptLegacy(data)
       await writeJSON(this.path, data)
       return { path: this.path, data: redact(data) }
     })
@@ -150,15 +190,32 @@ export class ConfigStore {
       if (enabled) disabled.delete(id)
       else disabled.add(id)
       data.skills = { ...settings, disabled: [...disabled] }
+      await this.#encryptLegacy(data)
       await writeJSON(this.path, data)
     })
   }
 
   async connection(providerId: string): Promise<ProviderConnection | undefined> {
-    const { providers } = await this.#read()
-    const provider = providers && Object.hasOwn(providers, providerId) ? providers[providerId] : undefined
+    const readProvider = async () => {
+      const { providers } = await this.#read()
+      return providers && Object.hasOwn(providers, providerId) ? providers[providerId] : undefined
+    }
+    let provider = await readProvider()
+    if (provider && Object.hasOwn(provider, 'apiKey')) {
+      await this.migrateCredentials()
+      provider = await readProvider()
+    }
     if (!provider?.settings?.baseURL) return undefined
-    return { ...provider.settings, apiKey: provider.apiKey }
+    if (!provider.credential) return { ...provider.settings }
+    try {
+      if (provider.credential.version !== 1 || !this.vault) throw credentialUnavailable()
+      const [id, target, key] = JSON.parse(await this.vault.open(provider.credential.ciphertext))
+      if (id !== providerId || target !== endpoint(provider.settings.baseURL, 'chat/completions').href ||
+          typeof key !== 'string' || !key) throw credentialUnavailable()
+      return { ...provider.settings, apiKey: key }
+    } catch {
+      throw credentialUnavailable()
+    }
   }
 
   async catalog() {

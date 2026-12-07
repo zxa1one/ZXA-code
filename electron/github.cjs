@@ -463,24 +463,18 @@ function createGitHub({
     if (!raw || /[\r\n\0]/.test(raw) || /^https?:\/\//i.test(raw) || raw.startsWith('//')) {
       throw new Error('GitHub API path must be a relative route such as "actions/runs" or "/repos/owner/repo/releases".')
     }
-    let resolved = raw
-    if (!resolved.startsWith('/')) {
-      const repo = await getRepository(directory)
-      resolved = `/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.repo)}/${resolved.replace(/^\/+/, '')}`
-    }
+    const repo = await getRepository(directory)
+    const prefix = '/repos/' + encodeURIComponent(repo.owner) + '/' + encodeURIComponent(repo.repo)
+    const resolved = raw.startsWith('/') ? raw : prefix + '/' + raw
+    if (/[\\#]/.test(resolved) || /%(?:2e|2f|5c|25)/i.test(resolved.split('?')[0])) throw new Error('Invalid GitHub repository route.')
     const base = new URL(apiUrl)
     const target = new URL(resolved, base)
-    if (target.origin !== base.origin) {
-      throw new Error('GitHub API path must stay within the configured GitHub API host.')
+    const location = target.pathname.toLowerCase()
+    if (target.origin !== base.origin || (location !== prefix.toLowerCase() && !location.startsWith(prefix.toLowerCase() + '/'))) {
+      throw new Error('GitHub tools can access only the active project repository.')
     }
 
-    let token
-    let patError
-    try {
-      token = await keychain.read()
-    } catch (error) {
-      patError = error
-    }
+    const token = await keychain.read()
 
     const redact = (value) => (token ? String(value).replaceAll(token, '[redacted]') : String(value))
       .replace(/Bearer\s+[^\s"',]+/gi, 'Bearer [redacted]')
@@ -493,6 +487,7 @@ function createGitHub({
         response = await request(target, {
           method: verb,
           signal: combined,
+          redirect: 'error',
           headers: {
             Accept: 'application/vnd.github+json',
             Authorization: `Bearer ${token}`,
@@ -509,16 +504,13 @@ function createGitHub({
       const text = await response.text().catch(() => '')
       const clean = redact(text)
       if (!response.ok) {
-        if (response.status === 401) {
-          patError = new GitHubError('invalid-token')
-        } else {
-          let detail = clean
-          try {
-            const parsed = JSON.parse(clean)
-            if (parsed?.message) detail = parsed.message
-          } catch { /* Keep raw text. */ }
-          throw new Error(`GitHub API ${verb} ${resolved} failed (HTTP ${response.status}): ${detail.slice(0, 600)}`)
-        }
+        if (response.status === 401) throw new GitHubError('invalid-token')
+        let detail = clean
+        try {
+          const parsed = JSON.parse(clean)
+          if (parsed?.message) detail = parsed.message
+        } catch { /* Keep raw text. */ }
+        throw new Error(`GitHub API ${verb} ${resolved} failed (HTTP ${response.status}): ${detail.slice(0, 600)}`)
       } else {
         let formatted = clean
         try { formatted = clean ? JSON.stringify(JSON.parse(clean), null, 2) : '(empty response)' } catch { /* Keep text. */ }
@@ -540,7 +532,6 @@ function createGitHub({
       return { status: 200, route: resolved, output: formatted }
     } catch (error) {
       if (signal?.aborted) throw error
-      if (patError && cliError(error).code === 'not-connected') throw patError
       const detail = redact(error?.stderr || error?.message || 'GitHub API request failed.')
       throw new Error(`GitHub API ${verb} ${resolved} failed: ${detail.slice(0, 600)}`)
     }

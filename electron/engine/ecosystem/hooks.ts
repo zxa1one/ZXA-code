@@ -197,7 +197,7 @@ export class Hooks {
       config = await this.#read()
     } catch (error) {
       await this.#record({ ...logBase, time: new Date().toISOString(), hookId: 'config', status: 'failed', exitCode: null, stderr: message(error) })
-      return { ran: false }
+      return event === 'pre_command' ? { ran: false, blocked: 'The pre-command policy could not be read. Execution was blocked.' } : { ran: false }
     }
     if (!config.enabled) return { ran: false }
     let ran = false
@@ -212,6 +212,7 @@ export class Hooks {
         const result = await runCommand(hook.command, context.root, context.signal, (stream, text) => {
           if (stream === 'stderr') stderr.append(text)
         }, hook.timeoutMs ?? DEFAULT_TIMEOUT, {
+          protectedPath: path.dirname(this.path),
           env: {
             ZCODE_PROJECT_DIR: context.root,
             ZCODE_FILE_PATH: context.file ?? '',

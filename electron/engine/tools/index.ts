@@ -51,12 +51,12 @@ const schemas: Record<ToolName, ToolSchema['function']> = {
   },
   github_api: {
     name: 'github_api',
-    description: 'Call the GitHub REST API using the user’s authorized GitHub account in ZXA code (Keychain PAT or gh CLI). Pass a repo-relative path like "actions/runs?per_page=5", "releases", or "pulls", or an absolute API path like "/repos/owner/repo/releases". Use GET for read-only inspection; POST/PATCH/DELETE require write permission.',
+    description: 'Call the GitHub REST API for the selected project repository using its authorized GitHub account in ZXA code. GET is read-only. POST, PATCH, and DELETE always require user approval.',
     parameters: {
       type: 'object',
       properties: {
         method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'DELETE'] },
-        path: { type: 'string', description: 'Repo-relative route (e.g. "actions/runs") or absolute GitHub API route (e.g. "/user").' },
+        path: { type: 'string', description: 'Repository route such as "actions/runs", or the same repository’s absolute API route.' },
         body: { type: 'object', description: 'Optional JSON request body for POST/PATCH/DELETE.' },
       },
       required: ['path'],
@@ -238,6 +238,7 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       try {
         return await runCommand(command, root, signal, context.onOutput, timeoutMs, {
           capture,
+          protectedPath: context.engineDirectory,
           onComplete: (result) => { completion = result },
         })
       } finally {

@@ -2,7 +2,7 @@ import { opendir } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { headTail, OutputBuffer } from '../core/context.js'
-import { decodeText, ignored, readState, resolveTarget } from './workspace.js'
+import { decodeText, ignored, protectedWorkspaceEntry, readState, resolveTarget } from './workspace.js'
 
 const FILE_SCAN_LIMIT = 2 * 1024 * 1024
 
@@ -15,7 +15,7 @@ export async function listDir(root: string, relative: string, depth: number, sig
     const entries = []
     for await (const entry of await opendir(current)) {
       signal.throwIfAborted()
-      if (!ignored.has(entry.name)) entries.push(entry)
+      if (!ignored.has(entry.name) && !protectedWorkspaceEntry(entry.name)) entries.push(entry)
       if (entries.length >= 400) break
     }
     entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name))
@@ -62,7 +62,7 @@ async function search({ root, directory, query, regex, limit }: SearchInput) {
   while (cursor < files.length && scanned < 5000 && bytesRead < budget && results.length < limit) {
     const current = files[cursor++]
     for await (const entry of await opendir(current)) {
-      if (ignored.has(entry.name) || entry.isSymbolicLink()) continue
+      if (ignored.has(entry.name) || protectedWorkspaceEntry(entry.name) || entry.isSymbolicLink()) continue
       const candidate = path.join(current, entry.name)
       if (entry.isDirectory() && files.length < 5000) files.push(candidate)
       if (!entry.isFile()) continue

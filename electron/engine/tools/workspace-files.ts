@@ -2,7 +2,7 @@ import { opendir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { headTail } from '../core/context.js'
 import { EngineError } from '../core/errors.js'
-import { decodeText, ignored, readState, resolveTarget, workspaceRoot } from './workspace.js'
+import { decodeText, ignored, protectedWorkspaceEntry, readState, resolveTarget, workspaceRoot } from './workspace.js'
 
 const INDEX_TTL = 3000
 const MAX_INDEX_ENTRIES = 30_000
@@ -18,7 +18,7 @@ async function indexWorkspace(root: string) {
       const directory = await resolveTarget(root, relative)
       for await (const entry of await opendir(directory)) {
         if (visited++ >= MAX_INDEX_ENTRIES) break
-        if (ignored.has(entry.name) || entry.name === 'dist-electron') continue
+        if (ignored.has(entry.name) || protectedWorkspaceEntry(entry.name) || entry.name === 'dist-electron') continue
         const target = path.join(relative, entry.name)
         if (entry.isFile()) entries.push(target)
         else if (entry.isDirectory()) folders.push(target)

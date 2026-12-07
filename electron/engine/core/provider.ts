@@ -46,6 +46,7 @@ interface CompletionInput {
   onDelta?: (type: 'reasoning' | 'text', delta: string) => void
   onToolDelta?: () => void
   onUsage?: (usage: ProviderUsage) => void
+  onRequest?: () => void
   fetcher?: typeof fetch
   idleTimeoutMs?: number
   maxTokens?: number
@@ -61,6 +62,12 @@ export function endpoint(base: string, route: 'models' | 'chat/completions'): UR
     return url
   } catch {
     throw new EngineError('base-url', '请输入有效的 HTTP 或 HTTPS Base URL。', 'Enter a valid HTTP or HTTPS Base URL.')
+  }
+}
+
+function assertCredentialTransport(connection: ProviderConnection, url: URL) {
+  if (connection.apiKey && url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new EngineError('provider-tls', '提供方凭据只会发送到 HTTPS 或本机回环端点。', 'Provider credentials require HTTPS or a loopback endpoint.')
   }
 }
 
@@ -212,6 +219,7 @@ function reasoningOptions(input: CompletionInput, url: URL): [string, unknown] |
 export async function complete(input: CompletionInput) {
   const { connection, signal } = input
   const url = endpoint(connection.baseURL, 'chat/completions')
+  assertCredentialTransport(connection, url)
   const fetcher = input.fetcher ?? fetch
   const reasoning = reasoningOptions(input, url)
   const controller = new AbortController()
@@ -285,6 +293,7 @@ export async function complete(input: CompletionInput) {
     let tokenParameter = 'max_tokens'
     let response: Response
     while (true) {
+      input.onRequest?.()
       response = await fetcher(url, {
         method: 'POST',
         redirect: 'error',
@@ -362,6 +371,7 @@ export async function complete(input: CompletionInput) {
 
 export async function modelsFor(connection: ProviderConnection, fetcher = fetch) {
   const url = endpoint(connection.baseURL, 'models')
+  assertCredentialTransport(connection, url)
   const signal = AbortSignal.timeout(15_000)
   try {
     const response = await fetcher(url, {

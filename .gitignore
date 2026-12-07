@@ -54,7 +54,9 @@ engine-auth.json
 .zcode/checkpoints/
 .zcode/command-logs/
 .zcode/token-usage.jsonl
+.zcode/token-usage-*.jsonl
 .zcode/token-summary.json
+.zcode/github-token.bin
 .zcode/hook-events.jsonl
 
 # ── Local-only overrides and temp configuration ─────────────────────────────

@@ -1,4 +1,4 @@
-import { Clock3, Code2, Languages, MessageSquare, PanelLeft } from 'lucide-react'
+import { Bell, Clock3, Code2, Languages, MessageSquare, PanelLeft } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
 import { isMacPlatform } from '../../lib/platform'
 import { useAppStore } from '../../store/useAppStore'
@@ -109,6 +109,15 @@ export function GeneralSettingsPage() {
             />
           </div>
         </SettingsCard>
+
+        {window.zcode && (
+          <SettingsCard icon={Bell} title={t('settings.notifications.title')} description={t('settings.notifications.description')}>
+            <SettingsRow title={t('settings.notifications.completion')}>
+              <Switch label={t('settings.notifications.completion')} checked={preferences.completionNotifications}
+                onChange={(completionNotifications) => updatePreferences({ completionNotifications })} />
+            </SettingsRow>
+          </SettingsCard>
+        )}
 
         <SettingsCard
           icon={Code2}

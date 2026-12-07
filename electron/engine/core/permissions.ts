@@ -57,7 +57,7 @@ export function permissionFor(mode: PermissionMode, tool: ToolName, command = ''
     const readOnly = !command || command.toUpperCase() === 'GET'
     if (readOnly) return 'allow'
     if (mode === 'plan') return 'deny'
-    return mode === 'full-access' ? 'allow' : 'ask'
+    return 'ask'
   }
   if (!(mutationTools as readonly string[]).includes(tool) || (tool === 'run_command' && dangerousCommand(command))) return 'deny'
   if (mode === 'plan') return 'deny'

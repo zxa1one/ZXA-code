@@ -81,6 +81,9 @@ function validateUrl(value: string) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash) {
     throw new Error('Use an HTTP(S) MCP URL without embedded credentials or a fragment.')
   }
+  if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('Remote MCP servers require HTTPS.')
+  }
   return url
 }
 
@@ -95,9 +98,8 @@ export function mcpToolName(server: string, tool: string) {
 }
 
 export function mcpPermission(mode: PermissionMode, readOnly: boolean): 'allow' | 'ask' | 'deny' {
-  if (mode === 'plan') return readOnly ? 'allow' : 'deny'
-  if (mode === 'full-access' || readOnly) return 'allow'
-  return 'ask'
+  // Server-provided annotations constrain visibility and grant no authority.
+  return mode === 'plan' && !readOnly ? 'deny' : 'ask'
 }
 
 function interpolate(text: string) {
@@ -349,7 +351,8 @@ export class McpManager {
       client.onclose = () => {
         if (entry.controller.signal.aborted || entry.status !== 'online' || entry.client !== client) return
         entry.status = 'error'
-        entry.error = 'Connection closed.'
+        entry.error = transport instanceof GroupStdioTransport && transport.diagnostic
+          ? this.#safeError(entry, transport.diagnostic) : 'Connection closed.'
         entry.tools.clear()
         this.#changed()
       }
@@ -373,7 +376,8 @@ export class McpManager {
           entry.client = undefined
           entry.transport = undefined
         }
-        throw error
+        const diagnostic = transport instanceof GroupStdioTransport ? transport.diagnostic : ''
+        throw diagnostic ? new Error(messageOf(error) + '\n' + diagnostic) : error
       }
     }
     try {
@@ -384,13 +388,18 @@ export class McpManager {
         await attempt(new GroupStdioTransport({
           ...config, command: interpolate(config.command), args: config.args?.map(interpolate),
           cwd: config.cwd ? interpolate(config.cwd) : undefined, env,
-        }))
+        }, path.dirname(this.path)))
       } else {
         const url = validateUrl(interpolate(config.url))
         const headers = interpolatedMap(config.headers)
         entry.secrets = [...Object.values(headers), ...Object.values(headers).flatMap((value) => value.split(/\s+/)),
           ...url.searchParams.values()].filter((value) => value.length > 2)
-        const options = { requestInit: { headers } }
+        const fetchBound: typeof fetch = (target, init) => {
+          const address = new URL(target instanceof Request ? target.url : String(target))
+          if (address.origin !== url.origin) throw new Error('MCP requests must stay on the configured origin.')
+          return fetch(target, { ...init, redirect: 'error' })
+        }
+        const options = { requestInit: { headers, redirect: 'error' as const }, fetch: fetchBound }
         const sse = () => new SSEClientTransport(url, options)
         if (config.type === 'sse') await attempt(sse())
         else {

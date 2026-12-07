@@ -53,6 +53,7 @@ export interface GeneralPreferences {
   sidebarRows: SidebarRows
   showPullRequests: boolean
   showInMenuBar: boolean
+  completionNotifications: boolean
   confirmFileChanges: boolean
   confirmCommands: boolean
   confirmDestructiveActions: boolean

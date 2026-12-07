@@ -6,19 +6,23 @@ const {
   app,
   BrowserWindow,
   Menu,
+  Notification,
   Tray,
   dialog,
   ipcMain,
   nativeImage,
   nativeTheme,
+  safeStorage,
   session,
   shell,
 } = require('electron')
 
+const { electronCredentialVault, keychainCredentialVault } = require('../dist-electron/storage/credentials.js')
 const { ZEngine } = require('../dist-electron/index.js')
 const { registerEngineIpc } = require('./engine-ipc.cjs')
+const { createCompletionNotifier } = require('./completion-notifications.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
-const { createGitHub, createCredentialStore } = require('./github.cjs')
+const { createGitHub, createKeychain, createCredentialStore } = require('./github.cjs')
 
 const APP_NAME = 'ZXA code'
 const APP_ID = 'com.zxacode.app'
@@ -97,6 +101,29 @@ function sendToRenderer(channel, payload) {
 
 function sendMenuAction(action, payload) {
   sendToRenderer('zcode:menu-action', { action, payload })
+}
+
+const notifyCompletion = createCompletionNotifier({
+  Notification,
+  isWindowFocused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+  openSession: (id) => {
+    const needsWindow = !mainWindow || mainWindow.isDestroyed()
+    const window = createWindow()
+    if (needsWindow || window.webContents.isLoadingMainFrame()) {
+      window.once('ready-to-show', () => sendMenuAction('open-session', id))
+    } else {
+      sendMenuAction('open-session', id)
+    }
+    showMainWindow()
+  },
+})
+
+function handleEngineEvent(event) {
+  sendToRenderer('zengine:event', event)
+  if (event.type !== 'turn-finish' || isQuitting || mainWindow?.isFocused()) return
+  void engine.config.read().then(({ data }) => {
+    if (!isQuitting) notifyCompletion(event, data.preferences)
+  }).catch((error) => console.warn('[zcode] Completion notification:', error.message))
 }
 
 function createWindow() {
@@ -607,7 +634,11 @@ if (!gotSingleInstanceLock) {
       keychain: createCredentialStore({ directory: path.join(dataHome, '.zcode') }),
       open: (url) => shell.openExternal(url),
     })
-    engine = new ZEngine(path.join(dataHome, '.zcode'), (event) => sendToRenderer('zengine:event', event), { github })
+    const credentialVault = isMac
+      ? keychainCredentialVault(createKeychain({ service: 'com.zxacode.app.provider-credentials',
+        file: smokeHome && path.join(smokeHome, 'github-smoke.keychain') }))
+      : electronCredentialVault(safeStorage)
+    engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, { github, credentialVault })
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
 
     installPackagedContentSecurityPolicy()

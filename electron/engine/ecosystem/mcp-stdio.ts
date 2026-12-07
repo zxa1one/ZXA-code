@@ -4,7 +4,9 @@ import { ReadBuffer, serializeMessage } from '@modelcontextprotocol/sdk/shared/s
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js'
 import type { McpServerConfig } from './types.js'
-import { executableEnvironment, signalProcessGroup } from './process.js'
+import path from 'node:path'
+import { prepareSandbox } from '../safety/process-sandbox.js'
+import { signalProcessGroup } from './process.js'
 
 type StdioConfig = Extract<McpServerConfig, { type: 'stdio' }>
 
@@ -19,16 +21,27 @@ export class GroupStdioTransport implements Transport {
   #child?: ChildProcessWithoutNullStreams
   #finished?: Promise<void>
   #closing?: Promise<void>
+  #diagnostic = ''
 
-  constructor(config: StdioConfig) {
+  get diagnostic() { return this.#diagnostic.trim() }
+
+  constructor(config: StdioConfig, private readonly protectedPath: string) {
     this.#config = config
   }
 
   async start() {
     if (this.#child || this.#closing) throw new Error('MCP stdio transport is already used.')
-    const child = spawn(this.#config.command, this.#config.args ?? [], {
-      cwd: this.#config.cwd,
-      env: executableEnvironment(this.#config.env),
+    const args = this.#config.args ?? []
+    const sandbox = await prepareSandbox({ command: this.#config.command, args, cwd: this.#config.cwd,
+      env: this.#config.env, protectedPath: this.protectedPath,
+      readableFiles: [this.#config.command, ...args].filter((item) => path.isAbsolute(item)) })
+    if (this.#closing) {
+      await sandbox.cleanup()
+      throw new Error('MCP stdio transport closed before launch.')
+    }
+    const child = spawn(sandbox.executable, sandbox.args, {
+      cwd: sandbox.cwd,
+      env: sandbox.env,
       detached: process.platform !== 'win32',
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -37,13 +50,16 @@ export class GroupStdioTransport implements Transport {
     this.#finished = new Promise((resolve) => {
       child.once('exit', () => signalProcessGroup(child, 'SIGKILL'))
       child.once('close', () => {
+        void sandbox.cleanup().catch(() => {})
         this.#child = undefined
         this.#buffer.clear()
         this.onclose?.()
         resolve()
       })
     })
-    child.stderr.resume()
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+      this.#diagnostic = (this.#diagnostic + chunk).slice(-1200)
+    })
     child.stdin.on('error', (error) => this.onerror?.(error))
     child.stdout.on('data', (chunk: Buffer) => {
       try {

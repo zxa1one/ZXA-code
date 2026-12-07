@@ -3,95 +3,102 @@ import type { Writable } from 'node:stream'
 import type { CommandCompletion } from '../contracts.js'
 import { OutputBuffer } from '../core/context.js'
 import { aborted } from '../core/errors.js'
-import { executableEnvironment, signalProcessGroup } from '../ecosystem/process.js'
+import { prepareSandbox } from '../safety/process-sandbox.js'
+import { signalProcessGroup } from '../ecosystem/process.js'
 
-export function runCommand(
+export async function runCommand(
   command: string,
   cwd: string,
   signal: AbortSignal,
   onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void,
   timeoutMs = 60_000,
-  options?: { capture?: Writable; env?: NodeJS.ProcessEnv; onComplete: (result: CommandCompletion) => void },
+  options?: { capture?: Writable; env?: NodeJS.ProcessEnv; protectedPath?: string; onComplete: (result: CommandCompletion) => void },
 ) {
   signal.throwIfAborted()
-  return new Promise<{ output: string; error?: string }>((resolve, reject) => {
-    const started = performance.now()
-    const child = spawn(command, {
-      cwd,
-      detached: true,
-      shell: process.platform === 'win32' ? process.env.ComSpec || 'cmd.exe' : '/bin/sh',
-      windowsHide: true,
-      env: executableEnvironment(options?.env),
-      stdio: ['ignore', 'pipe', 'pipe'],
-    })
-    const output = new OutputBuffer()
-    let timedOut = false
-    let stopped = false
-    let pending: Array<{ stream: 'stdout' | 'stderr'; chunk: string }> = []
-    let flushTimer: ReturnType<typeof setTimeout> | undefined
-    let pendingLength = 0
-    let completed = false
-    const capture = options?.capture
-    const resume = () => { child.stdout.resume(); child.stderr.resume() }
-    capture?.on('error', resume)
-    function flush() {
-      clearTimeout(flushTimer)
-      flushTimer = undefined
-      for (const { stream, chunk } of pending) onOutput(stream, chunk)
-      pending = []
-      pendingLength = 0
-    }
-    const killGroup = () => signalProcessGroup(child, 'SIGKILL')
-    const timer = setTimeout(() => { timedOut = true; killGroup() }, timeoutMs)
-    const stop = () => { stopped = true; killGroup() }
-    signal.addEventListener('abort', stop, { once: true })
-    function cleanup() {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', stop)
-      capture?.off('drain', resume)
-      capture?.off('error', resume)
-      flush()
-    }
-    for (const stream of ['stdout', 'stderr'] as const) {
-      child[stream].setEncoding('utf8').on('data', (chunk: string) => {
-        output.append(chunk)
-        if (capture && !capture.destroyed && !capture.write(chunk)) {
-          child.stdout.pause()
-          child.stderr.pause()
-          capture.once('drain', resume)
-        }
-        const live = chunk.slice(-8000)
-        while (pendingLength + live.length > 16_000 && pending.length) {
-          pendingLength -= pending.shift()!.chunk.length
-        }
-        pendingLength += live.length
-        const last = pending.at(-1)
-        if (last?.stream === stream) last.chunk += live
-        else pending.push({ stream, chunk: live })
-        flushTimer ??= setTimeout(flush, 32)
+  const sandbox = await prepareSandbox({ command: '/bin/sh', args: ['-c', command], cwd, writable: true,
+    protectedPath: options?.protectedPath, env: options?.env })
+  try {
+    signal.throwIfAborted()
+    return await new Promise<{ output: string; error?: string }>((resolve, reject) => {
+      const started = performance.now()
+      const child = spawn(sandbox.executable, sandbox.args, {
+        cwd: sandbox.cwd,
+        detached: true,
+        windowsHide: true,
+        env: sandbox.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
       })
-    }
-    child.once('error', (error) => {
-      completed = true
-      cleanup()
-      options?.onComplete({ durationMs: Math.round(performance.now() - started), exitCode: null, outcome: stopped ? 'stopped' : 'failed' })
-      reject(error)
-    })
-    child.once('exit', killGroup)
-    child.once('close', (code, exitSignal) => {
-      if (completed) return
-      cleanup()
-      options?.onComplete({
-        durationMs: Math.round(performance.now() - started),
-        exitCode: code,
-        outcome: stopped ? 'stopped' : timedOut ? 'timed-out' : code === 0 ? 'passed' : 'failed',
+      const output = new OutputBuffer()
+      let timedOut = false
+      let stopped = false
+      let pending: Array<{ stream: 'stdout' | 'stderr'; chunk: string }> = []
+      let flushTimer: ReturnType<typeof setTimeout> | undefined
+      let pendingLength = 0
+      let completed = false
+      const capture = options?.capture
+      const resume = () => { child.stdout.resume(); child.stderr.resume() }
+      capture?.on('error', resume)
+      function flush() {
+        clearTimeout(flushTimer)
+        flushTimer = undefined
+        for (const { stream, chunk } of pending) onOutput(stream, chunk)
+        pending = []
+        pendingLength = 0
+      }
+      const killGroup = () => signalProcessGroup(child, 'SIGKILL')
+      const timer = setTimeout(() => { timedOut = true; killGroup() }, timeoutMs)
+      const stop = () => { stopped = true; killGroup() }
+      signal.addEventListener('abort', stop, { once: true })
+      function cleanup() {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', stop)
+        capture?.off('drain', resume)
+        capture?.off('error', resume)
+        flush()
+      }
+      for (const stream of ['stdout', 'stderr'] as const) {
+        child[stream].setEncoding('utf8').on('data', (chunk: string) => {
+          output.append(chunk)
+          if (capture && !capture.destroyed && !capture.write(chunk)) {
+            child.stdout.pause()
+            child.stderr.pause()
+            capture.once('drain', resume)
+          }
+          const live = chunk.slice(-8000)
+          while (pendingLength + live.length > 16_000 && pending.length) {
+            pendingLength -= pending.shift()!.chunk.length
+          }
+          pendingLength += live.length
+          const last = pending.at(-1)
+          if (last?.stream === stream) last.chunk += live
+          else pending.push({ stream, chunk: live })
+          flushTimer ??= setTimeout(flush, 32)
+        })
+      }
+      child.once('error', (error) => {
+        completed = true
+        cleanup()
+        options?.onComplete({ durationMs: Math.round(performance.now() - started), exitCode: null, outcome: stopped ? 'stopped' : 'failed' })
+        reject(error)
       })
-      if (stopped) { reject(aborted()); return }
-      resolve({
-        output: output.text() || '(no output)',
-        error: timedOut ? `Command timed out after ${timeoutMs / 1000} seconds.`
-          : code === 0 ? undefined : `Command exited with ${exitSignal ?? code}.`,
+      child.once('exit', killGroup)
+      child.once('close', (code, exitSignal) => {
+        if (completed) return
+        cleanup()
+        options?.onComplete({
+          durationMs: Math.round(performance.now() - started),
+          exitCode: code,
+          outcome: stopped ? 'stopped' : timedOut ? 'timed-out' : code === 0 ? 'passed' : 'failed',
+        })
+        if (stopped) { reject(aborted()); return }
+        resolve({
+          output: output.text() || '(no output)',
+          error: timedOut ? `Command timed out after ${timeoutMs / 1000} seconds.`
+            : code === 0 ? undefined : `Command exited with ${exitSignal ?? code}.`,
+        })
       })
     })
-  })
+  } finally {
+    await sandbox.cleanup()
+  }
 }

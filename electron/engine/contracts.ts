@@ -148,6 +148,8 @@ export interface TurnMetrics {
   durationMs: number
   usage?: TokenCounts
   usageComplete: boolean
+  requests?: { rounds: number; http: number; limit: number; usageReports: number; modelMs: number; toolsMs: number }
+  history?: { included: number; total: number }
   context?: { providerId: string; modelId: string; inputTokens: number; outputTokens: number }
 }
 
@@ -247,7 +249,7 @@ export interface EngineBridge {
     openFile: () => Promise<string>
   }
   data: {
-    info: () => Promise<{ directory: string; usagePath: string; summary: TokenSummary; maxRounds: number }>
+    info: () => Promise<{ directory: string; usagePath: string; summary: TokenSummary; maxRounds: number; sandbox: 'seatbelt' | 'bubblewrap' | 'unavailable' }>
     openFolder: () => Promise<string>
   }
 }

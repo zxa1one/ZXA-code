@@ -288,8 +288,8 @@ export function Sidebar() {
                     )}
                   />
                   <span className="truncate">
-                    {engineStatus === 'online'
-                      ? t('sidebar.zEngineOnline', { version: engineVersion ?? '1.0' })
+                    {engineStatus === 'online' && engineVersion
+                      ? t('sidebar.zEngineOnline', { version: engineVersion })
                       : engineStatus === 'checking'
                         ? t('sidebar.engineShortChecking')
                         : t('sidebar.engineShortOffline')}
