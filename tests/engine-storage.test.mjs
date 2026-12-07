@@ -328,7 +328,9 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
     name: 'Test endpoint', settings: { baseURL: baseUrl }, apiKey: 'test-key', models: { mock: {} },
   } } })
   assert.doesNotMatch(JSON.stringify(saved), /test-key/)
-  assert.equal((await stat(path.join(data, 'config.json'))).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(path.join(data, 'config.json'))).mode & 0o777, 0o600)
+  }
   assert.equal((await engine.probe({ providerId: 'local', mode: 'models', baseUrl, language: 'en' })).ok, true)
   const session = await engine.createSession({ projectId: 'project', directory: project, title: 'Test session' })
   const { id } = session

@@ -112,7 +112,9 @@ test('checkpoint captures the first version, restores existing files and deletes
   await checkpoints.revert('session', 'turn', root)
   await checkpoints.revert('session', 'turn', root)
   assert.equal(await readFile(existing, 'utf8'), 'first')
-  assert.equal((await stat(existing)).mode & 0o777, 0o775)
+  if (process.platform !== 'win32') {
+    assert.equal((await stat(existing)).mode & 0o777, 0o775)
+  }
   await assert.rejects(stat(fresh), { code: 'ENOENT' })
   await assert.rejects(stat(path.join(root, 'new')), { code: 'ENOENT' })
   assert.equal(await checkpoints.status('session', 'turn'), 'reverted')

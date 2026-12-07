@@ -1,4 +1,4 @@
-import { constants } from 'node:fs'
+import { constants, fstatSync } from 'node:fs'
 import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { missing } from '../storage/files.js'
@@ -109,11 +109,22 @@ export interface FileState {
 }
 
 export async function linuxWorkspaceDescriptor(root: string, file: string, fd: number) {
-  const descriptor = `/proc/self/fd/${fd}`
-  const actual = await realpath(descriptor)
+  if (process.platform === 'linux') {
+    const descriptor = `/proc/self/fd/${fd}`
+    const actual = await realpath(descriptor)
+    if (actual !== file || !inside(root, actual)) throw boundaryError(path.relative(root, file))
+    assertWorkspaceEntries(root, actual)
+    return descriptor
+  }
+  const actual = await realpath(file)
   if (actual !== file || !inside(root, actual)) throw boundaryError(path.relative(root, file))
   assertWorkspaceEntries(root, actual)
-  return descriptor
+  const fdStat = fstatSync(fd)
+  const pathStat = await stat(actual)
+  if (fdStat.dev !== pathStat.dev || fdStat.ino !== pathStat.ino) {
+    throw boundaryError(path.relative(root, file))
+  }
+  return actual
 }
 
 export async function readState(file: string, maxBytes = MAX_EDIT_BYTES, linuxRoot?: string): Promise<FileState | null> {

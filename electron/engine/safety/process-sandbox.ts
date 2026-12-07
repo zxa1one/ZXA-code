@@ -1,10 +1,61 @@
+import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
-import { access, mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { access, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { EngineError } from '../core/errors.js'
 import { executableEnvironment } from '../ecosystem/process.js'
 import { inside } from '../tools/workspace.js'
+
+const execFileAsync = promisify(execFile)
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url))
+
+async function resolveTrustedWindowsLauncher(): Promise<{ executable: string } | { reason: string }> {
+  const arch = process.arch === 'arm64' ? 'arm64' : process.arch === 'x64' ? 'x64' : ''
+  if (!arch) return { reason: `Unsupported Windows architecture: ${process.arch}` }
+  // Never trust environment variables for sandbox launcher discovery.
+  const candidates: string[] = []
+  const resourcesPath = (process as NodeJS.Process & { resourcesPath?: string }).resourcesPath
+  if (resourcesPath) {
+    candidates.push(path.join(resourcesPath, 'windows-sandbox', arch, 'zxa-win-sandbox.exe'))
+  }
+  candidates.push(path.resolve(MODULE_DIR, '..', '..', '..', 'native', 'windows-sandbox', 'bin', arch, 'zxa-win-sandbox.exe'))
+
+  for (const candidate of candidates) {
+    const ok = await access(candidate, constants.X_OK).then(() => true, () => false)
+    if (!ok) continue
+    const hashFile = path.join(path.dirname(candidate), 'zxa-win-sandbox.sha256')
+    const expectedHash = await readFile(hashFile, 'utf8').then((s) => s.trim().split(/\s+/)[0]?.toLowerCase() ?? '', () => '')
+    if (!/^[a-f0-9]{64}$/.test(expectedHash)) {
+      return { reason: 'Windows AppContainer launcher is missing a valid SHA-256 integrity manifest.' }
+    }
+    const actualHash = createHash('sha256').update(await readFile(candidate)).digest('hex')
+    if (actualHash !== expectedHash) {
+      return { reason: 'Windows AppContainer launcher failed SHA-256 integrity verification.' }
+    }
+    try {
+      const { stdout } = await execFileAsync(candidate, ['--probe'], { timeout: 5000, windowsHide: true })
+      const probe = JSON.parse(stdout) as Record<string, unknown>
+      if (
+        probe.protocol !== 1 ||
+        probe.appContainerToken !== true ||
+        probe.capabilityCount !== 0 ||
+        probe.jobAssigned !== true ||
+        probe.aclIsolated !== true ||
+        probe.architecture !== arch
+      ) {
+        return { reason: 'Windows AppContainer launcher self-probe returned invalid isolation state.' }
+      }
+      return { executable: candidate }
+    } catch {
+      return { reason: 'Windows AppContainer launcher self-probe failed.' }
+    }
+  }
+  return { reason: 'A verified Windows AppContainer launcher is unavailable; sandboxed execution is blocked (fail-closed).' }
+}
 
 export type SandboxBackend = 'seatbelt' | 'bubblewrap' | 'windows-appcontainer'
 
@@ -58,12 +109,30 @@ export async function sandboxDiagnostics(platform = process.platform): Promise<S
     }
   }
   if (backend === 'windows-appcontainer') {
+    if (process.platform !== 'win32') {
+      return {
+        platform,
+        backend: 'unavailable',
+        available: false,
+        capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+        reason: 'A verified Windows AppContainer launcher is unavailable; sandboxed execution is blocked (fail-closed).',
+      }
+    }
+    const resolved = await resolveTrustedWindowsLauncher()
+    if ('reason' in resolved) {
+      return {
+        platform,
+        backend: 'unavailable',
+        available: false,
+        capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
+        reason: resolved.reason,
+      }
+    }
     return {
       platform,
-      backend: 'unavailable',
-      available: false,
-      capabilities: { filesystemIsolation: false, networkIsolation: false, processTreeCleanup: false, envSanitization: true, resourceLimits: false },
-      reason: 'A verified Windows AppContainer launcher is unavailable; sandboxed execution is blocked (fail-closed).',
+      backend: 'windows-appcontainer',
+      available: true,
+      capabilities: { filesystemIsolation: true, networkIsolation: true, processTreeCleanup: true, envSanitization: true, resourceLimits: true },
     }
   }
   const location = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
@@ -135,8 +204,14 @@ export async function prepareSandbox(options: {
   const diag = await sandboxDiagnostics()
   if (!diag.available || diag.backend === 'unavailable') throw unavailable(diag.reason)
   const backend = diag.backend
-  if (backend !== 'seatbelt' && backend !== 'bubblewrap') throw unavailable(diag.reason)
-  const executable = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
+  let executable: string
+  if (backend === 'windows-appcontainer') {
+    const resolved = await resolveTrustedWindowsLauncher()
+    if ('reason' in resolved) throw unavailable(resolved.reason)
+    executable = resolved.executable
+  } else {
+    executable = backend === 'seatbelt' ? '/usr/bin/sandbox-exec' : '/usr/bin/bwrap'
+  }
   await access(executable, constants.X_OK).catch(() => { throw unavailable(diag.reason) })
   const scratch = await realpath(await mkdtemp(path.join(tmpdir(), 'zengine-sandbox-')))
   const cleanup = () => rm(scratch, { recursive: true, force: true })
@@ -154,6 +229,16 @@ export async function prepareSandbox(options: {
     }
     const env = environment(scratch, runtime, options.env ?? {})
     const cwd = root || scratch
+    if (backend === 'windows-appcontainer') {
+      const winArgs = [
+        '--exec',
+        '--cwd', cwd,
+        '--scratch', scratch,
+        '--writable', options.writable ? '1' : '0',
+        '--', options.command, ...options.args,
+      ]
+      return { backend, executable, args: winArgs, cwd, env, cleanup }
+    }
     if (backend === 'seatbelt') {
       const readable = [...runtime, '/usr/lib', scratch, ...(root ? [root] : [])]
       const profile = [

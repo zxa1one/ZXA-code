@@ -7,7 +7,8 @@ import { createRequire } from 'node:module'
 import { redactSecrets, containsSecret } from '../dist-electron/safety/redaction.js'
 import { analyzeUntrustedContent, sanitizeToolOutput } from '../dist-electron/safety/prompt-guard.js'
 import { PermissionEngine } from '../dist-electron/safety/permission-engine.js'
-import { sandboxDiagnostics } from '../dist-electron/safety/process-sandbox.js'
+import { prepareSandbox, sandboxDiagnostics } from '../dist-electron/safety/process-sandbox.js'
+import { CommandLogs } from '../dist-electron/storage/command-logs.js'
 import { complete } from '../dist-electron/core/provider.js'
 
 const require = createRequire(import.meta.url)
@@ -171,4 +172,89 @@ test('IPC layer rejects malformed parameters before invoking engine methods', as
     async () => handlers.get('zengine:subagents:updateConfig')({}, ['not-an-object']),
     /Invalid IPC parameter/,
   )
+})
+
+test('CommandLogs redacts secrets split across chunk boundaries before writing to disk', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zxa-cmdlog-'))
+  try {
+    const logs = new CommandLogs(dir)
+    const stream = await logs.capture('sess1', 'turn1', 'part1')
+    const finished = new Promise((resolve, reject) => {
+      stream.on('finish', resolve)
+      stream.on('error', reject)
+    })
+    // Split an OpenAI-style key and GitHub PAT across separate chunks
+    stream.write('prefix log line\nAPI=sk-proj-123456')
+    stream.write('7890abcdef1234567890\nPAT=github_pat_11ABC')
+    stream.write('DEFGH0123456789_abcdefghijklmnop\nsuffix\n')
+    stream.end()
+    await finished
+    await new Promise((r) => setTimeout(r, 30))
+    const { text } = await logs.preview('sess1', 'turn1', 'part1')
+    assert.equal(text.includes('sk-proj-1234567890abcdef1234567890'), false)
+    assert.equal(text.includes('github_pat_11ABCDEFGH0123456789_abcdefghijklmnop'), false)
+    assert.ok(text.includes('[REDACTED:API_KEY]'))
+    assert.ok(text.includes('[REDACTED:GITHUB_PAT]'))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('PermissionEngine covers all modes, session grants, wildcards, and negative ceiling branches', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zxa-perm-full-'))
+  try {
+    const engine = new PermissionEngine(dir)
+    await engine.initialize()
+
+    // Plan mode allows read, asks readOnly MCP, denies mutations
+    assert.equal(engine.evaluate({ mode: 'plan', action: 'file:read', resource: 'a.ts' }).decision, 'allow')
+    assert.equal(engine.evaluate({ mode: 'plan', action: 'mcp:call', resource: 'srv:tool', readOnlyHint: true }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'plan', action: 'file:write', resource: 'a.ts' }).decision, 'deny')
+
+    // Mode matrix for mutations, shell, network, git/github, subagents
+    assert.equal(engine.evaluate({ mode: 'ask', action: 'file:create', resource: 'a.ts' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'file:write', resource: 'a.ts' }).decision, 'allow')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'npm test', command: 'npm test' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'npm test', command: 'npm test' }).decision, 'allow')
+    assert.equal(engine.evaluate({ mode: 'full-access', action: 'github:write', resource: 'POST pulls' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'full-access', action: 'network:request', resource: 'https://example.com' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'ask', action: 'subagent:spawn', resource: 'task' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'subagent:spawn', resource: 'task' }).decision, 'allow')
+
+    // Delegation ceiling denies network and write even when action is in set
+    assert.equal(engine.evaluate({
+      mode: 'full-access', action: 'network:request', resource: 'https://x.test',
+      ceiling: { allowedActions: new Set(['network:request']), allowNetwork: false },
+    }).decision, 'deny')
+    assert.equal(engine.evaluate({
+      mode: 'full-access', action: 'file:delete', resource: 'x.ts',
+      ceiling: { allowedActions: new Set(['file:delete']), allowWrite: false },
+    }).decision, 'deny')
+
+    // Session wildcard grant + clearSession + invalid grants
+    await assert.rejects(engine.grant({ scope: 'session', action: 'credential:read', resourcePattern: '*', sessionId: 's1' }))
+    await assert.rejects(engine.grant({ scope: 'session', action: 'file:write', resourcePattern: 'src/*' }))
+    await assert.rejects(engine.grant({ scope: 'project', action: 'file:write', resourcePattern: 'src/*' }))
+    const sg = await engine.grant({ scope: 'session', action: 'file:write', resourcePattern: 'src/*', sessionId: 's1' })
+    assert.equal(engine.evaluate({ mode: 'ask', action: 'file:write', resource: 'src/app.ts', sessionId: 's1' }).decision, 'allow')
+    assert.equal(await engine.revoke(sg.id), true)
+    assert.equal(await engine.revoke('non-existent'), false)
+    await engine.grant({ scope: 'session', action: 'file:write', resourcePattern: '*', sessionId: 's2' })
+    engine.clearSession('s2')
+    assert.equal(engine.evaluate({ mode: 'ask', action: 'file:write', resource: 'any.ts', sessionId: 's2' }).decision, 'ask')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('process-sandbox rejects unsupported platforms and overly broad workspace scope', async () => {
+  const unsupported = await sandboxDiagnostics('freebsd')
+  assert.equal(unsupported.available, false)
+  assert.equal(unsupported.backend, 'unavailable')
+  if (process.platform === 'darwin' || process.platform === 'linux') {
+    await assert.rejects(
+      prepareSandbox({ command: '/bin/sh', args: ['-c', 'echo hi'], cwd: '/', writable: false }),
+      (err) => err.details?.code === 'sandbox-scope',
+    )
+  }
 })

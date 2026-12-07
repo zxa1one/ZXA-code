@@ -45,7 +45,7 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
-      - name: Verify Windows sandbox primitives
+      - name: Verify Windows sandbox primitives & production launcher
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -57,3 +57,38 @@ jobs:
           if (!$probe.appContainerToken -or !$probe.jobAssigned -or $probe.capabilityCount -ne 0 -or $probe.protocol -ne 1 -or $probe.architecture -ne $env:RUNNER_ARCH.ToLowerInvariant()) {
             throw "Invalid native sandbox verification: $result"
           }
+
+          $archDir = "native/windows-sandbox/bin/$($env:RUNNER_ARCH.ToLowerInvariant())"
+          New-Item -ItemType Directory -Force -Path $archDir | Out-Null
+          $launcherExe = "$archDir/zxa-win-sandbox.exe"
+          cl.exe /nologo /std:c++17 /W4 /EHsc native/windows-sandbox/launcher.cpp /Fe:"$launcherExe" /Fo:"$env:RUNNER_TEMP/zxa-win-sandbox.obj" userenv.lib advapi32.lib ole32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 $launcherExe).Hash.ToLowerInvariant()
+          Set-Content -NoNewline -Path "$archDir/zxa-win-sandbox.sha256" -Value "$hash  zxa-win-sandbox.exe"
+
+          # Positive & negative AppContainer E2E verification on real Windows runner
+          $ws = Join-Path $env:RUNNER_TEMP "zxa-win-ws"
+          $scratch = Join-Path $env:RUNNER_TEMP "zxa-win-scratch"
+          $outside = Join-Path $env:RUNNER_TEMP "zxa-win-outside-secret.txt"
+          New-Item -ItemType Directory -Force -Path $ws, $scratch | Out-Null
+          Set-Content -Path (Join-Path $ws "allowed.txt") -Value "workspace-ok"
+          Set-Content -Path $outside -Value "host-secret"
+
+          $readOk = & $launcherExe --exec --cwd $ws --scratch $scratch --writable 1 -- cmd.exe /d /q /c "type allowed.txt && echo written>created.txt"
+          if ($LASTEXITCODE -ne 0 -or -not ($readOk -match "workspace-ok") -or -not (Test-Path (Join-Path $ws "created.txt"))) {
+            throw "Expected authorized workspace read/write to succeed: $readOk"
+          }
+          & $launcherExe --exec --cwd $ws --scratch $scratch --writable 0 -- cmd.exe /d /q /c "type `"$outside`""
+          if ($LASTEXITCODE -eq 0) {
+            throw "Expected AppContainer to deny reading file outside workspace"
+          }
+          node -e '
+            import("./dist-electron/safety/process-sandbox.js").then(async ({ sandboxDiagnostics }) => {
+              const diag = await sandboxDiagnostics("win32");
+              if (!diag.available || diag.backend !== "windows-appcontainer") {
+                console.error("Unexpected Windows sandbox diagnostics:", diag);
+                process.exit(1);
+              }
+              console.log("Verified Windows production sandbox diagnostics:", diag);
+            });
+          '

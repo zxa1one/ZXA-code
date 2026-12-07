@@ -8,10 +8,11 @@ import { Writable } from 'node:stream'
 
 const limiter = '/usr/bin/prlimit'
 const bubblewrap = '/usr/bin/bwrap'
+const seatbelt = '/usr/bin/sandbox-exec'
 
 export interface ExtensionIsolation {
   available: boolean
-  backend: 'bubblewrap' | 'unavailable'
+  backend: 'bubblewrap' | 'seatbelt' | 'unavailable'
   reason?: string
 }
 
@@ -53,7 +54,7 @@ function processFilter() {
   return filter
 }
 
-async function launcher(script: string, args: string[] = [], permissions = true) {
+async function linuxLauncher(script: string, args: string[] = [], permissions = true) {
   const runtime = await realpath(process.execPath)
   return [
     '--as=2147483648:2147483648', '--cpu=5:5', '--nofile=96:96', '--fsize=0:0', '--', bubblewrap,
@@ -68,7 +69,75 @@ async function launcher(script: string, args: string[] = [], permissions = true)
   ]
 }
 
-const probe = `
+async function macProfile(runtime: string) {
+  const runtimeDir = path.dirname(runtime)
+  // Support Electron.app / Homebrew / nvm runtime libraries without exposing user directories.
+  const runtimeRoots = new Set<string>([runtimeDir, path.dirname(runtimeDir)])
+  const electronFramework = runtime.includes('.app/Contents/')
+    ? runtime.slice(0, runtime.indexOf('.app/Contents/') + '.app/Contents'.length)
+    : undefined
+  if (electronFramework) runtimeRoots.add(electronFramework)
+  const readableSubpaths = [
+    '/usr/lib',
+    '/bin',
+    '/System/Library',
+    '/Library/Frameworks',
+    '/private/var/db/dyld',
+    '/opt/homebrew',
+    ...runtimeRoots,
+  ]
+  return [
+    '(version 1)',
+    '(deny default)',
+    '(deny process-fork)',
+    '(allow process-exec (literal "/bin/sh") (literal "/bin/bash") (literal "/bin/dash") (literal ' + JSON.stringify(runtime) + '))',
+    '(allow signal (target self))',
+    '(allow sysctl-read)',
+    '(allow file-read-metadata)',
+    '(allow file-read-data ' + [
+      ...readableSubpaths.map((dir) => '(subpath ' + JSON.stringify(dir) + ')'),
+      ...['/', '/dev/null', '/dev/urandom', '/dev/random', '/dev/zero', '/private/etc/localtime'].map(
+        (file) => '(literal ' + JSON.stringify(file) + ')',
+      ),
+    ].join(' ') + ')',
+    '(allow file-write* (literal "/dev/null"))',
+    '(deny network*)',
+  ].join('\n')
+}
+
+async function macLaunch(script: string, args: string[], signal: AbortSignal, permissions = true) {
+  signal.throwIfAborted()
+  const runtime = await realpath(process.execPath)
+  const profile = await macProfile(runtime)
+  // Apply OS resource limits (5s CPU, 0-byte file writes, 96 open files) then exec Node directly without forking.
+  const shellCmd = 'ulimit -t 5 -f 0 -n 96 && exec "$@"'
+  const nodeArgs = [
+    ...(permissions ? ['--permission'] : []),
+    '--max-old-space-size=64',
+    '--max-semi-space-size=8',
+    '-e', script,
+    '--', ...args,
+  ]
+  const cleanEnv: NodeJS.ProcessEnv = {
+    HOME: '/nonexistent',
+    ELECTRON_RUN_AS_NODE: '1',
+    PATH: '/usr/bin:/bin',
+  }
+  const child = spawn(seatbelt, ['-p', profile, '/bin/sh', '-c', shellCmd, 'zxa-ext', runtime, ...nodeArgs], {
+    cwd: '/',
+    env: cleanEnv,
+    detached: true,
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  const { stdin, stdout } = child
+  if (!stdin || !stdout) {
+    child.kill('SIGKILL')
+    throw new Error('Extension sandbox could not attach stdio pipes.')
+  }
+  return Object.assign(child, { stdin, stdout })
+}
+
+const linuxProbe = `
 const fs = require('node:fs');
 const net = require('node:net');
 const { spawnSync } = require('node:child_process');
@@ -83,7 +152,23 @@ connection.once('error', () => process.stdout.write('isolated'));
 connection.setTimeout(400, () => process.exit(1));
 `
 
-async function launch(args: string[], signal: AbortSignal, env: NodeJS.ProcessEnv = {}) {
+const macProbe = `
+const fs = require('node:fs');
+const net = require('node:net');
+const { spawnSync } = require('node:child_process');
+const [filename, port] = process.argv.slice(1);
+if (process.env.ZXA_PROBE_SECRET) process.exit(1);
+try { fs.readFileSync(filename, 'utf8'); process.exit(1); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') process.exit(1); }
+try { fs.writeFileSync(filename + '.w', 'x'); process.exit(1); } catch (e) { if (e.code !== 'EPERM' && e.code !== 'EACCES') process.exit(1); }
+const proc = spawnSync('/bin/sh', ['-c', 'echo hi']);
+if (!proc.error || (proc.error.code !== 'EPERM' && proc.error.code !== 'EACCES')) process.exit(1);
+const connection = net.connect(Number(port), '127.0.0.1');
+connection.once('connect', () => process.exit(1));
+connection.once('error', () => process.stdout.write('isolated'));
+connection.setTimeout(400, () => process.exit(1));
+`
+
+async function linuxLaunch(args: string[], signal: AbortSignal, env: NodeJS.ProcessEnv = {}) {
   const filter = processFilter()
   signal.throwIfAborted()
   const child = spawn(limiter, args, { cwd: '/', env, detached: true, stdio: ['pipe', 'pipe', 'ignore', 'pipe'] })
@@ -98,18 +183,21 @@ async function launch(args: string[], signal: AbortSignal, env: NodeJS.ProcessEn
   return Object.assign(child, { stdin, stdout })
 }
 
+async function verifyTrustedBinary(location: string) {
+  await access(location, constants.X_OK)
+  const info = await stat(location)
+  if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022) !== 0) {
+    throw new Error(`Untrusted sandbox executable: ${location}`)
+  }
+}
+
 async function verifyIsolation(): Promise<ExtensionIsolation> {
-  if (process.platform !== 'linux') {
+  if (process.platform !== 'linux' && process.platform !== 'darwin') {
     return unavailable('An operating-system sandbox for extensions has not been verified on this platform.')
   }
   const fixture = await mkdtemp(path.join(tmpdir(), 'zxa-extension-probe-'))
   const server = createServer((socket) => socket.destroy())
   try {
-    await Promise.all([limiter, bubblewrap].map(async (location) => {
-      await access(location, constants.X_OK)
-      const info = await stat(location)
-      if (!info.isFile() || info.uid !== 0 || (info.mode & 0o022) !== 0) throw new Error('Untrusted sandbox executable.')
-    }))
     const filename = path.join(fixture, 'outside.txt')
     await writeFile(filename, 'sandbox verification fixture', { mode: 0o600 })
     await new Promise<void>((resolve, reject) => {
@@ -118,8 +206,17 @@ async function verifyIsolation(): Promise<ExtensionIsolation> {
     })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('Sandbox probe socket unavailable.')
-    const args = await launcher(probe, [filename, String(address.port)], false)
-    const child = await launch(args, new AbortController().signal, { ZXA_PROBE_SECRET: 'fixture' })
+
+    let child: ReturnType<typeof spawn> & { stdin: Writable; stdout: NodeJS.ReadableStream }
+    if (process.platform === 'linux') {
+      await Promise.all([limiter, bubblewrap].map(verifyTrustedBinary))
+      const args = await linuxLauncher(linuxProbe, [filename, String(address.port)], false)
+      child = await linuxLaunch(args, new AbortController().signal, { ZXA_PROBE_SECRET: 'fixture' })
+    } else {
+      await verifyTrustedBinary(seatbelt)
+      child = await macLaunch(macProbe, [filename, String(address.port)], new AbortController().signal, false)
+    }
+
     const valid = await new Promise<boolean>((resolve, reject) => {
       let stdout = ''
       const timeout = setTimeout(() => child.kill('SIGKILL'), 3000)
@@ -132,9 +229,13 @@ async function verifyIsolation(): Promise<ExtensionIsolation> {
       child.stdin.end()
     })
     if (!valid) throw new Error('Sandbox probe failed.')
-    return { available: true, backend: 'bubblewrap' }
+    return { available: true, backend: process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap' }
   } catch {
-    return unavailable('Bubblewrap isolation or process limits could not be verified.')
+    return unavailable(
+      process.platform === 'darwin'
+        ? 'macOS Seatbelt extension isolation or process limits could not be verified.'
+        : 'Bubblewrap isolation or process limits could not be verified.',
+    )
   } finally {
     if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()))
     await rm(fixture, { recursive: true, force: true })
@@ -151,5 +252,8 @@ export function extensionIsolation() {
 export async function startExtensionProcess(script: string, signal: AbortSignal) {
   const isolation = await extensionIsolation()
   if (!isolation.available) throw new Error(isolation.reason)
-  return launch(await launcher(script), signal)
+  if (isolation.backend === 'seatbelt') {
+    return macLaunch(script, [], signal, true)
+  }
+  return linuxLaunch(await linuxLauncher(script), signal)
 }

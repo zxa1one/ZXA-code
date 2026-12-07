@@ -174,7 +174,7 @@ test('PR REST calls the selected repository directly and preserves API errors fo
   await assert.rejects(github.listPullRequests(directory), { code: 'invalid-token' })
 })
 
-test('gh detection, auth and PR commands share the macOS PATH and use the same repo as the REST lookup', async (t) => {
+test('gh detection, auth and PR commands share the macOS PATH and use the same repo as the REST lookup', { skip: process.platform === 'win32' }, async (t) => {
   const directory = await repoFixture(t, { origin: 'https://github.com/example/fixture.git' })
   const bin = path.join(directory, 'custom-bin')
   await mkdir(bin)

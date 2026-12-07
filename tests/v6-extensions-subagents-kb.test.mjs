@@ -56,7 +56,7 @@ test('ExtensionHost uses verified isolation and a bounded, permission-checked wo
     t.diagnostic(isolation.reason)
     return
   }
-  assert.equal(isolation.backend, 'bubblewrap')
+  assert.equal(isolation.backend, process.platform === 'darwin' ? 'seatbelt' : 'bubblewrap')
   assert.equal((await manager.enabledTools())[0].tool.name, 'workspace_stats')
   const { output } = await execute(installed.id, 'workspace_stats', { path: '.', depth: 2 })
   assert.equal(JSON.parse(output).files, 2)
@@ -89,6 +89,23 @@ test('ExtensionHost uses verified isolation and a bounded, permission-checked wo
   await manager.setEnabled(documents.id, false)
   await assert.rejects(execute(documents.id, 'find_document_text'), /disabled/)
   await manager.uninstall(documents.id)
+
+  // Verify AbortSignal cancellation cleanly terminates isolated extension process
+  const slowSource = await mkdtemp(path.join(tmpdir(), 'zxa-ext-slow-'))
+  try {
+    await writeFile(path.join(slowSource, 'zxa-extension.json'), JSON.stringify({
+      ...installed.manifest, id: 'fixture.slow', permissions: ['tools:register'],
+    }))
+    await writeFile(path.join(slowSource, installed.manifest.main),
+      'exports.executeTool = async () => new Promise(() => {})')
+    const slow = await manager.install(slowSource)
+    const ac = new AbortController()
+    setTimeout(() => ac.abort(), 120)
+    await assert.rejects(execute(slow.id, 'workspace_stats', {}, { signal: ac.signal }), (err) => err.details?.code === 'aborted')
+    await manager.uninstall(slow.id)
+  } finally {
+    await rm(slowSource, { recursive: true, force: true })
+  }
 })
 
 test('Extension manifest rejects incompatible engines', () => {
