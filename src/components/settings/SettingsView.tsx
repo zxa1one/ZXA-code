@@ -18,6 +18,7 @@ const SubAgentsSettingsPage = lazy(() => import('./SubAgentsSettingsPage').then(
 const KnowledgeBaseSettingsPage = lazy(() => import('./KnowledgeBaseSettingsPage').then((module) => ({ default: module.KnowledgeBaseSettingsPage })))
 const PrivacyBackupSettingsPage = lazy(() => import('./PrivacyBackupSettingsPage').then((module) => ({ default: module.PrivacyBackupSettingsPage })))
 const AboutUpdatesSettingsPage = lazy(() => import('./AboutUpdatesSettingsPage').then((module) => ({ default: module.AboutUpdatesSettingsPage })))
+const ComputerUseSettingsPage = lazy(() => import('./ComputerUseSettingsPage').then((module) => ({ default: module.ComputerUseSettingsPage })))
 
 export function SettingsView() {
   const { t } = useI18n()
@@ -46,6 +47,11 @@ export function SettingsView() {
               )}
               {settingsPage === 'models' && <ModelsSettingsPage />}
               {settingsPage === 'permissions' && <PermissionsSettingsPage />}
+              {settingsPage === 'computer' && (
+                <Suspense fallback={fallback}>
+                  <ComputerUseSettingsPage />
+                </Suspense>
+              )}
               {settingsPage === 'extensions' && (
                 <Suspense fallback={fallback}>
                   <ExtensionsSettingsPage />

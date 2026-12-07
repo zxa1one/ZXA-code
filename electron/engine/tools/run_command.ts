@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process'
 import type { Writable } from 'node:stream'
-import type { CommandCompletion } from '../contracts.js'
+import type { CommandCompletion, SandboxPolicy } from '../contracts.js'
 import { OutputBuffer } from '../core/context.js'
 import { aborted } from '../core/errors.js'
 import { prepareSandbox } from '../safety/process-sandbox.js'
-import { signalProcessGroup } from '../ecosystem/process.js'
+import { executableEnvironment, signalProcessGroup } from '../ecosystem/process.js'
 
 export async function runCommand(
   command: string,
@@ -12,23 +12,45 @@ export async function runCommand(
   signal: AbortSignal,
   onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void,
   timeoutMs = 60_000,
-  options?: { capture?: Writable; env?: NodeJS.ProcessEnv; protectedPath?: string; onComplete: (result: CommandCompletion) => void },
+  options?: {
+    capture?: Writable
+    env?: NodeJS.ProcessEnv
+    protectedPath?: string
+    sandboxPolicy?: SandboxPolicy
+    onComplete: (result: CommandCompletion) => void
+  },
 ) {
   signal.throwIfAborted()
   const shellCommand = process.platform === 'win32'
     ? { command: process.env.ComSpec || 'cmd.exe', args: ['/d', '/q', '/c', command] }
     : { command: '/bin/sh', args: ['-c', command] }
-  const sandbox = await prepareSandbox({ command: shellCommand.command, args: shellCommand.args, cwd, writable: true,
-    protectedPath: options?.protectedPath, env: options?.env })
+  // NEVER silently downgrade from sandbox-required to host-user when sandbox is unavailable.
+  const policy: SandboxPolicy = options?.sandboxPolicy ?? 'sandbox-required'
+  const execution = policy === 'host-user'
+    ? {
+        executable: shellCommand.command,
+        args: shellCommand.args,
+        cwd,
+        env: { ...executableEnvironment(), ...(options?.env ?? {}) },
+        cleanup: async () => {},
+      }
+    : await prepareSandbox({
+        command: shellCommand.command,
+        args: shellCommand.args,
+        cwd,
+        writable: true,
+        protectedPath: options?.protectedPath,
+        env: options?.env,
+      })
   try {
     signal.throwIfAborted()
     return await new Promise<{ output: string; error?: string }>((resolve, reject) => {
       const started = performance.now()
-      const child = spawn(sandbox.executable, sandbox.args, {
-        cwd: sandbox.cwd,
+      const child = spawn(execution.executable, execution.args, {
+        cwd: execution.cwd,
         detached: true,
         windowsHide: true,
-        env: sandbox.env,
+        env: execution.env,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       const output = new OutputBuffer()
@@ -102,6 +124,6 @@ export async function runCommand(
       })
     })
   } finally {
-    await sandbox.cleanup()
+    await execution.cleanup()
   }
 }

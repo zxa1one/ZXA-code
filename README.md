@@ -2,6 +2,12 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.3.0 · Computer Use & Permission Architecture · 2026-12-07
+
+- **三层独立权限架构（Z Engine 3.2）**：将权限系统拆分为「用户审批策略」「文件系统访问范围」「操作系统沙箱策略」三层。规划模式保持只读；需要批准与自动编辑支持项目外审批与指定目录授权；完全访问允许第一方内置工具在当前系统用户权限范围内操作项目外文件、终端与应用，高危不可逆操作（删除、系统配置修改、提权、发消息/交易支付）仍强制独立确认；保留全部现有沙箱实现且沙箱不可用时绝不自动降级，完全访问绝不自动授予第三方插件与 MCP。
+- **跨平台 Computer Use 模块（13 个工具）**：新增屏幕截图（支持外发前确认与敏感区域遮挡）、鼠标点击/移动/滚动/拖动、键盘输入与快捷键、窗口列表与聚焦、启动本地应用、结构化可访问性控件树（非视觉模型可用，绝不伪造视觉能力）、受控浏览器操作与进程列表，全部计入统一单轮请求预算（默认 100 / 上限 500）。
+- **设置页「计算机控制」与全局紧急停止**：提供总开关、文件/屏幕录制/辅助功能/应用/浏览器分项授权、官方系统权限检测与一键跳转、指定目录授权与随时撤销、操作审计记录、全局急停快捷键（`CommandOrControl+Shift+Escape`）以及仅在计算机操作执行时显示的极简状态胶囊。
+
 ## v6.2.1 · Patch Update · 2026-12-07
 
 - **修复 macOS 切换设置页右侧全透明问题**：为右侧主容器固定不透明 `bg-canvas` 画布背景，并移除外层与设置页内层和 `React.lazy` 冲突的 `AnimatePresence mode="wait"`，彻底消除 macOS 透明窗口下进入/返回设置页右侧变透明的问题。
@@ -114,7 +120,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.2.1-arm64.dmg`
+- `release/ZXA.code-6.3.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -126,8 +132,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.2.1-x64-setup.exe`
-- `release/ZXA.code-6.2.1-arm64-setup.exe`
+- `release/ZXA.code-6.3.0-x64-setup.exe`
+- `release/ZXA.code-6.3.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

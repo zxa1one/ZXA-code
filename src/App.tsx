@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { MotionConfig } from 'framer-motion'
+import { ComputerUseBanner } from './components/ComputerUseBanner'
 import { EngineNotice } from './components/EngineNotice'
 import { ProjectCreateDialog } from './components/ProjectCreateDialog'
 import { PreviewPanel } from './components/PreviewPanel'
@@ -283,6 +284,7 @@ export default function App() {
         </div>
         <SearchPalette />
         <EngineNotice />
+        <ComputerUseBanner />
         <ProjectCreateDialog />
       </div>
     </MotionConfig>

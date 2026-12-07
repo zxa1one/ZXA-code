@@ -77,6 +77,70 @@ export async function resolveTarget(root: string, target: string, allowMissing =
   return current
 }
 
+/**
+ * Resolve a target path under the active filesystem access scope.
+ * - Inside workspace: uses strict `resolveTarget` (blocks external symlinks & credentials).
+ * - Outside workspace: only permitted when `allowOutside` is true (e.g. full-access or user-approved
+ *   ask/auto-edit); still blocks null bytes, credential files, and dangling symlinks.
+ */
+export async function resolvePathWithScope(
+  root: string,
+  target: string,
+  options?: { allowOutside?: boolean; allowMissing?: boolean },
+): Promise<{ file: string; outsideWorkspace: boolean }> {
+  if (typeof target !== 'string' || !target || target.includes('\0')) {
+    throw new Error('A valid file path is required.')
+  }
+  const allowOutside = options?.allowOutside === true
+  const allowMissing = options?.allowMissing === true
+  const candidate = path.resolve(root, target)
+  if (inside(root, candidate)) {
+    return { file: await resolveTarget(root, target, allowMissing), outsideWorkspace: false }
+  }
+  if (!allowOutside) throw boundaryError(target)
+  const checkProtected = (fullPath: string) => {
+    const parts = path.resolve(fullPath).split(path.sep).filter(Boolean)
+    if (parts.some(protectedWorkspaceEntry)) {
+      throw new EngineError(
+        'protected-file',
+        '文件包含凭据或受保护的敏感元数据。',
+        'The file contains credentials or protected sensitive metadata.',
+      )
+    }
+  }
+  checkProtected(candidate)
+  try {
+    const actual = await realpath(candidate)
+    checkProtected(actual)
+    return { file: actual, outsideWorkspace: !inside(root, actual) }
+  } catch (error) {
+    if (!allowMissing || !missing(error)) throw error
+    const info = await lstat(candidate).catch((cause: unknown) => {
+      if (missing(cause)) return undefined
+      throw cause
+    })
+    if (info?.isSymbolicLink()) throw boundaryError(target)
+    // Walk up until an existing parent directory is found and resolve its realpath.
+    const pending: string[] = []
+    let cursor = candidate
+    while (true) {
+      try {
+        const resolvedParent = await realpath(cursor)
+        checkProtected(resolvedParent)
+        const finalPath = pending.length ? path.join(resolvedParent, ...pending) : resolvedParent
+        checkProtected(finalPath)
+        return { file: finalPath, outsideWorkspace: !inside(root, finalPath) }
+      } catch (parentErr) {
+        if (!missing(parentErr)) throw parentErr
+        const parent = path.dirname(cursor)
+        if (parent === cursor) throw parentErr
+        pending.unshift(path.basename(cursor))
+        cursor = parent
+      }
+    }
+  }
+}
+
 export async function missingParents(root: string, file: string) {
   const absent: string[] = []
   let directory = path.dirname(file)

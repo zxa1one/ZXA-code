@@ -26,6 +26,7 @@ export type SettingsPageId =
   | 'providers'
   | 'models'
   | 'permissions'
+  | 'computer'
   | 'extensions'
   | 'mcp-skills'
   | 'subagents'

@@ -564,6 +564,14 @@ interface AppState {
   closeSettings: () => void
   setSettingsPage: (page: SettingsPageId) => void
   updatePreferences: (patch: Partial<GeneralPreferences>) => void
+  computerRunState: {
+    active: boolean
+    tool?: string
+    summary?: string
+    startedAt?: number
+    emergencyStopped: boolean
+    lastStoppedAt?: number
+  }
 }
 
 export const useAppStore = create<AppState>((set, get) => {
@@ -910,6 +918,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   return {
     engineStatus: typeof window !== 'undefined' && window.zEngine ? 'online' : 'offline',
+    computerRunState: { active: false, emergencyStopped: false },
     engineVersion: null,
     engineError: null,
     modelsLoading: false,
@@ -1407,6 +1416,10 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     handleEngineEvent: (event) => {
+      if (event.type === 'computer-state') {
+        set({ computerRunState: event.state })
+        return
+      }
       if (event.type === 'token-usage' || event.type === 'ecosystem-change' || event.type === 'hook-event') return
       const { sessionId, turnId } = event
       if (event.type === 'approval-request') {

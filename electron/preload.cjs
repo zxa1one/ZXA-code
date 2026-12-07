@@ -110,8 +110,21 @@ contextBridge.exposeInMainWorld('zEngine', {
   security: {
     sandboxDiagnostics: engineCall('security:sandboxDiagnostics'),
     listGrants: engineCall('security:listGrants'),
+    grantDirectory: engineCall('security:grantDirectory'),
     revokeGrant: engineCall('security:revokeGrant'),
+    revokeAllGrants: engineCall('security:revokeAllGrants'),
     auditLog: engineCall('security:auditLog'),
+  },
+  computer: {
+    getConfig: engineCall('computer:getConfig'),
+    updateConfig: engineCall('computer:updateConfig'),
+    getState: engineCall('computer:getState'),
+    checkPermissions: engineCall('computer:checkPermissions'),
+    openPermissionSettings: engineCall('computer:openPermissionSettings'),
+    auditLog: engineCall('computer:auditLog'),
+    emergencyStop: engineCall('computer:emergencyStop'),
+    resume: engineCall('computer:resume'),
+    revokeAll: engineCall('computer:revokeAll'),
   },
   extensions: {
     list: engineCall('extensions:list'),

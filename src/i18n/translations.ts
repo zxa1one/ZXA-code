@@ -68,6 +68,8 @@ const zhCN = {
   'settings.nav.models.description': '默认模型、思考强度与收藏',
   'settings.nav.permissions.label': '权限',
   'settings.nav.permissions.description': '文件编辑与命令执行权限',
+  'settings.nav.computer.label': '计算机控制',
+  'settings.nav.computer.description': '本地计算机操作、系统隐私授权与紧急停止',
   'settings.nav.agent.label': 'Agent',
   'settings.nav.agent.description': '本地 Agent 运行方式',
   'settings.nav.skills.label': '技能',
@@ -969,6 +971,9 @@ const en: Record<MessageKey, string> = {
   'settings.nav.permissions.label': 'Permissions',
   'settings.nav.permissions.description':
     'File editing and command execution permissions',
+  'settings.nav.computer.label': 'Computer Control',
+  'settings.nav.computer.description':
+    'Local computer use, OS privacy permissions, and emergency stop',
   'settings.nav.agent.label': 'Agent',
   'settings.nav.agent.description': 'Local agent runtime',
   'settings.nav.skills.label': 'Skills',

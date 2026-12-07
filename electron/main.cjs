@@ -9,12 +9,14 @@ const {
   Notification,
   Tray,
   dialog,
+  globalShortcut,
   ipcMain,
   nativeImage,
   nativeTheme,
   safeStorage,
   session,
   shell,
+  systemPreferences,
 } = require('electron')
 
 const { electronCredentialVault, keychainCredentialVault } = require('../dist-electron/storage/credentials.js')
@@ -647,8 +649,47 @@ if (!gotSingleInstanceLock) {
       ? keychainCredentialVault(createKeychain({ service: 'com.zxacode.app.provider-credentials',
         file: smokeHome && path.join(smokeHome, 'github-smoke.keychain') }))
       : electronCredentialVault(safeStorage)
-    engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, { github, credentialVault })
+    const nativePermissions = {
+      getScreenStatus: () => {
+        if (!isMac || typeof systemPreferences?.getMediaAccessStatus !== 'function') return 'not-determined'
+        const status = systemPreferences.getMediaAccessStatus('screen')
+        return status === 'granted' ? 'granted' : status === 'denied' || status === 'restricted' ? 'denied' : 'not-determined'
+      },
+      getAccessibilityStatus: (prompt = false) => {
+        if (!isMac || typeof systemPreferences?.isTrustedAccessibilityClient !== 'function') return 'not-determined'
+        return systemPreferences.isTrustedAccessibilityClient(Boolean(prompt)) ? 'granted' : 'denied'
+      },
+      openSystemSettings: async (target) => {
+        if (isMac) {
+          const map = {
+            screen: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+            accessibility: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+            automation: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Automation',
+            files: 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles',
+          }
+          await shell.openExternal(map[target] || map.accessibility)
+          return true
+        }
+        if (process.platform === 'win32') {
+          const map = {
+            screen: 'ms-settings:privacy-graphics',
+            accessibility: 'ms-settings:easeofaccess',
+            automation: 'ms-settings:privacy',
+            files: 'ms-settings:privacy-broadfilesystemaccess',
+          }
+          await shell.openExternal(map[target] || map.privacy)
+          return true
+        }
+        return false
+      },
+    }
+    engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, { github, credentialVault, nativePermissions })
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
+    try {
+      globalShortcut.register('CommandOrControl+Shift+Escape', () => {
+        engine?.emergencyStop()
+      })
+    } catch { /* ignore if shortcut already taken by OS */ }
 
     installPackagedContentSecurityPolicy()
     registerIpcHandlers()
@@ -675,6 +716,7 @@ if (!gotSingleInstanceLock) {
     event.preventDefault()
     void (async () => {
       try {
+        try { globalShortcut.unregisterAll() } catch { /* ignore */ }
         await engine?.dispose()
       } finally {
         cleanupComplete = true

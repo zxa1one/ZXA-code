@@ -1,35 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import type { PermissionMode } from '../contracts.js'
-import { dangerousCommand } from '../core/permissions.js'
+import type { PermissionAction, PermissionGrant, PermissionMode, PermissionPolicy } from '../contracts.js'
+import { dangerousCommand, highRiskOperation, resolvePermissionPolicy } from '../core/permissions.js'
 import { readJSON, serialQueue, writeJSON } from '../storage/files.js'
+import { inside } from '../tools/workspace.js'
 
-export type PermissionAction =
-  | 'file:read'
-  | 'file:create'
-  | 'file:write'
-  | 'file:delete'
-  | 'shell:exec'
-  | 'network:request'
-  | 'git:write'
-  | 'github:write'
-  | 'mcp:call'
-  | 'plugin:exec'
-  | 'subagent:spawn'
-  | 'credential:read'
-
-export type GrantScope = 'once' | 'session' | 'project'
+export type { PermissionAction, PermissionGrant }
+export type GrantScope = 'once' | 'session' | 'project' | 'directory'
 export type PermissionDecision = 'allow' | 'ask' | 'deny'
-
-export interface PermissionGrant {
-  id: string
-  scope: 'session' | 'project'
-  action: PermissionAction
-  resourcePattern: string
-  sessionId?: string
-  projectRoot?: string
-  createdAt: number
-}
 
 export interface PermissionAuditEntry {
   id: string
@@ -59,12 +37,16 @@ export interface PermissionEvaluationRequest {
   source?: PermissionAuditEntry['source']
   command?: string
   readOnlyHint?: boolean
+  outsideWorkspace?: boolean
+  targetPath?: string
   ceiling?: PermissionCeiling
 }
 
 export interface PermissionEvaluationResult {
   decision: PermissionDecision
   reason: string
+  policy: PermissionPolicy
+  highRisk?: boolean
   matchedGrantId?: string
 }
 
@@ -75,19 +57,25 @@ interface StoredGrantsFile {
 
 const MAX_AUDIT_ENTRIES = 250
 
+const COMPUTER_READ_ACTIONS = new Set<PermissionAction>(['computer:screenshot', 'computer:window', 'computer:process'])
+const COMPUTER_MUTATION_ACTIONS = new Set<PermissionAction>(['computer:input', 'computer:app', 'computer:browser'])
+
 function normalizeResource(resource: string): string {
   return resource.trim().replace(/\\/g, '/')
 }
 
-function normalizeProjectKey(projectRoot: string): string {
-  const resolved = path.resolve(projectRoot)
+function normalizePathKey(location: string): string {
+  const resolved = path.resolve(location)
   return process.platform === 'darwin' || process.platform === 'win32'
     ? resolved.normalize('NFC').toLowerCase()
     : resolved
 }
 
-function matchesGrant(grant: PermissionGrant, action: PermissionAction, resource: string): boolean {
+function matchesGrant(grant: PermissionGrant, action: PermissionAction, resource: string, targetPath?: string): boolean {
   if (grant.action !== action) return false
+  if (grant.scope === 'directory' && grant.directory && targetPath) {
+    return inside(normalizePathKey(grant.directory), normalizePathKey(targetPath))
+  }
   if (grant.resourcePattern === '*') return true
   const normalized = normalizeResource(resource)
   const pattern = normalizeResource(grant.resourcePattern)
@@ -102,12 +90,24 @@ export class PermissionEngine {
   readonly filePath: string
   readonly #queue = serialQueue()
   readonly #sessionGrants = new Map<string, PermissionGrant[]>()
-  #projectGrants: PermissionGrant[] = []
+  #persistedGrants: PermissionGrant[] = []
   #loaded = false
   readonly #audit: PermissionAuditEntry[] = []
+  readonly #revokeListeners = new Set<(info: { grantId?: string; all?: boolean }) => void>()
 
   constructor(engineDirectory: string) {
     this.filePath = path.join(engineDirectory, 'permissions.json')
+  }
+
+  onRevoke(listener: (info: { grantId?: string; all?: boolean }) => void): () => void {
+    this.#revokeListeners.add(listener)
+    return () => { this.#revokeListeners.delete(listener) }
+  }
+
+  #notifyRevoke(info: { grantId?: string; all?: boolean }) {
+    for (const listener of this.#revokeListeners) {
+      try { listener(info) } catch { /* ignore listener errors */ }
+    }
   }
 
   async initialize(): Promise<void> {
@@ -115,8 +115,8 @@ export class PermissionEngine {
     await this.#queue(async () => {
       if (this.#loaded) return
       const stored = await readJSON<StoredGrantsFile>(this.filePath).catch(() => undefined)
-      this.#projectGrants = Array.isArray(stored?.grants)
-        ? stored.grants.filter((item) => item && typeof item.id === 'string' && item.scope === 'project')
+      this.#persistedGrants = Array.isArray(stored?.grants)
+        ? stored.grants.filter((item) => item && typeof item.id === 'string' && (item.scope === 'project' || item.scope === 'directory'))
         : []
       this.#loaded = true
     })
@@ -140,9 +140,15 @@ export class PermissionEngine {
   }
 
   evaluate(request: PermissionEvaluationRequest): PermissionEvaluationResult {
-    const finish = (decision: PermissionDecision, reason: string, matchedGrantId?: string): PermissionEvaluationResult => {
+    const source = request.source ?? 'builtin'
+    const policy = resolvePermissionPolicy(request.mode, source)
+    const finish = (
+      decision: PermissionDecision,
+      reason: string,
+      opts?: { matchedGrantId?: string; highRisk?: boolean },
+    ): PermissionEvaluationResult => {
       this.#recordAudit(request, decision, reason)
-      return { decision, reason, matchedGrantId }
+      return { decision, reason, policy, highRisk: opts?.highRisk, matchedGrantId: opts?.matchedGrantId }
     }
 
     // 1. Sensitive credentials are never readable by models, plugins, or subagents.
@@ -171,73 +177,122 @@ export class PermissionEngine {
       }
     }
 
-    // 4. Plan mode blocks all mutating, shell, git/github write, and non-readOnly MCP actions.
+    // 4. Plan mode: read-only analysis; no state mutations, no shell, no computer control writes.
     if (request.mode === 'plan') {
-      if (request.action === 'file:read') return finish('allow', 'Read-only access allowed in plan mode.')
+      if (request.action === 'file:read') {
+        if (request.outsideWorkspace) {
+          return finish('deny', 'Plan mode restricts file reads to the active workspace.')
+        }
+        return finish('allow', 'Read-only workspace access allowed in plan mode.')
+      }
       if (request.action === 'mcp:call' && request.readOnlyHint) {
         return finish('ask', 'Read-only MCP tool still requires approval in plan mode.')
+      }
+      if (COMPUTER_READ_ACTIONS.has(request.action)) {
+        return finish('ask', 'Read-only computer inspection requires approval in plan mode.')
       }
       return finish('deny', `Permission mode plan blocks ${request.action}.`)
     }
 
-    // 5. Read-only workspace inspection is allowed in non-restricted contexts.
-    if (request.action === 'file:read') {
+    // 5. High-risk / irreversible operations ALWAYS require explicit user confirmation (never bypassed by grants or full-access).
+    const highRiskReason = highRiskOperation(request.action, request.resource, request.command)
+    if (highRiskReason) {
+      return finish('ask', highRiskReason, { highRisk: true })
+    }
+
+    // 6. Workspace-local read-only inspection is allowed in non-plan modes.
+    if (request.action === 'file:read' && !request.outsideWorkspace) {
       return finish('allow', 'Workspace file read allowed.')
     }
 
-    // 6. Check explicit session/project grants (never bypasses dangerousCommand, plan mode, or ceiling).
+    // 7. Check explicit session / project / directory grants (never bypasses dangerousCommand, plan mode, ceiling, or high-risk confirmation).
     if (request.sessionId) {
       const sessionRules = this.#sessionGrants.get(request.sessionId) ?? []
-      const hit = sessionRules.find((grant) => matchesGrant(grant, request.action, request.resource))
-      if (hit) return finish('allow', 'Allowed by active session grant.', hit.id)
+      const hit = sessionRules.find((grant) => matchesGrant(grant, request.action, request.resource, request.targetPath))
+      if (hit) return finish('allow', 'Allowed by active session grant.', { matchedGrantId: hit.id })
+    }
+    const targetForDir = request.targetPath ?? (path.isAbsolute(request.resource) ? request.resource : undefined)
+    if (targetForDir) {
+      const dirHit = this.#persistedGrants.find(
+        (grant) => grant.scope === 'directory' && matchesGrant(grant, request.action, request.resource, targetForDir),
+      )
+      if (dirHit) return finish('allow', 'Allowed by approved directory grant.', { matchedGrantId: dirHit.id })
     }
     if (request.projectRoot) {
-      const normalizedProject = normalizeProjectKey(request.projectRoot)
-      const hit = this.#projectGrants.find(
-        (grant) => grant.projectRoot && normalizeProjectKey(grant.projectRoot) === normalizedProject && matchesGrant(grant, request.action, request.resource),
+      const normalizedProject = normalizePathKey(request.projectRoot)
+      const hit = this.#persistedGrants.find(
+        (grant) =>
+          grant.scope === 'project' &&
+          grant.projectRoot &&
+          normalizePathKey(grant.projectRoot) === normalizedProject &&
+          matchesGrant(grant, request.action, request.resource, targetForDir),
       )
-      if (hit) return finish('allow', 'Allowed by project grant.', hit.id)
+      if (hit) return finish('allow', 'Allowed by project grant.', { matchedGrantId: hit.id })
     }
 
-    // 7. High-risk external writes always require approval (even in full-access).
+    // 8. High-risk external writes always require approval (even in full-access).
     if (request.action === 'github:write' || request.action === 'git:write' || request.action === 'network:request') {
       return finish('ask', `${request.action} requires explicit user approval.`)
     }
 
-    // 8. MCP & plugin execution always require approval unless an explicit session/project grant matched above.
-    if (request.action === 'mcp:call' || request.action === 'plugin:exec') {
-      return finish('ask', `${request.action} requires explicit user approval.`)
+    // 9. Third-party MCP & plugin execution ALWAYS require approval unless an explicit grant matched above.
+    //    full-access NEVER automatically grants third-party plugins or MCP servers.
+    if (request.action === 'mcp:call' || request.action === 'plugin:exec' || source === 'mcp' || source === 'plugin') {
+      return finish('ask', `${request.action} requires explicit user approval (third-party trust boundary).`)
     }
 
-    // 9. Subagent spawning requires explicit enablement/approval in ask mode.
+    // 10. Subagent spawning requires explicit approval in ask mode.
     if (request.action === 'subagent:spawn') {
       if (request.mode === 'ask') return finish('ask', 'Sub-agent execution requires approval in ask mode.')
       return finish('allow', `Sub-agent execution allowed in ${request.mode} mode.`)
     }
 
-    // 10. Workspace mutations & shell execution follow mode matrix.
+    // 11. Outside-workspace file reads: allowed in full-access, requires approval in ask / auto-edit.
+    if (request.action === 'file:read' && request.outsideWorkspace) {
+      return policy.filesystem === 'user-home-and-system'
+        ? finish('allow', 'Outside-workspace file read allowed in full-access mode.')
+        : finish('ask', `Outside-workspace file read requires approval in ${request.mode} mode.`)
+    }
+
+    // 12. Computer Use actions: full-access allows non-high-risk first-party actions (subject to ComputerUseController toggles & OS permissions);
+    //     ask & auto-edit require explicit user approval.
+    if (COMPUTER_READ_ACTIONS.has(request.action) || COMPUTER_MUTATION_ACTIONS.has(request.action)) {
+      return policy.approval === 'auto-user'
+        ? finish('allow', `${request.action} allowed in full-access mode (first-party).`)
+        : finish('ask', `${request.action} requires user approval in ${request.mode} mode.`)
+    }
+
+    // 13. Shell execution follows the resolved approval & sandbox policy.
     if (request.action === 'shell:exec') {
-      return request.mode === 'full-access'
-        ? finish('allow', 'Shell execution allowed in full-access mode.')
+      return policy.approval === 'auto-user'
+        ? finish('allow', 'Shell execution allowed in full-access mode (host user permissions).')
         : finish('ask', `Shell execution requires approval in ${request.mode} mode.`)
     }
 
-    if (request.action === 'file:create' || request.action === 'file:write' || request.action === 'file:delete') {
-      if (request.mode === 'auto-edit' || request.mode === 'full-access') {
-        return finish('allow', `${request.action} allowed in ${request.mode} mode.`)
+    // 14. File mutations:
+    //     - auto-edit: auto inside workspace, ask outside workspace
+    //     - full-access: auto inside current user permissions (high-risk paths caught in step 5)
+    //     - ask: always ask
+    if (request.action === 'file:create' || request.action === 'file:write') {
+      if (policy.approval === 'auto-user') {
+        return finish('allow', `${request.action} allowed in full-access mode.`)
       }
-      return finish('ask', `${request.action} requires approval in ${request.mode} mode.`)
+      if (policy.approval === 'auto-workspace' && !request.outsideWorkspace) {
+        return finish('allow', `${request.action} allowed inside workspace in auto-edit mode.`)
+      }
+      return finish('ask', `${request.action}${request.outsideWorkspace ? ' outside workspace' : ''} requires approval in ${request.mode} mode.`)
     }
 
     return finish('deny', `Unhandled permission action: ${request.action}`)
   }
 
   async grant(input: {
-    scope: 'session' | 'project'
+    scope: 'session' | 'project' | 'directory'
     action: PermissionAction
     resourcePattern: string
     sessionId?: string
     projectRoot?: string
+    directory?: string
   }): Promise<PermissionGrant> {
     if (input.action === 'credential:read') {
       throw new Error('Cannot grant credential:read permission.')
@@ -249,6 +304,7 @@ export class PermissionEngine {
       resourcePattern: input.resourcePattern.trim() || '*',
       sessionId: input.scope === 'session' ? input.sessionId : undefined,
       projectRoot: input.scope === 'project' && input.projectRoot ? path.resolve(input.projectRoot) : undefined,
+      directory: input.scope === 'directory' && input.directory ? path.resolve(input.directory) : undefined,
       createdAt: Date.now(),
     }
     if (input.scope === 'session') {
@@ -258,11 +314,16 @@ export class PermissionEngine {
       this.#sessionGrants.set(grant.sessionId, existing)
       return grant
     }
-    if (!grant.projectRoot) throw new Error('Project root is required for project-scoped grants.')
+    if (input.scope === 'project' && !grant.projectRoot) {
+      throw new Error('Project root is required for project-scoped grants.')
+    }
+    if (input.scope === 'directory' && !grant.directory) {
+      throw new Error('Directory path is required for directory-scoped grants.')
+    }
     await this.initialize()
     await this.#queue(async () => {
-      this.#projectGrants.push(grant)
-      await writeJSON(this.filePath, { version: 1, grants: this.#projectGrants } satisfies StoredGrantsFile)
+      this.#persistedGrants.push(grant)
+      await writeJSON(this.filePath, { version: 1, grants: this.#persistedGrants } satisfies StoredGrantsFile)
     })
     return grant
   }
@@ -277,15 +338,30 @@ export class PermissionEngine {
         else this.#sessionGrants.delete(sessionId)
       }
     }
-    if (removed) return true
+    if (removed) {
+      this.#notifyRevoke({ grantId })
+      return true
+    }
     await this.initialize()
-    return await this.#queue(async () => {
-      const next = this.#projectGrants.filter((item) => item.id !== grantId)
-      if (next.length === this.#projectGrants.length) return false
-      this.#projectGrants = next
-      await writeJSON(this.filePath, { version: 1, grants: this.#projectGrants } satisfies StoredGrantsFile)
+    const persistedRemoved = await this.#queue(async () => {
+      const next = this.#persistedGrants.filter((item) => item.id !== grantId)
+      if (next.length === this.#persistedGrants.length) return false
+      this.#persistedGrants = next
+      await writeJSON(this.filePath, { version: 1, grants: this.#persistedGrants } satisfies StoredGrantsFile)
       return true
     })
+    if (persistedRemoved) this.#notifyRevoke({ grantId })
+    return persistedRemoved
+  }
+
+  async revokeAll(): Promise<void> {
+    this.#sessionGrants.clear()
+    await this.initialize()
+    await this.#queue(async () => {
+      this.#persistedGrants = []
+      await writeJSON(this.filePath, { version: 1, grants: [] } satisfies StoredGrantsFile)
+    })
+    this.#notifyRevoke({ all: true })
   }
 
   clearSession(sessionId: string): void {
@@ -295,7 +371,7 @@ export class PermissionEngine {
   async listGrants(): Promise<PermissionGrant[]> {
     await this.initialize()
     const session = [...this.#sessionGrants.values()].flat()
-    return [...session, ...this.#projectGrants].sort((a, b) => b.createdAt - a.createdAt)
+    return [...session, ...this.#persistedGrants].sort((a, b) => b.createdAt - a.createdAt)
   }
 
   auditLog(limit = 100): PermissionAuditEntry[] {

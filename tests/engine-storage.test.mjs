@@ -149,7 +149,7 @@ test('tool turns reserve the final request and recover from work outside the pro
     },
     {
       name: 'ends repeated workspace denials early and skips the remaining calls in the batch',
-      limit: 8, steps: [[read('../another/sample.txt')], [read('../another/README.md'), write('unexpected.txt')], 'Select the project with the source.'],
+      limit: 8, mode: 'plan', steps: [[read('../another/sample.txt')], [read('../another/README.md'), write('unexpected.txt')], 'Select the project with the source.'],
       reason: 'workspace-recap', done: 'Select the project with the source.',
     },
     {
@@ -192,7 +192,7 @@ test('tool turns reserve the final request and recover from work outside the pro
     const { id } = await engine.createSession({ projectId: 'project', directory: project, title: 'Bounded read' })
     await engine.prompt(id, {
       text: 'Read the sample', messageId: 'request', turnId: 'reply', model: { providerID: 'local', id: 'mock' },
-      mode: 'full-access', language: 'zh-CN',
+      mode: scenario.mode ?? 'full-access', language: 'zh-CN',
     })
     const finish = await waiter(events, (event) => event.type === 'turn-finish' || event.type === 'turn-error')
     assert.equal(finish.type, 'turn-finish')
@@ -322,7 +322,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '3.1' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: '3.2' })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)

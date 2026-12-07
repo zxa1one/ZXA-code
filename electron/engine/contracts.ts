@@ -1,4 +1,25 @@
 import type { EcosystemBridge, HookLog, SkillSelection } from './ecosystem/types.js'
+import type {
+  ComputerAuditEntry,
+  ComputerCapability,
+  ComputerRedactionRegion,
+  ComputerRunState,
+  ComputerSystemPermissions,
+  ComputerUseConfig,
+  NativePermissionBridge,
+  SystemPermissionStatus,
+} from './computer/types.js'
+
+export type {
+  ComputerAuditEntry,
+  ComputerCapability,
+  ComputerRedactionRegion,
+  ComputerRunState,
+  ComputerSystemPermissions,
+  ComputerUseConfig,
+  NativePermissionBridge,
+  SystemPermissionStatus,
+}
 
 export type SandboxBackend = 'seatbelt' | 'bubblewrap' | 'windows-appcontainer'
 
@@ -18,6 +39,16 @@ export interface SandboxDiagnostics {
   reason?: string
 }
 
+export type ApprovalPolicy = 'deny' | 'ask' | 'auto-workspace' | 'auto-user'
+export type FilesystemScope = 'workspace-readonly' | 'workspace-and-approved' | 'user-home-and-system'
+export type SandboxPolicy = 'sandbox-required' | 'host-user'
+
+export interface PermissionPolicy {
+  approval: ApprovalPolicy
+  filesystem: FilesystemScope
+  sandbox: SandboxPolicy
+}
+
 export type PermissionAction =
   | 'file:read'
   | 'file:create'
@@ -31,14 +62,21 @@ export type PermissionAction =
   | 'plugin:exec'
   | 'subagent:spawn'
   | 'credential:read'
+  | 'computer:screenshot'
+  | 'computer:input'
+  | 'computer:window'
+  | 'computer:app'
+  | 'computer:browser'
+  | 'computer:process'
 
 export interface PermissionGrant {
   id: string
-  scope: 'session' | 'project'
+  scope: 'session' | 'project' | 'directory'
   action: PermissionAction
   resourcePattern: string
   sessionId?: string
   projectRoot?: string
+  directory?: string
   createdAt: number
 }
 
@@ -320,6 +358,7 @@ export type EngineEvent =
       | { type: 'turn-aborted'; message: ChatMessage }
       | { type: 'turn-error'; message: ChatMessage; error: LocalizedError }
     ))
+  | { type: 'computer-state'; state: ComputerRunState }
 
 export interface PromptInput extends PromptContent {
   messageId: string
@@ -392,8 +431,21 @@ export interface EngineBridge {
   security?: {
     sandboxDiagnostics: () => Promise<SandboxDiagnostics>
     listGrants: () => Promise<PermissionGrant[]>
+    grantDirectory?: (input: { action: PermissionAction; directory: string }) => Promise<PermissionGrant>
     revokeGrant: (grantId: string) => Promise<boolean>
+    revokeAllGrants?: () => Promise<void>
     auditLog: (limit?: number) => Promise<PermissionAuditEntry[]>
+  }
+  computer?: {
+    getConfig: () => Promise<ComputerUseConfig>
+    updateConfig: (patch: Partial<ComputerUseConfig>) => Promise<ComputerUseConfig>
+    getState: () => Promise<ComputerRunState>
+    checkPermissions: () => Promise<ComputerSystemPermissions>
+    openPermissionSettings: (target: 'screen' | 'accessibility' | 'automation' | 'files') => Promise<boolean>
+    auditLog: (limit?: number) => Promise<ComputerAuditEntry[]>
+    emergencyStop: () => Promise<{ aborted: number; state: ComputerRunState }>
+    resume: () => Promise<ComputerRunState>
+    revokeAll: () => Promise<ComputerUseConfig>
   }
   extensions?: {
     list: () => Promise<InstalledExtension[]>

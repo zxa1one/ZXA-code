@@ -1,8 +1,9 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type {
-  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, PromptContent, PromptInput, ProviderProbe,
+  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, NativePermissionBridge, PromptContent, PromptInput, ProviderProbe,
 } from './contracts.js'
+import { ComputerUseController } from './computer/controller.js'
 import { assemblePromptText, MAX_FILE_REFERENCES, MAX_PROMPT_LENGTH } from './composer.js'
 import { aborted, EngineError, errorDetails, localize } from './core/errors.js'
 import { runTurn } from './core/loop.js'
@@ -32,7 +33,7 @@ import type { GitHubBridge } from './tools/index.js'
 import { inside, decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
-export const VERSION = '3.1'
+export const VERSION = '3.2'
 
 interface ActiveTurn {
   controller: AbortController
@@ -116,6 +117,7 @@ export class ZEngine {
   readonly hooks: Hooks
   readonly extensions: ExtensionManager
   readonly permissions: PermissionEngine
+  readonly computer: ComputerUseController
   readonly subagents: SubAgentRuntime
   readonly knowledge: LocalKnowledgeBase
   readonly migrations: StorageMigrations
@@ -129,7 +131,11 @@ export class ZEngine {
   #closed = false
   #storageRecovery = false
 
-  constructor(directory: string, emit: (event: EngineEvent) => void, options?: { github?: GitHubBridge; credentialVault?: CredentialVault }) {
+  constructor(
+    directory: string,
+    emit: (event: EngineEvent) => void,
+    options?: { github?: GitHubBridge; credentialVault?: CredentialVault; nativePermissions?: NativePermissionBridge },
+  ) {
     this.directory = directory
     this.#github = options?.github
     this.config = new ConfigStore(directory, options?.credentialVault)
@@ -139,6 +145,11 @@ export class ZEngine {
     this.commandLogs = new CommandLogs(path.join(directory, 'command-logs'))
     this.#emit = emit
     this.permissions = new PermissionEngine(directory)
+    this.computer = new ComputerUseController(directory, { bridge: options?.nativePermissions })
+    this.computer.onStateChange((state) => this.#emit({ type: 'computer-state', state }))
+    this.permissions.onRevoke(() => {
+      this.computer.abortActive('Permission revoked by user.')
+    })
     this.mcp = new McpManager(directory, () => this.notifyEcosystem('mcp'))
     this.skills = new Skills(directory, this.config)
     this.hooks = new Hooks(directory, () => this.notifyEcosystem('hooks'), (log) => this.#emit({ type: 'hook-event', log }))
@@ -152,7 +163,7 @@ export class ZEngine {
 
   async initialize() {
     await this.migrations.migrateIfNeeded(VERSION).catch(() => {})
-    await Promise.all([this.config.ensureFile(), this.telemetry.summary(), this.permissions.initialize()])
+    await Promise.all([this.config.ensureFile(), this.telemetry.summary(), this.permissions.initialize(), this.computer.initialize()])
     const legacy = await this.config.legacyMcp().catch(() => undefined)
     await Promise.all([this.sessions.list(), this.mcp.initialize(legacy), this.hooks.ensureFile().catch(() => {}), this.config.migrateCredentials()])
     const snap = await this.config.read().catch(() => undefined)
@@ -303,7 +314,7 @@ export class ZEngine {
           engineDirectory: await realpath(this.directory).catch(() => path.resolve(this.directory)),
           checkpoints: this.checkpoints,
           commandLogs: this.commandLogs,
-          approvals: this.approvals, permissions: this.permissions, extensions: this.extensions,
+          approvals: this.approvals, permissions: this.permissions, computer: this.computer, extensions: this.extensions,
           subagents: this.subagents,
           mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
           save: () => this.sessions.save(session),
@@ -338,6 +349,14 @@ export class ZEngine {
     active.controller.abort(aborted())
     await active.settled
     return true
+  }
+
+  emergencyStop() {
+    const result = this.computer.emergencyStop()
+    for (const active of this.#active.values()) {
+      active.controller.abort(aborted())
+    }
+    return result
   }
 
   async updateSession(id: string, patch: { title?: string; pinned?: boolean }) {

@@ -2,6 +2,8 @@ import { arch, platform, release } from 'node:os'
 import type {
   ChatMessage, ChatMessagePart, EngineEvent, LocalizedError, ModelInfo, PromptInput, ReplyStyle, TokenCounts, ToolMessagePart,
 } from '../contracts.js'
+import type { ComputerUseController } from '../computer/controller.js'
+import { isComputerTool } from '../computer/tools.js'
 import type { Hooks } from '../ecosystem/hooks.js'
 import type { ExtensionManager } from '../ecosystem/extensions.js'
 import { mcpPermission } from '../ecosystem/mcp.js'
@@ -49,6 +51,7 @@ interface LoopInput {
   commandLogs: CommandLogs
   approvals: ApprovalGate
   permissions?: PermissionEngine
+  computer?: ComputerUseController
   extensions?: ExtensionManager
   subagents?: SubAgentRuntime
   mcp: McpManager
@@ -107,7 +110,7 @@ function argumentsObject(value: string): Record<string, unknown> {
 export async function runTurn(parameters: LoopInput) {
   const {
     session, input, assistant, userContent, model, connection, maxRounds, signal, checkpoints, commandLogs, approvals,
-    permissions, extensions, subagents, engineDirectory, mcp, skills, hooks, github, emit, save, usage,
+    permissions, computer, extensions, subagents, engineDirectory, mcp, skills, hooks, github, emit, save, usage,
   } = parameters
   const parts = assistant.parts ??= []
   const environment = environmentDescription()
@@ -345,7 +348,9 @@ export async function runTurn(parameters: LoopInput) {
       role: 'system',
       content: proseRewrite ? proseRewritePrompt : systemPrompt(session.directory, environment, input.mode === 'plan', input.replyStyle, Boolean(github)) + rollbackContext + skillPrompt,
     }
-    const builtinTools = canUseTools ? toolDefinitions(input.mode, available.length > 0, Boolean(github)) : []
+    const builtinTools = canUseTools
+      ? toolDefinitions(input.mode, available.length > 0, Boolean(github), computer?.config())
+      : []
     for (let round = 0; round < maxRounds; round++) {
       signal.throwIfAborted()
       recapReason = workspaceDenials >= workspaceDenialLimit
@@ -528,7 +533,9 @@ export async function runTurn(parameters: LoopInput) {
               : delegation ? executeDelegation(args)
               : executeTool(part.name, args, {
                   root: session.directory, engineDirectory, sessionId: session.id, turnId: assistant.id, partId: part.id,
-                  signal, checkpoints, commandLogs, approvals, permissions, hooks, skills, github, selectedSkills: input.skills, mode: input.mode,
+                  signal, checkpoints, commandLogs, approvals, permissions, computer,
+                  modelSupportsVision: Boolean(model.capabilities.input?.includes('image')),
+                  hooks, skills, github, selectedSkills: input.skills, mode: input.mode,
                   onApproval: (request) => emit({ type: 'approval-request', request }),
                   onOutput: (stream, content) => emit({ type: 'tool-output', category: 'command', partId: part.id, content, stream }),
                   onCommandComplete: (result) => { if (result && part.category === 'command') Object.assign(part, result) },
@@ -555,6 +562,7 @@ export async function runTurn(parameters: LoopInput) {
         const output = [part.error, part.content].filter(Boolean).join('\n')
         const source = pluginTools.has(part.name) ? 'mcp-result'
           : extTools.has(part.name) || part.name === delegate.function.name ? 'plugin-result'
+          : isComputerTool(part.name) ? 'computer-output'
           : part.category === 'command' ? 'command-output'
           : part.name === 'github_api' ? 'web-content' : 'workspace-file'
         return { part, response: {

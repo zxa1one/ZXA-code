@@ -8,6 +8,7 @@ export type DataOrigin =
   | 'plugin-result'
   | 'web-content'
   | 'knowledge-base'
+  | 'computer-output'
 
 export interface PromptInjectionFinding {
   rule: string

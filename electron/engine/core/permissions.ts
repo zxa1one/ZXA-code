@@ -1,11 +1,135 @@
 import { posix } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { PendingPermission, PermissionMode } from '../contracts.js'
+import type { PendingPermission, PermissionAction, PermissionMode, PermissionPolicy } from '../contracts.js'
 import { aborted } from './errors.js'
 
 export const readOnlyTools = ['list_dir', 'read_file', 'search_text'] as const
 export const mutationTools = ['write_file', 'edit_file', 'run_command'] as const
-export type ToolName = typeof readOnlyTools[number] | typeof mutationTools[number] | 'read_skill' | 'github_api'
+export const computerReadOnlyTools = [
+  'computer_screenshot',
+  'computer_get_windows',
+  'computer_ui_tree',
+  'computer_process_list',
+] as const
+export const computerActionTools = [
+  'computer_click',
+  'computer_move',
+  'computer_scroll',
+  'computer_drag',
+  'computer_type',
+  'computer_hotkey',
+  'computer_focus_window',
+  'computer_launch_app',
+  'computer_browser',
+] as const
+export type ComputerToolName = typeof computerReadOnlyTools[number] | typeof computerActionTools[number]
+export type ToolName =
+  | typeof readOnlyTools[number]
+  | typeof mutationTools[number]
+  | 'read_skill'
+  | 'github_api'
+  | ComputerToolName
+
+export type ExecutionSource = 'builtin' | 'mcp' | 'plugin' | 'subagent' | 'hook'
+
+/**
+ * Resolve the three independent permission layers:
+ * 1. User approval policy
+ * 2. Filesystem access scope
+ * 3. OS sandbox policy
+ *
+ * Third-party extensions, MCP servers, hooks, and subagents NEVER inherit full-access
+ * host execution or unrestricted filesystem scope.
+ */
+export function resolvePermissionPolicy(
+  mode: PermissionMode,
+  source: ExecutionSource = 'builtin',
+): PermissionPolicy {
+  if (source !== 'builtin') {
+    return {
+      approval: mode === 'plan' ? 'deny' : 'ask',
+      filesystem: 'workspace-readonly',
+      sandbox: 'sandbox-required',
+    }
+  }
+  switch (mode) {
+    case 'plan':
+      return {
+        approval: 'deny',
+        filesystem: 'workspace-readonly',
+        sandbox: 'sandbox-required',
+      }
+    case 'ask':
+      return {
+        approval: 'ask',
+        filesystem: 'workspace-and-approved',
+        sandbox: 'sandbox-required',
+      }
+    case 'auto-edit':
+      return {
+        approval: 'auto-workspace',
+        filesystem: 'workspace-and-approved',
+        sandbox: 'sandbox-required',
+      }
+    case 'full-access':
+      return {
+        approval: 'auto-user',
+        filesystem: 'user-home-and-system',
+        sandbox: 'host-user',
+      }
+    default:
+      return {
+        approval: 'deny',
+        filesystem: 'workspace-readonly',
+        sandbox: 'sandbox-required',
+      }
+  }
+}
+
+/**
+ * Identify high-risk / irreversible operations that ALWAYS require explicit user
+ * confirmation even when full-access mode is enabled.
+ */
+export function highRiskOperation(
+  action: PermissionAction,
+  resource: string,
+  command = '',
+): string | undefined {
+  if (action === 'file:delete') {
+    return 'Deleting files requires explicit confirmation.'
+  }
+  if (action === 'shell:exec' && command) {
+    const lower = command.toLowerCase()
+    if (/\b(?:rm\s+-[^\s]*[rf]|unlink\b|srm\b|shred\b|del\s+\/|erase\b|remove-item\b)/.test(lower)) {
+      return 'File deletion commands require explicit confirmation.'
+    }
+    if (/\b(?:defaults\s+write|launchctl\s+(?:load|unload|bootstrap|bootout)|sc\s+(?:config|delete)|reg\s+(?:add|delete)|sysctl\s+-w|networksetup\b|pmset\b|spctl\b|csrutil\b)/.test(lower)) {
+      return 'System configuration changes require explicit confirmation.'
+    }
+    if (/(?:^|\s)(?:sudo|su|doas|runas)\b/.test(lower)) {
+      return 'Privilege elevation commands are not allowed automatically.'
+    }
+  }
+  if (action === 'file:write' || action === 'file:create') {
+    const normalized = resource.replace(/\\/g, '/').toLowerCase()
+    if (
+      normalized.startsWith('/etc/') ||
+      normalized.startsWith('/library/launchdaemons/') ||
+      normalized.startsWith('/library/launchagents/') ||
+      normalized.includes('/library/launchagents/') ||
+      normalized.startsWith('c:/windows/')
+    ) {
+      return 'Modifying system configuration paths requires explicit confirmation.'
+    }
+  }
+  if (action === 'computer:input' || action === 'computer:browser') {
+    const lower = `${resource} ${command}`.toLowerCase()
+    if (/(?:pay|payment|checkout|transfer|wire|purchase|confirm.?order|支付|转账|付款|下单|确认交易|发送消息|send.?message|send.?email)/.test(lower)) {
+      return 'Messaging, payment, or transaction actions require explicit confirmation.'
+    }
+  }
+  return undefined
+}
 
 // Recognize destructive primitives even when a command uses quotes, absolute
 // executable paths, wrappers, or multiple shell statements.
@@ -58,6 +182,13 @@ export function permissionFor(mode: PermissionMode, tool: ToolName, command = ''
     if (readOnly) return 'allow'
     if (mode === 'plan') return 'deny'
     return 'ask'
+  }
+  if ((computerReadOnlyTools as readonly string[]).includes(tool)) {
+    return mode === 'full-access' ? 'allow' : 'ask'
+  }
+  if ((computerActionTools as readonly string[]).includes(tool)) {
+    if (mode === 'plan') return 'deny'
+    return mode === 'full-access' ? 'allow' : 'ask'
   }
   if (!(mutationTools as readonly string[]).includes(tool) || (tool === 'run_command' && dangerousCommand(command))) return 'deny'
   if (mode === 'plan') return 'deny'

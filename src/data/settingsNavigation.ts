@@ -10,6 +10,7 @@ import {
   GitPullRequest,
   Info,
   Keyboard,
+  Monitor,
   Palette,
   Plug,
   Puzzle,
@@ -82,6 +83,12 @@ export const settingsNavGroups: SettingsNavGroup[] = [
         labelKey: 'settings.nav.permissions.label',
         descriptionKey: 'settings.nav.permissions.description',
         icon: ShieldCheck,
+      },
+      {
+        id: 'computer',
+        labelKey: 'settings.nav.computer.label',
+        descriptionKey: 'settings.nav.computer.description',
+        icon: Monitor,
       },
       {
         id: 'extensions',

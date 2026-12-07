@@ -99,8 +99,30 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'ecosystem:hooks:openConfig': async () => open(await engine.hooks.ensureFile()),
     'security:sandboxDiagnostics': async () => (await engine.dataInfo()).sandboxDiagnostics,
     'security:listGrants': () => engine.permissions.listGrants(),
+    'security:grantDirectory': (input) => {
+      const obj = assertPlainObject(input, 'input')
+      const action = assertString(obj.action, 'action', 64)
+      const directory = assertString(obj.directory, 'directory', 4096)
+      return engine.permissions.grant({ scope: 'directory', action, resourcePattern: '*', directory })
+    },
     'security:revokeGrant': (grantId) => engine.permissions.revoke(assertString(grantId, 'grantId', 128)),
+    'security:revokeAllGrants': () => engine.permissions.revokeAll(),
     'security:auditLog': (limit) => engine.permissions.auditLog(typeof limit === 'number' ? limit : 100),
+    'computer:getConfig': () => engine.computer.config(),
+    'computer:updateConfig': (patch) => engine.computer.updateConfig(assertPlainObject(patch, 'patch')),
+    'computer:getState': () => engine.computer.state(),
+    'computer:checkPermissions': () => engine.computer.checkSystemPermissions(),
+    'computer:openPermissionSettings': (target) => {
+      const t = assertString(target, 'target', 32)
+      if (!['screen', 'accessibility', 'automation', 'files'].includes(t)) {
+        throw new Error('Invalid IPC parameter: target')
+      }
+      return engine.computer.openSystemPermissionSettings(t)
+    },
+    'computer:auditLog': (limit) => engine.computer.auditLog(typeof limit === 'number' ? limit : 100),
+    'computer:emergencyStop': () => engine.emergencyStop(),
+    'computer:resume': () => engine.computer.resumeAfterStop(),
+    'computer:revokeAll': () => engine.computer.revokeAll(),
     'extensions:list': () => engine.extensions.list(),
     'extensions:inspect': (sourceDir) => engine.extensions.inspect(assertString(sourceDir, 'sourceDir', 4096)),
     'extensions:install': (sourceDir, digest) => {

@@ -3,12 +3,20 @@ import { open, opendir } from 'node:fs/promises'
 import path from 'node:path'
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { headTail, OutputBuffer } from '../core/context.js'
-import { decodeText, ignored, linuxWorkspaceDescriptor, protectedWorkspaceEntry, readState, resolveTarget } from './workspace.js'
+import { decodeText, ignored, inside, linuxWorkspaceDescriptor, protectedWorkspaceEntry, readState, resolvePathWithScope, resolveTarget } from './workspace.js'
 
 const FILE_SCAN_LIMIT = 2 * 1024 * 1024
 
-export async function listDir(root: string, relative: string, depth: number, signal: AbortSignal, verifyDescriptor = false) {
-  const directory = await resolveTarget(root, relative)
+export async function listDir(
+  root: string,
+  relative: string,
+  depth: number,
+  signal: AbortSignal,
+  verifyDescriptor = false,
+  allowOutside = false,
+) {
+  const { file: directory, outsideWorkspace } = await resolvePathWithScope(root, relative, { allowOutside })
+  const baseRoot = outsideWorkspace ? directory : root
   const lines: string[] = []
   async function visit(current: string, level: number) {
     signal.throwIfAborted()
@@ -16,13 +24,13 @@ export async function listDir(root: string, relative: string, depth: number, sig
     const entries = []
     const handle = verifyDescriptor ? await open(current, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW) : undefined
     try {
-      const directory = handle ? await linuxWorkspaceDescriptor(root, current, handle.fd) : current
-      for await (const entry of await opendir(directory)) {
+      const dirPath = handle ? await linuxWorkspaceDescriptor(baseRoot, current, handle.fd) : current
+      for await (const entry of await opendir(dirPath)) {
         signal.throwIfAborted()
         if (!ignored.has(entry.name) && !protectedWorkspaceEntry(entry.name)) entries.push(entry)
         if (entries.length >= 400) break
       }
-      if (handle) await linuxWorkspaceDescriptor(root, current, handle.fd)
+      if (handle) await linuxWorkspaceDescriptor(baseRoot, current, handle.fd)
     } finally {
       await handle?.close()
     }
@@ -31,24 +39,38 @@ export async function listDir(root: string, relative: string, depth: number, sig
       if (lines.length >= 400) return
       lines.push(`${'  '.repeat(level)}${entry.name}${entry.isDirectory() ? '/' : entry.isSymbolicLink() ? '@' : ''}`)
       if (entry.isDirectory() && level + 1 < depth) {
-        await visit(await resolveTarget(root, path.relative(root, path.join(current, entry.name))), level + 1)
+        const nextPath = path.join(current, entry.name)
+        const resolved = outsideWorkspace
+          ? (await resolvePathWithScope(baseRoot, nextPath, { allowOutside: true })).file
+          : await resolveTarget(root, path.relative(root, nextPath))
+        await visit(resolved, level + 1)
       }
     }
   }
   await visit(directory, 0)
-  return headTail([`${path.relative(root, directory) || '.'}/`, ...lines, ...(lines.length >= 400 ? ['[… 400 entry limit …]'] : [])].join('\n'))
+  const header = inside(root, directory) ? `${path.relative(root, directory) || '.'}/` : `${directory}/`
+  return headTail([header, ...lines, ...(lines.length >= 400 ? ['[… 400 entry limit …]'] : [])].join('\n'))
 }
 
-export async function readFileLines(root: string, relative: string, start: number, end: number, signal: AbortSignal, verifyDescriptor = false) {
-  const file = await resolveTarget(root, relative)
-  const state = await readState(file, 16 * 1024 * 1024, verifyDescriptor ? root : undefined)
+export async function readFileLines(
+  root: string,
+  relative: string,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+  verifyDescriptor = false,
+  allowOutside = false,
+) {
+  const { file, outsideWorkspace } = await resolvePathWithScope(root, relative, { allowOutside })
+  const state = await readState(file, 16 * 1024 * 1024, verifyDescriptor && !outsideWorkspace ? root : undefined)
   signal.throwIfAborted()
   if (!state) throw new Error(`File not found: ${relative}`)
   const lines = decodeText(state.bytes).split(/\r?\n/)
   const last = Math.min(end, start + 399, lines.length)
   const output = new OutputBuffer()
   for (let index = start; index <= last; index++) output.append(`${index} | ${headTail(lines[index - 1], 8000)}\n`)
-  return [`${path.relative(root, file)} (${lines.length} lines)`, output.text(), last < lines.length ? `[… continue at line ${last + 1} …]` : ''].join('\n').trimEnd()
+  const label = inside(root, file) ? path.relative(root, file) : file
+  return [`${label} (${lines.length} lines)`, output.text(), last < lines.length ? `[… continue at line ${last + 1} …]` : ''].join('\n').trimEnd()
 }
 
 interface SearchInput {
@@ -57,11 +79,13 @@ interface SearchInput {
   query: string
   regex: boolean
   limit: number
+  allowOutside?: boolean
 }
 
-async function search({ root, directory, query, regex, limit }: SearchInput) {
+async function search({ root, directory, query, regex, limit, allowOutside = false }: SearchInput) {
   const pattern = regex ? new RegExp(query, 'u') : null
-  const files = [await resolveTarget(root, directory)]
+  const start = await resolvePathWithScope(root, directory, { allowOutside })
+  const files = [start.file]
   const results: string[] = []
   let cursor = 0
   let scanned = 0
@@ -77,7 +101,10 @@ async function search({ root, directory, query, regex, limit }: SearchInput) {
       scanned++
       let file
       try {
-        file = await readState(await resolveTarget(root, path.relative(root, candidate)), FILE_SCAN_LIMIT)
+        const resolved = start.outsideWorkspace
+          ? (await resolvePathWithScope(start.file, candidate, { allowOutside: true })).file
+          : await resolveTarget(root, path.relative(root, candidate))
+        file = await readState(resolved, FILE_SCAN_LIMIT)
       } catch {
         if (scanned >= 5000) break
         continue
@@ -95,7 +122,8 @@ async function search({ root, directory, query, regex, limit }: SearchInput) {
         const offset = pattern ? line.search(pattern) : line.indexOf(query)
         if (offset < 0) continue
         const context = line.slice(Math.max(0, offset - 120), offset + 480)
-        results.push(`${path.relative(root, candidate)}:${index + 1}: ${offset > 120 ? '…' : ''}${context}`)
+        const label = inside(root, candidate) ? path.relative(root, candidate) : candidate
+        results.push(`${label}:${index + 1}: ${offset > 120 ? '…' : ''}${context}`)
         if (results.length >= limit) break
       }
       if (scanned >= 5000 || bytesRead >= budget || results.length >= limit) break

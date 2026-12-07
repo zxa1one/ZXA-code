@@ -1,0 +1,243 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import test from 'node:test'
+import { ApprovalGate, highRiskOperation, resolvePermissionPolicy } from '../dist-electron/core/permissions.js'
+import { PermissionEngine } from '../dist-electron/safety/permission-engine.js'
+import { ComputerUseController } from '../dist-electron/computer/controller.js'
+import { computerToolSchemas, executeComputerTool } from '../dist-electron/computer/tools.js'
+import { Checkpoints } from '../dist-electron/safety/checkpoint.js'
+import { CommandLogs } from '../dist-electron/storage/command-logs.js'
+import { Hooks } from '../dist-electron/ecosystem/hooks.js'
+import { Skills } from '../dist-electron/ecosystem/skills.js'
+import { ConfigStore } from '../dist-electron/storage/config.js'
+import { executeTool, toolDefinitions } from '../dist-electron/tools/index.js'
+
+async function tempDir(t, prefix = 'zxa-v63-') {
+  const dir = await realpath(await mkdtemp(path.join(tmpdir(), prefix)))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
+
+test('three-layer permission policy cleanly separates approval, filesystem scope, and sandbox policy across all four modes', () => {
+  assert.deepEqual(resolvePermissionPolicy('plan', 'builtin'), {
+    approval: 'deny',
+    filesystem: 'workspace-readonly',
+    sandbox: 'sandbox-required',
+  })
+  assert.deepEqual(resolvePermissionPolicy('ask', 'builtin'), {
+    approval: 'ask',
+    filesystem: 'workspace-and-approved',
+    sandbox: 'sandbox-required',
+  })
+  assert.deepEqual(resolvePermissionPolicy('auto-edit', 'builtin'), {
+    approval: 'auto-workspace',
+    filesystem: 'workspace-and-approved',
+    sandbox: 'sandbox-required',
+  })
+  assert.deepEqual(resolvePermissionPolicy('full-access', 'builtin'), {
+    approval: 'auto-user',
+    filesystem: 'user-home-and-system',
+    sandbox: 'host-user',
+  })
+
+  // Third-party sources NEVER inherit full-access host execution or unrestricted filesystem scope.
+  for (const source of ['plugin', 'mcp', 'subagent', 'hook']) {
+    const policy = resolvePermissionPolicy('full-access', source)
+    assert.equal(policy.approval, 'ask', source)
+    assert.equal(policy.filesystem, 'workspace-readonly', source)
+    assert.equal(policy.sandbox, 'sandbox-required', source)
+  }
+})
+
+test('PermissionEngine enforces four-mode matrix, outside-workspace approval, directory grants, third-party boundary, and high-risk confirmation', async (t) => {
+  const engineDir = await tempDir(t)
+  const workspace = await tempDir(t, 'zxa-ws-')
+  const outsideDir = await tempDir(t, 'zxa-out-')
+  const outsideFile = path.join(outsideDir, 'notes.txt')
+  const perms = new PermissionEngine(engineDir)
+  await perms.initialize()
+
+  // 1. plan mode: inside read allow; outside read, write, shell, computer input deny
+  assert.equal(perms.evaluate({ mode: 'plan', action: 'file:read', resource: 'a.ts', outsideWorkspace: false }).decision, 'allow')
+  assert.equal(perms.evaluate({ mode: 'plan', action: 'file:read', resource: outsideFile, outsideWorkspace: true }).decision, 'deny')
+  assert.equal(perms.evaluate({ mode: 'plan', action: 'file:write', resource: 'a.ts' }).decision, 'deny')
+  assert.equal(perms.evaluate({ mode: 'plan', action: 'shell:exec', resource: 'echo hi', command: 'echo hi' }).decision, 'deny')
+  assert.equal(perms.evaluate({ mode: 'plan', action: 'computer:input', resource: 'click' }).decision, 'deny')
+
+  // 2. ask mode: inside read allow; outside read, inside write, shell, computer actions ask
+  assert.equal(perms.evaluate({ mode: 'ask', action: 'file:read', resource: 'a.ts', outsideWorkspace: false }).decision, 'allow')
+  assert.equal(perms.evaluate({ mode: 'ask', action: 'file:read', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'ask', action: 'file:write', resource: 'a.ts', outsideWorkspace: false }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'ask', action: 'shell:exec', resource: 'echo hi', command: 'echo hi' }).decision, 'ask')
+
+  // 3. auto-edit mode: inside write allow; outside read/write & shell ask
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'file:write', resource: 'a.ts', outsideWorkspace: false }).decision, 'allow')
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'file:write', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'file:read', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'echo hi', command: 'echo hi' }).decision, 'ask')
+
+  // Directory grant unlocks outside directory in ask/auto-edit, and revoking blocks it again immediately
+  let revokeTriggered = 0
+  perms.onRevoke(() => { revokeTriggered++ })
+  const dirGrant = await perms.grant({ scope: 'directory', action: 'file:read', resourcePattern: '*', directory: outsideDir })
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'file:read', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'allow')
+  assert.equal(await perms.revoke(dirGrant.id), true)
+  assert.equal(revokeTriggered, 1)
+  assert.equal(perms.evaluate({ mode: 'auto-edit', action: 'file:read', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'ask')
+
+  // 4. full-access mode: first-party outside read/write & normal shell allow; third-party & high-risk still require approval
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'file:read', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'allow')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'file:write', resource: outsideFile, outsideWorkspace: true, targetPath: outsideFile }).decision, 'allow')
+  const shellRes = perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'echo ok', command: 'echo ok', projectRoot: workspace })
+  assert.equal(shellRes.decision, 'allow')
+  assert.equal(shellRes.policy.sandbox, 'host-user')
+
+  // Third-party plugin/MCP MUST remain ask even in full-access
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'plugin:exec', resource: 'ext:tool', source: 'plugin' }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'mcp:call', resource: 'mcp__s__t', source: 'mcp' }).decision, 'ask')
+
+  // High-risk / irreversible operations MUST require confirmation even in full-access
+  assert.ok(highRiskOperation('file:delete', outsideFile))
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'file:delete', resource: outsideFile }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'rm -rf tmpdir', command: 'rm -rf tmpdir' }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'sudo ls', command: 'sudo ls' }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'defaults write com.apple.finder foo 1', command: 'defaults write com.apple.finder foo 1' }).decision, 'ask')
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'computer:input', resource: 'click confirm payment', command: 'pay order' }).decision, 'ask')
+  // Destructive system commands stay hard-denied
+  assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'rm -rf /', command: 'rm -rf /' }).decision, 'deny')
+})
+
+test('real outside-workspace file read/write and host-user command execution work in full-access while protecting credentials and engine data', async (t) => {
+  const engineDir = await tempDir(t, 'zxa-eng-')
+  const workspace = await tempDir(t, 'zxa-proj-')
+  const outsideDir = await tempDir(t, 'zxa-outside-')
+  const outsideFile = path.join(outsideDir, 'external.txt')
+  const outsideEnv = path.join(outsideDir, '.env')
+  await writeFile(outsideFile, 'hello-outside\n')
+  await writeFile(outsideEnv, 'API_KEY=secret\n')
+
+  const perms = new PermissionEngine(engineDir)
+  await perms.initialize()
+  const config = new ConfigStore(engineDir)
+  const ctxBase = {
+    root: workspace,
+    engineDirectory: engineDir,
+    sessionId: 's1',
+    turnId: 't1',
+    partId: 'p1',
+    signal: new AbortController().signal,
+    checkpoints: new Checkpoints(path.join(engineDir, 'checkpoints')),
+    commandLogs: new CommandLogs(path.join(engineDir, 'logs')),
+    approvals: new ApprovalGate(),
+    permissions: perms,
+    hooks: new Hooks(engineDir),
+    skills: new Skills(engineDir, config),
+    onApproval: () => {},
+    onOutput: () => {},
+    onCheckpoint: () => {},
+    onCommandComplete: () => {},
+  }
+
+  // plan mode MUST deny outside-workspace read
+  await assert.rejects(
+    executeTool('read_file', { path: outsideFile }, { ...ctxBase, mode: 'plan' }),
+    /plan|outside|restrict/i,
+  )
+
+  // full-access mode CAN read and write outside workspace
+  const readRes = await executeTool('read_file', { path: outsideFile }, { ...ctxBase, mode: 'full-access' })
+  assert.match(readRes.output, /hello-outside/)
+
+  const writeRes = await executeTool('write_file', { path: outsideFile, content: 'updated-outside\n' }, { ...ctxBase, mode: 'full-access' })
+  assert.match(writeRes.output, /updated-outside/)
+  assert.equal(await readFile(outsideFile, 'utf8'), 'updated-outside\n')
+
+  // Even in full-access, credentials (.env) and Z Engine data directory MUST remain blocked
+  await assert.rejects(
+    executeTool('read_file', { path: outsideEnv }, { ...ctxBase, mode: 'full-access' }),
+    /credentials|protected|敏感/i,
+  )
+  await assert.rejects(
+    executeTool('write_file', { path: path.join(engineDir, 'config.json'), content: '{}' }, { ...ctxBase, mode: 'full-access' }),
+    /engine-data-boundary|Z Engine/i,
+  )
+
+  // full-access run_command uses host-user policy and can read outsideFile directly
+  const cmd = process.platform === 'win32' ? `type "${outsideFile}"` : `cat "${outsideFile}"`
+  const cmdRes = await executeTool('run_command', { command: cmd }, { ...ctxBase, mode: 'full-access' })
+  assert.match(cmdRes.output, /updated-outside/)
+})
+
+test('ComputerUseController gates capabilities, refuses faking vision on non-vision models, handles emergency stop and revocation, and runs real OS probes', async (t) => {
+  const engineDir = await tempDir(t, 'zxa-cu-')
+  const controller = new ComputerUseController(engineDir)
+  await controller.initialize()
+
+  // Disabled by default -> 0 computer tools advertised
+  assert.equal(controller.config().enabled, false)
+  assert.equal(computerToolSchemas('full-access', controller.config()).length, 0)
+  assert.equal(toolDefinitions('full-access', false, false, controller.config()).some((d) => d.function.name.startsWith('computer_')), false)
+
+  // Enable all capabilities
+  await controller.updateConfig({
+    enabled: true,
+    capabilities: { files: true, screen: true, accessibility: true, apps: true, browser: true },
+    confirmScreenshotUpload: true,
+  })
+  assert.equal(computerToolSchemas('full-access', controller.config()).length, 13)
+  assert.equal(computerToolSchemas('plan', controller.config()).length, 4)
+
+  // Non-vision model MUST NOT fabricate visual ability
+  const noVision = await executeComputerTool('computer_screenshot', {}, {
+    controller,
+    sessionId: 's1',
+    signal: new AbortController().signal,
+    modelSupportsVision: false,
+  })
+  assert.match(noVision.output, /does not support image\/vision input/i)
+  assert.match(noVision.output, /computer_ui_tree/)
+
+  // Screenshot upload confirmation rejection blocks screenshot capture
+  await assert.rejects(
+    executeComputerTool('computer_screenshot', {}, {
+      controller,
+      sessionId: 's1',
+      signal: new AbortController().signal,
+      modelSupportsVision: true,
+      confirmUpload: async () => { throw new Error('User declined screenshot upload') },
+    }),
+    /User declined screenshot upload/,
+  )
+
+  // Real OS probe on macOS / Windows: process list + system permission status
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    const perms = await controller.checkSystemPermissions()
+    assert.equal(perms.platform, process.platform)
+    const procRes = await executeComputerTool('computer_process_list', { limit: 5 }, {
+      controller,
+      sessionId: 's1',
+      signal: new AbortController().signal,
+    })
+    assert.match(procRes.output, /"pid":/)
+  }
+
+  // Emergency Stop immediately blocks subsequent actions until resumed
+  const stopped = controller.emergencyStop()
+  assert.equal(stopped.state.emergencyStopped, true)
+  await assert.rejects(
+    executeComputerTool('computer_process_list', { limit: 3 }, {
+      controller,
+      sessionId: 's1',
+      signal: new AbortController().signal,
+    }),
+    /Emergency Stop/i,
+  )
+  controller.resumeAfterStop()
+
+  // Revoking all capabilities disables Computer Use immediately
+  await controller.revokeAll()
+  assert.equal(controller.config().enabled, false)
+  assert.ok(controller.auditLog(20).length >= 3)
+})
