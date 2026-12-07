@@ -161,12 +161,37 @@
   .typing-dot:nth-child(3) {
     animation-delay: 280ms;
   }
+
+  .thinking-fluid-fill {
+    background-size: 240% 100%;
+    animation: thinking-flow 4.2s ease-in-out infinite;
+    will-change: background-position, width;
+  }
 }
 
 :root[data-motion='reduced'] .typing-dot,
-:root[data-motion='reduced'] .animate-soft-pulse {
+:root[data-motion='reduced'] .animate-soft-pulse,
+:root[data-motion='reduced'] .thinking-fluid-fill {
   animation: none !important;
   opacity: 0.7;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .thinking-fluid-fill {
+    animation: none !important;
+  }
+}
+
+@keyframes thinking-flow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
 }
 
 @keyframes typing-dot {

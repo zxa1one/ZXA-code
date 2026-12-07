@@ -24,9 +24,65 @@ import type {
   Project,
   PullRequestSummary,
   SettingsPageId,
+  SidebarMode,
   SidebarRows,
 } from '../types'
 
+export const SIDEBAR_DEFAULT_WIDTH = 224
+export const SIDEBAR_MIN_WIDTH = 190
+export const SIDEBAR_MAX_WIDTH = 300
+export const SIDEBAR_MINI_WIDTH = 48
+
+export function clampSidebarWidth(width: number): number {
+  if (!Number.isFinite(width)) return SIDEBAR_DEFAULT_WIDTH
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(width)))
+}
+
+const THINKING_RANK: Record<string, number> = {
+  off: 0,
+  none: 0,
+  default: 1,
+  minimal: 2,
+  low: 3,
+  medium: 4,
+  high: 5,
+  xhigh: 6,
+  max: 7,
+}
+
+export function sortThinkingOptions(options: { id: string; label: string }[]) {
+  return [...options].sort((a, b) => {
+    const rankA = THINKING_RANK[a.id.toLowerCase()] ?? 3.5
+    const rankB = THINKING_RANK[b.id.toLowerCase()] ?? 3.5
+    return rankA - rankB
+  })
+}
+
+export function highestThinkingId(options: { id: string }[]): string {
+  const ordered = options
+    .filter((o) => o.id && o.id !== 'default')
+    .sort((a, b) => (THINKING_RANK[a.id.toLowerCase()] ?? 3.5) - (THINKING_RANK[b.id.toLowerCase()] ?? 3.5))
+  if (ordered.length > 0) return ordered[ordered.length - 1].id
+  return options[0]?.id ?? ''
+}
+
+export function modelSupportsThinking(model?: ModelOption): boolean {
+  if (!model) return false
+  const meaningful = model.thinkingOptions.filter((o) => o.id && o.id !== 'default')
+  return meaningful.length >= 2
+}
+
+export function resolveThinkingForModel(
+  model: ModelOption | undefined,
+  prefs: Pick<GeneralPreferences, 'defaultThinkingId' | 'modelThinkingOverrides'>,
+): string {
+  if (!model || !modelSupportsThinking(model)) return ''
+  const ids = new Set(model.thinkingOptions.map((o) => o.id))
+  const override = prefs.modelThinkingOverrides?.[model.id]
+  if (override && ids.has(override)) return override
+  if (prefs.defaultThinkingId && ids.has(prefs.defaultThinkingId)) return prefs.defaultThinkingId
+  return highestThinkingId(model.thinkingOptions)
+}
 const PREFERENCES_KEY = 'zcode.desktop.preferences.v1'
 const LEGACY_PREFERENCES_KEY = 'opencode.desktop.preferences.v1'
 const USER_PROJECTS_KEY = 'zcode.desktop.user-projects.v1'
@@ -85,6 +141,11 @@ const defaultPreferences: GeneralPreferences = {
   defaultThinkingId: '',
   sidebarGroupBy: 'project',
   sidebarRows: 'one-line',
+  sidebarMode: 'expanded',
+  sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
+  codeBlockColorMode: 'theme',
+  codeBlockCustomColor: '#3B82F6',
+  modelThinkingOverrides: {},
   showPullRequests: true,
   showInMenuBar: true,
   completionNotifications: true,
@@ -141,6 +202,30 @@ function loadPreferences(): GeneralPreferences {
         ? parsed.userBubbleCustomColor.toUpperCase() : defaultUserBubbleCustomColor,
       backgroundOpacity: opacity,
       vibrancy: Boolean(parsed.vibrancy),
+      sidebarMode:
+        parsed.sidebarMode === 'expanded' || parsed.sidebarMode === 'mini' || parsed.sidebarMode === 'hidden'
+          ? parsed.sidebarMode
+          : defaultPreferences.sidebarMode,
+      sidebarWidth:
+        typeof parsed.sidebarWidth === 'number'
+          ? clampSidebarWidth(parsed.sidebarWidth)
+          : defaultPreferences.sidebarWidth,
+      codeBlockColorMode:
+        parsed.codeBlockColorMode === 'theme' || parsed.codeBlockColorMode === 'bubble' || parsed.codeBlockColorMode === 'custom'
+          ? parsed.codeBlockColorMode
+          : defaultPreferences.codeBlockColorMode,
+      codeBlockCustomColor:
+        typeof parsed.codeBlockCustomColor === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.codeBlockCustomColor)
+          ? parsed.codeBlockCustomColor.toUpperCase()
+          : defaultPreferences.codeBlockCustomColor,
+      modelThinkingOverrides:
+        parsed.modelThinkingOverrides && typeof parsed.modelThinkingOverrides === 'object' && !Array.isArray(parsed.modelThinkingOverrides)
+          ? Object.fromEntries(
+              Object.entries(parsed.modelThinkingOverrides).filter(
+                ([k, v]) => typeof k === 'string' && typeof v === 'string',
+              ),
+            )
+          : {},
       mainSurfaceFeatures: {
         ...defaultMainSurfaceFeatures,
         ...(parsed.mainSurfaceFeatures && typeof parsed.mainSurfaceFeatures === 'object' ? parsed.mainSurfaceFeatures : {}),
@@ -254,8 +339,13 @@ function normaliseModel(
   const provider = providers.find((item) => item.id === model.providerID)
   const category = modelCategory(model, provider)
   const variants = Object.keys(model.variants)
-  const preferredVariant = model.defaultVariant && variants.includes(model.defaultVariant)
-    ? model.defaultVariant : variants[0] ?? ''
+  const sortedOptions = sortThinkingOptions(
+    variants.map((id) => ({ id, label: model.variants[id].label || variantLabel(id) })),
+  )
+  // Default thinking intensity is the highest supported level for the model (never forced if unsupported).
+  const preferredVariant = sortedOptions.filter((o) => o.id && o.id !== 'default').length >= 2
+    ? highestThinkingId(sortedOptions)
+    : ''
 
   return {
     id: `${model.providerID}/${model.id}`,
@@ -265,7 +355,7 @@ function normaliseModel(
     category,
     name: model.name,
     description: modelDescription(model, category),
-    thinkingOptions: variants.map((id) => ({ id, label: model.variants[id].label || variantLabel(id) })),
+    thinkingOptions: sortedOptions,
     defaultThinkingId: preferredVariant,
     contextLimit: model.limit?.context,
     supportsTools: Boolean(model.capabilities?.tools),
@@ -368,6 +458,8 @@ interface AppState {
   showPullRequests: boolean
   showSettledChats: boolean
   sidebarOpen: boolean
+  sidebarMode: SidebarMode
+  sidebarWidth: number
   rightPanelOpen: boolean
   searchOpen: boolean
   settingsMode: boolean
@@ -414,6 +506,8 @@ interface AppState {
   setSelectedProject: (projectId: string) => void
   setSelectedModel: (modelId: string) => void
   setSelectedThinkingLevel: (level: string) => void
+  setGlobalDefaultThinking: (level: string) => void
+  setModelThinkingOverride: (modelId: string, level: string | null) => void
   toggleFavoriteModel: (modelId: string) => void
   setPermissionMode: (mode: PermissionModeId) => void
   setDefaultPermissionMode: (mode: PermissionModeId) => void
@@ -433,6 +527,9 @@ interface AppState {
   setShowPullRequests: (show: boolean) => void
   setShowSettledChats: (show: boolean) => void
   toggleSidebar: () => void
+  setSidebarMode: (mode: SidebarMode) => void
+  setSidebarWidth: (width: number) => void
+  cycleSidebarMode: () => void
   toggleRightPanel: () => void
   openSearch: () => void
   closeSearch: () => void
@@ -472,11 +569,15 @@ export const useAppStore = create<AppState>((set, get) => {
     const state = get()
     const model = state.models.find((item) => item.id === state.selectedModelId)
     if (state.engineStatus !== 'online' || !model) return
+    const thinkingSupported = modelSupportsThinking(model)
+    const validThinking = thinkingSupported && model.thinkingOptions.some((o) => o.id === state.selectedThinkingLevel)
+      ? state.selectedThinkingLevel
+      : undefined
     return {
       id: crypto.randomUUID(), draft, modelName: model.name,
       options: {
         model: { providerID: model.providerID, id: model.modelID },
-        thinking: state.selectedThinkingLevel,
+        ...(validThinking ? { thinking: validThinking } : {}),
         mode: engineModes[state.permissionMode],
         language: state.preferences.language,
         replyStyle: state.preferences.replyStyle,
@@ -697,13 +798,13 @@ export const useAppStore = create<AppState>((set, get) => {
       models[0]
 
     if (!model) return { selectedModelId: '', selectedThinkingLevel: '' }
+    const prefs = get().preferences
     const thinking =
       model.id === preferredID &&
+      modelSupportsThinking(model) &&
       model.thinkingOptions.some((option) => option.id === preferredThinking)
         ? preferredThinking
-        : model.thinkingOptions.some((option) => option.id === model.defaultThinkingId)
-          ? model.defaultThinkingId
-          : model.thinkingOptions[0]?.id ?? ''
+        : resolveThinkingForModel(model, prefs)
 
     return { selectedModelId: model.id, selectedThinkingLevel: thinking }
   }
@@ -818,7 +919,9 @@ export const useAppStore = create<AppState>((set, get) => {
     sidebarRows: initialPreferences.sidebarRows,
     showPullRequests: initialPreferences.showPullRequests,
     showSettledChats: true,
-    sidebarOpen: true,
+    sidebarOpen: initialPreferences.sidebarMode !== 'hidden',
+    sidebarMode: initialPreferences.sidebarMode,
+    sidebarWidth: initialPreferences.sidebarWidth,
     rightPanelOpen: false,
     searchOpen: false,
     settingsMode: false,
@@ -1336,11 +1439,32 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       set({
         selectedModelId: model.id,
-        selectedThinkingLevel: model.defaultThinkingId,
+        selectedThinkingLevel: resolveThinkingForModel(model, get().preferences),
       })
     },
 
     setSelectedThinkingLevel: (level) => set({ selectedThinkingLevel: level }),
+
+    setGlobalDefaultThinking: (level) => {
+      get().updatePreferences({ defaultThinkingId: level })
+      const state = get()
+      const current = state.models.find((m) => m.id === state.selectedModelId)
+      if (current && !state.preferences.modelThinkingOverrides?.[current.id]) {
+        set({ selectedThinkingLevel: resolveThinkingForModel(current, { ...state.preferences, defaultThinkingId: level }) })
+      }
+    },
+
+    setModelThinkingOverride: (modelId, level) => {
+      const currentOverrides = { ...(get().preferences.modelThinkingOverrides ?? {}) }
+      if (!level) delete currentOverrides[modelId]
+      else currentOverrides[modelId] = level
+      get().updatePreferences({ modelThinkingOverrides: currentOverrides })
+      const state = get()
+      if (state.selectedModelId === modelId) {
+        const model = state.models.find((m) => m.id === modelId)
+        set({ selectedThinkingLevel: resolveThinkingForModel(model, { ...state.preferences, modelThinkingOverrides: currentOverrides }) })
+      }
+    },
 
     toggleFavoriteModel: (modelId) =>
       set((state) => ({
@@ -1563,7 +1687,27 @@ export const useAppStore = create<AppState>((set, get) => {
       get().updatePreferences({ showPullRequests: show })
     },
     setShowSettledChats: (show) => set({ showSettledChats: show }),
-    toggleSidebar: () => set((state) => ({ sidebarOpen: !state.sidebarOpen })),
+    toggleSidebar: () => {
+      const current = get().sidebarMode
+      const next: SidebarMode = current === 'hidden' ? 'expanded' : 'hidden'
+      set({ sidebarMode: next, sidebarOpen: next !== 'hidden' })
+      get().updatePreferences({ sidebarMode: next })
+    },
+    setSidebarMode: (mode) => {
+      set({ sidebarMode: mode, sidebarOpen: mode !== 'hidden' })
+      get().updatePreferences({ sidebarMode: mode })
+    },
+    setSidebarWidth: (width) => {
+      const clamped = clampSidebarWidth(width)
+      set({ sidebarWidth: clamped })
+      get().updatePreferences({ sidebarWidth: clamped })
+    },
+    cycleSidebarMode: () => {
+      const current = get().sidebarMode
+      const next: SidebarMode = current === 'expanded' ? 'mini' : current === 'mini' ? 'hidden' : 'expanded'
+      set({ sidebarMode: next, sidebarOpen: next !== 'hidden' })
+      get().updatePreferences({ sidebarMode: next })
+    },
     toggleRightPanel: () => set((state) => ({ rightPanelOpen: !state.rightPanelOpen })),
     openSearch: () => set({ searchOpen: true }),
     closeSearch: () => set({ searchOpen: false }),

@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { MotionConfig } from 'framer-motion'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { EngineNotice } from './components/EngineNotice'
 import { ProjectCreateDialog } from './components/ProjectCreateDialog'
 import { PreviewPanel } from './components/PreviewPanel'
@@ -155,7 +155,20 @@ export default function App() {
       ? preferences.userBubbleCustomColor
       : userBubbleTints[preferences.userBubbleColor]
     document.documentElement.style.setProperty('--chat-user-tint', tint)
-  }, [preferences.userBubbleColor, preferences.userBubbleCustomColor])
+
+    const codeBlockTint =
+      preferences.codeBlockColorMode === 'bubble'
+        ? tint
+        : preferences.codeBlockColorMode === 'custom' && /^#[0-9a-f]{6}$/i.test(preferences.codeBlockCustomColor)
+          ? preferences.codeBlockCustomColor
+          : 'var(--accent-primary)'
+    document.documentElement.style.setProperty('--codeblock-tint', codeBlockTint)
+  }, [
+    preferences.userBubbleColor,
+    preferences.userBubbleCustomColor,
+    preferences.codeBlockColorMode,
+    preferences.codeBlockCustomColor,
+  ])
 
   useEffect(() => {
     document.documentElement.lang = preferences.language
@@ -252,19 +265,37 @@ export default function App() {
     >
       <div className="flex h-screen w-full flex-col overflow-hidden text-primary">
         <TopBar />
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 overflow-hidden">
           <Sidebar />
-          {settingsMode ? (
-            <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
-              <SettingsView />
-            </Suspense>
-          ) : (
-            <>
-              <Workspace />
-              <PreviewPanel />
-              <RightPanel />
-            </>
-          )}
+          <AnimatePresence mode="wait" initial={false}>
+            {settingsMode ? (
+              <motion.div
+                key="settings-shell"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="flex min-w-0 flex-1"
+              >
+                <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
+                  <SettingsView />
+                </Suspense>
+              </motion.div>
+            ) : (
+              <motion.div
+                key="workspace-shell"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className="flex min-w-0 flex-1"
+              >
+                <Workspace />
+                <PreviewPanel />
+                <RightPanel />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
         <SearchPalette />
         <EngineNotice />

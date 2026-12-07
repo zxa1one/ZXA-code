@@ -17,7 +17,7 @@ import { IconButton } from './ui/Controls'
 import { MotionButton } from './ui/MotionButton'
 
 export function TopBar() {
-  const sidebarOpen = useAppStore((state) => state.sidebarOpen)
+  const sidebarMode = useAppStore((state) => state.sidebarMode)
   const rightPanelOpen = useAppStore((state) => state.rightPanelOpen)
   const settingsMode = useAppStore((state) => state.settingsMode)
   const settingsPage = useAppStore((state) => state.settingsPage)
@@ -39,7 +39,7 @@ export function TopBar() {
       'ZXA code',
   )
 
-  const toggleSidebar = useAppStore((state) => state.toggleSidebar)
+  const cycleSidebarMode = useAppStore((state) => state.cycleSidebarMode)
   const toggleRightPanel = useAppStore((state) => state.toggleRightPanel)
   const previewOpen = usePreviewStore((state) => state.open)
   const togglePreview = usePreviewStore((state) => state.toggle)
@@ -57,11 +57,15 @@ export function TopBar() {
       <div className="flex items-center gap-0.5">
         <IconButton
           label={
-            sidebarOpen ? t('topbar.collapseSidebar') : t('topbar.expandSidebar')
+            sidebarMode === 'expanded'
+              ? (language === 'zh-CN' ? '切换为迷你侧栏' : 'Switch to mini sidebar')
+              : sidebarMode === 'mini'
+                ? (language === 'zh-CN' ? '隐藏侧栏' : 'Hide sidebar')
+                : t('topbar.expandSidebar')
           }
-          active={sidebarOpen}
+          active={sidebarMode !== 'hidden'}
           icon={<PanelLeft size={16} strokeWidth={1.7} />}
-          onClick={toggleSidebar}
+          onClick={cycleSidebarMode}
         />
         <IconButton
           label={t('topbar.back')}

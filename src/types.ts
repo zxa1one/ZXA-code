@@ -5,6 +5,8 @@ export type PermissionModeId = 'ask' | 'auto' | 'plan' | 'full'
 
 export type GroupByMode = 'status' | 'project' | 'date' | 'none' | 'running'
 export type SidebarRows = 'one-line' | 'two-lines'
+export type SidebarMode = 'expanded' | 'mini' | 'hidden'
+export type CodeBlockColorMode = 'theme' | 'bubble' | 'custom'
 
 export type ModelProviderId =
   | 'aliyun'
@@ -68,6 +70,11 @@ export interface GeneralPreferences {
   defaultThinkingId: string
   sidebarGroupBy: GroupByMode
   sidebarRows: SidebarRows
+  sidebarMode: SidebarMode
+  sidebarWidth: number
+  codeBlockColorMode: CodeBlockColorMode
+  codeBlockCustomColor: string
+  modelThinkingOverrides: Record<string, string>
   showPullRequests: boolean
   showInMenuBar: boolean
   completionNotifications: boolean

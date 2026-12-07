@@ -9,7 +9,7 @@ import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import { composerKey, emptyDraft, hasDraftContent } from '../lib/composer'
 import { pressSpring } from '../lib/motion'
-import { useAppStore } from '../store/useAppStore'
+import { modelSupportsThinking, useAppStore } from '../store/useAppStore'
 import { PromptPills } from './chat/PromptPills'
 import { FileSuggestions, useFileSuggestions } from './composer/FileSuggestions'
 import { MessageQueue } from './composer/MessageQueue'
@@ -18,6 +18,7 @@ import { PermissionPicker } from './composer/PermissionPicker'
 import { SkillSuggestions, useSkillSuggestions } from './composer/SkillSuggestions'
 import { PixelDino } from './PixelDino'
 import { MotionButton } from './ui/MotionButton'
+import { ThinkingSlider } from './ui/ThinkingSlider'
 
 const MAX_FILES = 4
 const MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -32,7 +33,11 @@ function readAttachment(file: File) {
 }
 
 export function Composer() {
-  const { t } = useI18n()
+  const selectedModel = useAppStore((state) => state.models.find((item) => item.id === state.selectedModelId))
+  const selectedThinkingLevel = useAppStore((state) => state.selectedThinkingLevel)
+  const setSelectedThinkingLevel = useAppStore((state) => state.setSelectedThinkingLevel)
+  const thinkingSupported = modelSupportsThinking(selectedModel)
+  const { language, t } = useI18n()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
@@ -354,6 +359,18 @@ export function Composer() {
             </MotionButton>
             <span className="mx-1.5 h-3.5 w-px bg-line" />
             <ModelPicker />
+            {selectedModel && thinkingSupported && (
+              <>
+                <span className="mx-1.5 h-3.5 w-px bg-line" />
+                <ThinkingSlider
+                  compact
+                  options={selectedModel.thinkingOptions}
+                  value={selectedThinkingLevel}
+                  onChange={setSelectedThinkingLevel}
+                  label={language === 'zh-CN' ? '思考强度（仅当前对话）' : 'Thinking intensity (this chat)'}
+                />
+              </>
+            )}
             <PermissionPicker />
           </div>
 

@@ -1,18 +1,16 @@
-import { Fragment, isValidElement, useMemo, useRef, useState } from 'react'
+import { Fragment, isValidElement, useMemo } from 'react'
 import type { ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Check, Code2, Copy, FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
-import { Highlight } from 'prism-react-renderer'
-import type { Language, PrismTheme } from 'prism-react-renderer'
+import { FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
 import type { FileLocation } from '../../electron/engine/contracts'
 import { fileName } from '../lib/composer'
 import { useI18n } from '../i18n/useI18n'
-import { MotionButton } from './ui/MotionButton'
+import { CodeBlock } from './CodeBlock'
 
 type OpenLocation = (location: FileLocation) => void
-type InlineCodeKind = 'path' | 'command' | 'code'
+type InlineCodeKind = 'path' | 'command' | 'code' | 'success' | 'danger'
 
 const PATH_EXTENSIONS = /\.(?:tsx?|jsx?|mjs|cjs|jsonc?|ya?ml|toml|md|mdx|txt|sh|zsh|bash|fish|css|scss|less|html|xml|svg|png|jpe?g|ico|icns|dmg|exe|app|py|rs|go|java|kt|c|cc|cpp|h|hpp|rb|php|sql|env|conf|cfg|ini|lock|log|csv|pdf|docx?|zip|tar|gz)$/i
 
@@ -30,7 +28,19 @@ function parseLocation(text: string): FileLocation | undefined {
 function classifyInlineCode(raw: string): InlineCodeKind {
   const text = raw.trim()
   if (!text) return 'code'
-  // Shell commands, pipelines, flags, or keystrokes
+  // Real errors & destructive operations (red)
+  if (
+    /^(?:ERROR|FATAL|FAILED|FAILURE|DENIED|EACCES|ENOENT|EPERM|ETIMEDOUT|PANIC|CRITICAL|ERR_[A-Z0-9_]+|HTTP\s+[45]\d\d)$/i.test(text) ||
+    /\brm\s+-[a-z]*[rf][a-z]*\s+(?:\/|~|\$HOME|\*)/i.test(text) ||
+    /\b(?:mkfs|wipefs|dd\s+if=|git\s+push\s+--force|DROP\s+TABLE)\b/i.test(text)
+  ) {
+    return 'danger'
+  }
+  // Explicit success states (green)
+  if (/^(?:PASS|PASSED|SUCCESS|OK|VALID|DONE|200\s+OK|0\s+failed|0\s+errors?)$/i.test(text)) {
+    return 'success'
+  }
+  // Shell commands, pipelines, flags, or keystrokes (purple)
   if (
     COMMAND_PREFIX.test(text) ||
     /(?:^|\s)--?[a-zA-Z][\w-]*$/.test(text) && text.startsWith('-') ||
@@ -39,7 +49,7 @@ function classifyInlineCode(raw: string): InlineCodeKind {
   ) {
     return 'command'
   }
-  // File paths, directories, dotfiles, or filenames with known extensions (no spaces)
+  // File paths, directories, dotfiles, or filenames with known extensions (blue)
   if (!/\s/.test(text)) {
     if (
       /^(?:~\/|\.{1,2}\/|\/[\w.@+-]|[A-Za-z]:\\)/.test(text) ||
@@ -57,6 +67,8 @@ const inlineChipStyles: Record<InlineCodeKind, string> = {
   path: 'border-[var(--chat-inline-path-border)] bg-[var(--chat-inline-path-bg)] text-[var(--chat-inline-path)]',
   command: 'border-[var(--chat-inline-cmd-border)] bg-[var(--chat-inline-cmd-bg)] text-[var(--chat-inline-cmd)]',
   code: 'border-[var(--chat-inline-code-border)] bg-[var(--chat-inline-code-bg)] text-[var(--chat-inline-code)]',
+  success: 'border-[var(--chat-inline-success-border)] bg-[var(--chat-inline-success-bg)] text-[var(--chat-inline-success)]',
+  danger: 'border-[var(--chat-inline-danger-border)] bg-[var(--chat-inline-danger-bg)] text-[var(--chat-inline-danger)]',
 }
 
 function InlineCodeChip({ code, onOpenLocation }: { code: string; onOpenLocation?: OpenLocation }) {
@@ -122,155 +134,6 @@ export function InlineText({ text, onOpenLocation }: { text: string; onOpenLocat
         return <Fragment key={`${token}-${index}`}>{token}</Fragment>
       })}
     </>
-  )
-}
-
-const codeTheme: PrismTheme = {
-  plain: {
-    color: 'var(--text-code)',
-    backgroundColor: 'transparent',
-  },
-  styles: [
-    {
-      types: ['comment', 'prolog', 'doctype', 'cdata'],
-      style: { color: 'var(--syntax-comment)', fontStyle: 'italic' },
-    },
-    {
-      types: ['punctuation'],
-      style: { color: 'var(--syntax-punctuation)' },
-    },
-    {
-      types: ['namespace'],
-      style: { opacity: 0.78 },
-    },
-    {
-      types: ['property', 'tag', 'constant', 'symbol', 'deleted'],
-      style: { color: 'var(--syntax-tag)' },
-    },
-    {
-      types: ['boolean', 'number'],
-      style: { color: 'var(--syntax-number)' },
-    },
-    {
-      types: ['selector', 'attr-name', 'string', 'char', 'builtin', 'inserted'],
-      style: { color: 'var(--syntax-string)' },
-    },
-    {
-      types: ['operator', 'entity', 'url', 'variable'],
-      style: { color: 'var(--syntax-punctuation)' },
-    },
-    {
-      types: ['atrule', 'attr-value', 'function', 'class-name'],
-      style: { color: 'var(--syntax-function)' },
-    },
-    {
-      types: ['keyword'],
-      style: { color: 'var(--syntax-keyword)' },
-    },
-    {
-      types: ['regex', 'important'],
-      style: { color: 'var(--syntax-number)' },
-    },
-  ],
-}
-
-const languageAliases: Record<string, Language> = {
-  ts: 'tsx',
-  typescript: 'tsx',
-  js: 'jsx',
-  javascript: 'jsx',
-  sh: 'bash',
-  shell: 'bash',
-  zsh: 'bash',
-  jsonc: 'json',
-  yml: 'yaml',
-  text: 'plain',
-  '': 'plain',
-}
-
-const languageLabels: Record<string, string> = {
-  bash: 'Bash',
-  sh: 'Shell',
-  shell: 'Shell',
-  zsh: 'Zsh',
-  ts: 'TypeScript',
-  tsx: 'TSX',
-  typescript: 'TypeScript',
-  js: 'JavaScript',
-  jsx: 'JSX',
-  javascript: 'JavaScript',
-  json: 'JSON',
-  jsonc: 'JSON',
-  yaml: 'YAML',
-  yml: 'YAML',
-  py: 'Python',
-  python: 'Python',
-  sql: 'SQL',
-  css: 'CSS',
-  html: 'HTML',
-  xml: 'XML',
-  md: 'Markdown',
-  markdown: 'Markdown',
-  diff: 'Diff',
-}
-
-function CodeBlock({ language, code }: { language: string; code: string }) {
-  const { t } = useI18n()
-  const [copied, setCopied] = useState(false)
-  const resetTimer = useRef<number | null>(null)
-  const normalizedLanguage = language.toLowerCase()
-  const isShell = ['bash', 'sh', 'shell', 'zsh', 'fish'].includes(normalizedLanguage)
-  const displayLanguage = languageLabels[normalizedLanguage] ?? (language || t('markdown.code'))
-
-  const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(code)
-      setCopied(true)
-      if (resetTimer.current) window.clearTimeout(resetTimer.current)
-      resetTimer.current = window.setTimeout(() => setCopied(false), 1600)
-    } catch {
-      setCopied(false)
-    }
-  }
-
-  return (
-    <div className="my-4 overflow-hidden rounded-[var(--radius-control)] border border-line-strong bg-sidebar">
-      <div className="flex h-[34px] items-center justify-between border-b border-line bg-surface pl-3 pr-2">
-        <span className="flex items-center gap-1.5 font-mono text-[12px] tracking-[0.02em] text-muted-fg">
-          {isShell ? <Terminal size={12.5} aria-hidden="true" /> : <Code2 size={12.5} aria-hidden="true" />}
-          {displayLanguage}
-        </span>
-        <MotionButton
-          type="button"
-          onClick={copyCode}
-          aria-label={t('markdown.copyCode')}
-          className="flex h-6 items-center gap-1 rounded-[5px] px-1.5 text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary"
-        >
-          {copied ? <Check size={11.5} /> : <Copy size={11.5} />}
-          {copied ? t('chat.copied') : t('chat.copy')}
-        </MotionButton>
-      </div>
-      <Highlight
-        theme={codeTheme}
-        code={code}
-        language={languageAliases[normalizedLanguage] ?? (normalizedLanguage as Language)}
-      >
-        {({ className, style, tokens, getLineProps, getTokenProps }) => (
-          <pre
-            className={`${className} overflow-x-auto p-3.5 font-mono text-[13px] leading-[1.72]`}
-            style={{ ...style, background: 'transparent' }}
-          >
-            {tokens.map((line, lineIndex) => (
-              <div key={lineIndex} {...getLineProps({ line })}>
-                {line.map((token, tokenIndex) => (
-                  <span key={tokenIndex} {...getTokenProps({ token })} />
-                ))}
-              </div>
-            ))}
-          </pre>
-        )}
-      </Highlight>
-    </div>
   )
 }
 

@@ -2,6 +2,14 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.1.0 · 2026-12-07
+
+- **左侧栏紧凑化与三态模式**：默认展开宽度优化为 `224px`，支持 `190–300px` 自由拖拽调宽（双击还原默认），新增 `48px` 迷你侧栏模式（保留小恐龙设置入口、新建对话、搜索及用户开启的扩展快捷图标）与完全隐藏模式，宽度与折叠状态自动持久化。
+- **流体式思考强度调节器**：将思考强度升级为 60 FPS 弹簧物理连续拖动滑块，拖动轻微形变、松手柔和吸附，填充区域随强度增强呈现流动渐变（最高档位低饱和度多彩流体渐变）；默认自动采用当前模型支持的最高档位，支持单次对话临时调节、全局默认配置与模型专属默认覆盖，不支持思考强度的模型自动隐藏且不发送无效推理参数。
+- **正文彩色语义高亮与统一 CodeBlock**：完整保留并强化 5 类正文行内代码语义高亮（紫色命令、蓝色路径、琥珀色参数、绿色成功、红色错误/危险），与主题色完全解耦；Bash/Shell 代码块支持真正语法高亮，Text 代码块保留等宽与缩进并支持日志级别柔和点亮，超长代码块支持折叠展开与精确原样复制。
+- **代码块外观自定义**：在「设置 → 外观」新增三种代码块颜色模式（跟随应用主题 / 跟随对话气泡 / 独立自定义）、6 种预设色板（冰川蓝、星云紫、翡翠绿、珊瑚红、琥珀金、经典灰）及 Bash + Text 实时预览。
+- **全局交互动效升级**：优化侧栏、主界面与设置转场、复制反馈等 Apple 风格克制动效，全面尊重系统减少动态效果设置。
+
 ## v6.0.0 · 2026-12-07
 
 - **内核升级至 Z Engine 3.0**：明确 Agent Runtime、Context Engine、Security Engine、Model Gateway、Extension Runtime、Observability Engine 与 Storage Layer 七大核心模块边界，前端通过纯 DTO 契约与主进程解耦。
@@ -89,7 +97,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.0.0-arm64.dmg`
+- `release/ZXA.code-6.1.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -101,8 +109,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.0.0-x64-setup.exe`
-- `release/ZXA.code-6.0.0-arm64-setup.exe`
+- `release/ZXA.code-6.1.0-x64-setup.exe`
+- `release/ZXA.code-6.1.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

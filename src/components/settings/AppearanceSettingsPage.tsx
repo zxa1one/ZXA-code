@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  Code2,
   Footprints,
   LayoutGrid,
   MessageSquare,
@@ -18,6 +19,7 @@ import { isMacPlatform } from '../../lib/platform'
 import { defaultMainSurfaceFeatures, useAppStore } from '../../store/useAppStore'
 import type {
   ChatWidth,
+  CodeBlockColorMode,
   FontScale,
   MainSurfaceFeatures,
   MotionPreference,
@@ -25,6 +27,7 @@ import type {
   ThemeMode,
   UserBubbleColor,
 } from '../../types'
+import { CodeBlock } from '../CodeBlock'
 import { Switch } from '../ui/Controls'
 import {
   SettingsCard,
@@ -45,11 +48,30 @@ const accentPresets = [
   { value: '#111113', key: 'settings.appearance.accentMono' as const },
 ]
 
+const codeBlockPresets = [
+  { value: '#3B82F6', zh: '冰川蓝', en: 'Glacier Blue' },
+  { value: '#7C3AED', zh: '星云紫', en: 'Nebula Purple' },
+  { value: '#10B981', zh: '翡翠绿', en: 'Emerald Green' },
+  { value: '#F43F5E', zh: '珊瑚红', en: 'Coral Red' },
+  { value: '#F59E0B', zh: '琥珀金', en: 'Amber Gold' },
+  { value: '#64748B', zh: '经典灰', en: 'Classic Slate' },
+]
+
+const SAMPLE_BASH_PREVIEW = `# Deploy and verify workspace build
+export NODE_ENV="production"
+npm run typecheck && npm test -- --reporter=spec ./tests`
+
+const SAMPLE_TEXT_PREVIEW = `[INFO]  Z Engine 3.0 initialized (sandbox=seatbelt)
+[PASS]  68 tests passed, 0 failed
+[WARN]  Cache miss on cold start; rebuilt index in 18ms`
+
 const appearanceDefaults = {
   themeMode: 'dark' as ThemeMode,
   accentColor: '#6B6CEB',
   userBubbleColor: 'accent' as UserBubbleColor,
   userBubbleCustomColor: defaultUserBubbleCustomColor,
+  codeBlockColorMode: 'theme' as CodeBlockColorMode,
+  codeBlockCustomColor: '#3B82F6',
   backgroundOpacity: 100,
   vibrancy: false,
   fontScale: 'standard' as FontScale,
@@ -315,6 +337,65 @@ export function AppearanceSettingsPage() {
             <span className="chat-user-bubble ml-auto w-fit rounded-2xl px-4 py-2 text-[13px] text-primary">
               {t('settings.appearance.bubblePreview')}
             </span>
+          </div>
+        </SettingsCard>
+
+        <SettingsCard
+          icon={Code2}
+          title={zh ? '代码块外观' : 'Code Block Appearance'}
+          description={
+            zh
+              ? '为 Bash、Text 与编程语言代码块配置低饱和度主题色，仅影响背景、标题栏与边框，不影响语法高亮色彩。'
+              : 'Customize low-saturation tint for Bash, Text, and code blocks. Affects container surface and borders without overriding syntax colors.'
+          }
+        >
+          <div className="space-y-4 p-4">
+            <SettingsSegment<CodeBlockColorMode>
+              options={[
+                { value: 'theme', label: zh ? '跟随应用主题' : 'Follow Theme' },
+                { value: 'bubble', label: zh ? '跟随对话气泡' : 'Follow Bubble' },
+                { value: 'custom', label: zh ? '独立自定义' : 'Custom' },
+              ]}
+              value={preferences.codeBlockColorMode}
+              onChange={(codeBlockColorMode) => updatePreferences({ codeBlockColorMode })}
+              layoutId="settings-codeblock-color-mode"
+              className="w-fit max-w-full flex-wrap"
+            />
+
+            {preferences.codeBlockColorMode === 'custom' && (
+              <div className="flex flex-wrap items-center gap-2.5">
+                {codeBlockPresets.map((preset) => {
+                  const active = preferences.codeBlockCustomColor.toUpperCase() === preset.value.toUpperCase()
+                  return (
+                    <MotionButton
+                      key={preset.value}
+                      type="button"
+                      onClick={() => updatePreferences({ codeBlockCustomColor: preset.value })}
+                      className={
+                        active
+                          ? 'flex h-8 items-center gap-2 rounded-full border border-line-focus bg-elevated pl-2 pr-3 text-[12.5px] font-medium text-primary'
+                          : 'flex h-8 items-center gap-2 rounded-full border border-line bg-surface pl-2 pr-3 text-[12.5px] text-secondary transition-colors hover:bg-hover hover:text-primary'
+                      }
+                    >
+                      <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: preset.value }} />
+                      <span>{zh ? preset.zh : preset.en}</span>
+                    </MotionButton>
+                  )
+                })}
+                <input
+                  type="color"
+                  value={/^#[0-9a-f]{6}$/i.test(preferences.codeBlockCustomColor) ? preferences.codeBlockCustomColor : '#3B82F6'}
+                  onChange={(event) => updatePreferences({ codeBlockCustomColor: event.target.value.toUpperCase() })}
+                  aria-label={zh ? '自定义代码块颜色' : 'Custom code block color'}
+                  className="h-8 w-10 cursor-pointer rounded-[6px] border border-line bg-transparent p-0.5"
+                />
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+              <CodeBlock language="bash" code={SAMPLE_BASH_PREVIEW} />
+              <CodeBlock language="text" code={SAMPLE_TEXT_PREVIEW} />
+            </div>
           </div>
         </SettingsCard>
 

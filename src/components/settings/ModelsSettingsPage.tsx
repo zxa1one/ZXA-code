@@ -15,16 +15,16 @@ import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
 import { rowMotion } from '../../lib/motion'
 import { localConfigApi } from '../../services/zEngine'
-import { useAppStore } from '../../store/useAppStore'
+import { modelSupportsThinking, resolveThinkingForModel, useAppStore } from '../../store/useAppStore'
 import type { ModelOption } from '../../types'
 import { ProviderIcon } from '../icons/ProviderIcons'
 import type { ProviderIconId } from '../icons/ProviderIcons'
 import { Switch } from '../ui/Controls'
+import { ThinkingSlider } from '../ui/ThinkingSlider'
 import {
   SettingsCard,
   SettingsPageHeader,
   SettingsRow,
-  SettingsSegment,
 } from './SettingsUI'
 import { MotionButton } from '../ui/MotionButton'
 
@@ -57,6 +57,8 @@ export function ModelsSettingsPage() {
   const selectedModelId = useAppStore((state) => state.selectedModelId)
   const favoriteModelIds = useAppStore((state) => state.favoriteModelIds)
   const setDefaultModel = useAppStore((state) => state.setDefaultModel)
+  const setGlobalDefaultThinking = useAppStore((state) => state.setGlobalDefaultThinking)
+  const setModelThinkingOverride = useAppStore((state) => state.setModelThinkingOverride)
   const toggleFavoriteModel = useAppStore((state) => state.toggleFavoriteModel)
   const hideModel = useAppStore((state) => state.hideModel)
   const restoreModel = useAppStore((state) => state.restoreModel)
@@ -212,35 +214,33 @@ export function ModelsSettingsPage() {
             <SettingsRow
               title={t('settings.models.defaultThinking')}
               description={
-                defaultModel?.thinkingOptions.find(
-                  (option) => option.id === defaultModel.defaultThinkingId,
-                )?.label ||
-                defaultModel?.defaultThinkingId ||
-                t('settings.models.noThinking')
+                language === 'zh-CN'
+                  ? '全局默认思考强度（未单独覆盖的模型默认采用各自支持的最高档位，与单轮请求预算独立）。'
+                  : 'Global default thinking intensity (models without overrides default to their highest supported level, independent of request budget).'
               }
             >
-              {defaultModel && defaultModel.thinkingOptions.length > 0 ? (
-                <SettingsSegment
-                  options={defaultModel.thinkingOptions.map((option) => ({
-                    value: option.id,
-                    label: option.label,
-                  }))}
-                  value={
-                    (preferences.defaultModelId === defaultModel.id
-                      ? preferences.defaultThinkingId
-                      : defaultModel.defaultThinkingId) ||
-                    defaultModel.thinkingOptions[0]?.id ||
-                    ''
-                  }
-                  onChange={(thinkingId) =>
-                    setDefaultModel(defaultModel.id, thinkingId)
-                  }
-                  layoutId="settings-default-thinking"
+              {defaultModel && modelSupportsThinking(defaultModel) ? (
+                <ThinkingSlider
+                  options={defaultModel.thinkingOptions}
+                  value={resolveThinkingForModel(defaultModel, {
+                    defaultThinkingId: preferences.defaultThinkingId,
+                    modelThinkingOverrides: {},
+                  })}
+                  onChange={(thinkingId) => setGlobalDefaultThinking(thinkingId)}
+                  label={t('settings.models.defaultThinking')}
                 />
               ) : (
-                <span className="text-[12.5px] text-muted-fg">
-                  {t('settings.models.noThinking')}
-                </span>
+                <ThinkingSlider
+                  options={[]}
+                  value=""
+                  onChange={() => {}}
+                  disabled
+                  disabledReason={
+                    language === 'zh-CN'
+                      ? '当前模型不支持思考强度调节'
+                      : 'Current model does not support thinking levels'
+                  }
+                />
               )}
             </SettingsRow>
           </div>
@@ -393,6 +393,27 @@ export function ModelsSettingsPage() {
                                       {describeModel(model)}
                                     </div>
                                   </MotionButton>
+                                  {modelSupportsThinking(model) && (
+                                    <select
+                                      aria-label={language === 'zh-CN' ? `${model.name} 专属默认思考强度` : `${model.name} thinking override`}
+                                      value={preferences.modelThinkingOverrides?.[model.id] ?? ''}
+                                      onChange={(event) =>
+                                        setModelThinkingOverride(model.id, event.target.value || null)
+                                      }
+                                      className="h-7 rounded-[6px] border border-line bg-elevated px-1.5 text-[12px] text-secondary outline-none hover:border-line-strong focus:border-line-focus"
+                                    >
+                                      <option value="">
+                                        {language === 'zh-CN' ? '跟随全局/最高' : 'Follow global / max'}
+                                      </option>
+                                      {model.thinkingOptions
+                                        .filter((o) => o.id && o.id !== 'default')
+                                        .map((opt) => (
+                                          <option key={opt.id} value={opt.id}>
+                                            {opt.label}
+                                          </option>
+                                        ))}
+                                    </select>
+                                  )}
                                   <MotionButton
                                     type="button"
                                     onClick={() => toggleFavoriteModel(model.id)}
