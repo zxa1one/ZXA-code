@@ -1,5 +1,6 @@
 import { createReadStream } from 'node:fs'
-import { appendFile, mkdir, open, stat } from 'node:fs/promises'
+import { appendFile, mkdir, open, stat, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import type { TokenCounts, TokenSummary } from '../contracts.js'
@@ -133,7 +134,15 @@ export class Telemetry {
       this.#apply(state, entry)
       state.updatedAt = timestamp
       await writeJSON(this.summaryPath, state)
+      void this.#notifyTokenTracker()
       return structuredClone(state)
     })
+  }
+
+  async #notifyTokenTracker() {
+    const trackerDir = path.join(homedir(), '.tokentracker', 'tracker')
+    if (await stat(trackerDir).then((info) => info.isDirectory(), () => false)) {
+      await writeFile(path.join(trackerDir, 'notify.signal'), `${Date.now()}\n`, { mode: 0o600 }).catch(() => {})
+    }
   }
 }
