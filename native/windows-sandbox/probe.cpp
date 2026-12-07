@@ -127,7 +127,27 @@ int main(int argc, char**) {
   std::array<wchar_t, MAX_PATH> windows{};
   const auto windowsLength = GetWindowsDirectoryW(windows.data(), static_cast<UINT>(windows.size()));
   if (!windowsLength || windowsLength >= windows.size()) return failure("GetWindowsDirectoryW");
-  std::wstring environment = L"SystemRoot=" + std::wstring(windows.data()) + std::wstring(2, L'\0');
+  const std::wstring winDir(windows.data());
+  const std::wstring sysDir(system.data());
+  const std::wstring sysDrive = winDir.size() >= 2 ? winDir.substr(0, 2) : L"C:";
+  std::vector<std::wstring> envEntries = {
+    L"APPDATA=" + sysDir,
+    L"ComSpec=" + program,
+    L"LOCALAPPDATA=" + sysDir,
+    L"PATH=" + sysDir + L";" + winDir,
+    L"SystemDrive=" + sysDrive,
+    L"SystemRoot=" + winDir,
+    L"TEMP=" + sysDir,
+    L"TMP=" + sysDir,
+    L"USERPROFILE=" + sysDir,
+    L"WINDIR=" + winDir,
+  };
+  std::wstring environment;
+  for (const auto& entry : envEntries) {
+    environment.append(entry);
+    environment.push_back(L'\0');
+  }
+  environment.push_back(L'\0');
   STARTUPINFOEXW startup{};
   startup.StartupInfo.cb = sizeof(startup);
   startup.lpAttributeList = attributes.value;

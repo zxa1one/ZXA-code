@@ -175,13 +175,19 @@ std::wstring buildMinimalEnvironment(const std::wstring& scratch) {
   const auto slen = GetSystemDirectoryW(system.data(), static_cast<UINT>(system.size()));
   std::wstring sysDir = (slen > 0 && slen < system.size()) ? std::wstring(system.data()) : (winDir + L"\\System32");
 
+  const std::wstring sysDrive = winDir.size() >= 2 ? winDir.substr(0, 2) : L"C:";
   std::vector<std::wstring> entries = {
+    L"APPDATA=" + scratch,
     L"ComSpec=" + sysDir + L"\\cmd.exe",
     L"HOME=" + scratch,
+    L"LOCALAPPDATA=" + scratch,
     L"PATH=" + sysDir + L";" + winDir,
+    L"SystemDrive=" + sysDrive,
     L"SystemRoot=" + winDir,
     L"TEMP=" + scratch,
     L"TMP=" + scratch,
+    L"USERPROFILE=" + scratch,
+    L"WINDIR=" + winDir,
   };
   std::wstring block;
   for (const auto& entry : entries) {
