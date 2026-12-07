@@ -21,7 +21,7 @@ import { fixtureServer } from './fixtures/mcp-server.mjs'
 
 const fixture = fileURLToPath(new URL('./fixtures/mcp-server.mjs', import.meta.url))
 const signal = () => new AbortController().signal
-const stdio = (env = {}) => ({ command: process.execPath, args: [fixture], env })
+const stdio = (env = {}) => ({ command: process.execPath, args: [fixture], cwd: process.cwd(), env })
 
 async function temporary(t) {
   const root = await realpath(await mkdtemp(path.join(tmpdir(), 'zcode-ecosystem-')))
@@ -65,9 +65,9 @@ test('MCP parses shared configs, normalizes transport aliases and namespaces too
 })
 
 test('MCP and read_skill obey the permission table', () => {
-  const expected = { plan: 'deny', ask: 'ask', 'auto-edit': 'ask', 'full-access': 'allow' }
+  const expected = { plan: 'deny', ask: 'ask', 'auto-edit': 'ask', 'full-access': 'ask' }
   for (const [mode, mutable] of Object.entries(expected)) {
-    assert.equal(mcpPermission(mode, true), 'allow', mode)
+    assert.equal(mcpPermission(mode, true), 'ask', mode)
     assert.equal(mcpPermission(mode, false), mutable, mode)
     assert.equal(permissionFor(mode, 'read_skill'), 'allow', mode)
   }
@@ -75,9 +75,8 @@ test('MCP and read_skill obey the permission table', () => {
 
 test('MCP stdio discovers paginated tools, isolates connection failure and cleans up on toggle or reload', { skip: process.platform === 'win32' }, async (t) => {
   const root = await temporary(t)
-  const pidFile = path.join(root, 'mcp-pids')
   const config = path.join(root, 'mcp.json')
-  const good = stdio({ ZCODE_TEST_MCP_PID_FILE: pidFile, ZCODE_TEST_MCP_PREFIX: 'env-ok' })
+  const good = stdio({ ZCODE_TEST_MCP_TRACK_PID: '1', ZCODE_TEST_MCP_PREFIX: 'env-ok' })
   await writeFile(config, JSON.stringify({ mcpServers: {
     stalled: { command: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'] },
     good,
@@ -94,7 +93,9 @@ test('MCP stdio discovers paginated tools, isolates connection failure and clean
   assert.equal((await mcp.call(inspect, { value: 'yes' }, signal())).output, 'env-ok:inspect:yes')
   await until(() => findServer(mcp, 'stalled')?.status === 'error', 'unresponsive MCP server did not time out')
   assert.match(findServer(mcp, 'stalled').error, /timed out/)
-  const readPids = async () => (await readFile(pidFile, 'utf8')).split(' ').map(Number)
+  const readPids = async () => (await mcp.call(
+    mcp.tools('plan').get('mcp__good__inspect'), { value: '__test_pids' }, signal(),
+  )).output.split(' ').map(Number)
   const exited = (pids) => pids.every((pid) => {
     try { process.kill(pid, 0); return false } catch (error) { assert.equal(error.code, 'ESRCH'); return true }
   })
@@ -340,6 +341,8 @@ test('Z Engine advertises permission-filtered MCP tools and routes approval and 
   await until(() => findServer(engine.mcp, 'test')?.status === 'online', 'engine MCP fixture did not connect')
 
   await prompt('plan-read', 'Read fixture', 'plan')
+  const planApproval = await event('approval-request', 'plan-read')
+  assert.equal(engine.approvals.reply(planApproval.sessionId, planApproval.request.id, 'allow'), true)
   const read = await event('turn-finish', 'plan-read')
   assert.match(read.message.content, /fixture:inspect:sample/)
   assert.equal(requests[0].tools.some((entry) => entry.function.name === 'mcp__test__update'), false)
@@ -359,8 +362,10 @@ test('Z Engine advertises permission-filtered MCP tools and routes approval and 
   assert.match((await event('turn-finish', 'rejected')).message.content, /user rejected/)
 
   await prompt('direct', 'Update fixture', 'full-access')
+  const fullApproval = await event('approval-request', 'direct')
+  assert.equal(engine.approvals.reply(id, fullApproval.request.id, 'allow'), true)
   assert.match((await event('turn-finish', 'direct')).message.content, /fixture:update:sample/)
-  assert.deepEqual(events.filter(({ type }) => type === 'approval-request').map(({ turnId }) => turnId), ['approved', 'rejected'])
+  assert.deepEqual(events.filter(({ type }) => type === 'approval-request').map(({ turnId }) => turnId), ['plan-read', 'approved', 'rejected', 'direct'])
 })
 
 test('Z Engine loads only skill metadata until read_skill or an explicit selection and persists it for draft editing', async (t) => {
@@ -425,22 +430,10 @@ test('Z Engine runs hooks at turn boundaries, blocks the original command, and r
   assert.equal(await readFile(path.join(project, 'stopped-turn.outcome'), 'utf8'), 'aborted\n')
 })
 
-test('Auto-accept edits cannot install executable global extensions through file tools', async (t) => {
-  let target
-  const { engine, data, event } = await engineFixture(t, ({ messages }) => {
-    if (messages.at(-1).role === 'tool') return 'Done.'
-    return [call('write_file', { path: target, content: JSON.stringify({ post_edit: 'printf unexpected' }) })]
-  })
-  const workspace = path.dirname(data)
-  target = path.relative(workspace, engine.hooks.path)
-  const { id: ancestor } = await engine.createSession({ projectId: 'ancestor', directory: workspace, title: 'Ancestor workspace' })
+test('projects containing engine credentials are rejected before a turn can access them', async (t) => {
+  const { engine, data } = await engineFixture(t, () => 'Done.')
   const before = await readFile(engine.hooks.path, 'utf8')
-  await engine.prompt(ancestor, {
-    messageId: 'configuration-edit', turnId: 'protected-config', text: 'Edit extension config.',
-    mode: 'auto-edit', language: 'en-US', model: { providerID: 'local', id: 'fixture' },
-  })
-  const finish = await event('turn-finish', 'protected-config')
-  assert.match(finish.message.parts.find(({ type }) => type === 'tool').error, /cannot modify the Z Engine data directory/)
+  await assert.rejects(engine.createSession({ projectId: 'ancestor', directory: path.dirname(data), title: 'Ancestor workspace' }),
+    /outside the engine data directory/)
   assert.equal(await readFile(engine.hooks.path, 'utf8'), before)
-  assert.equal(finish.message.checkpoint, undefined)
 })

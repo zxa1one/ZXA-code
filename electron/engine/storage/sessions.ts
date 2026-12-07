@@ -3,6 +3,7 @@ import { mkdir, readdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
 import type { ChatMessage, SessionInfo } from '../contracts.js'
 import type { ProviderMessage } from '../core/provider.js'
+import type { TurnHandoff } from '../core/turn-context.js'
 import { EngineError } from '../core/errors.js'
 import { identifier, missing, readJSON, writeJSON } from './files.js'
 
@@ -10,6 +11,7 @@ export interface StoredTurn {
   messageId: string
   turnId: string
   messages: ProviderMessage[]
+  handoff?: TurnHandoff
 }
 
 export interface StoredSession extends Omit<SessionInfo, 'busy'> {

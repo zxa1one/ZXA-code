@@ -8,24 +8,31 @@ import { aborted, EngineError, errorDetails, localize } from './core/errors.js'
 import { runTurn } from './core/loop.js'
 import { ApprovalGate } from './core/permissions.js'
 import { Hooks } from './ecosystem/hooks.js'
+import { ExtensionManager } from './ecosystem/extensions.js'
 import { McpManager } from './ecosystem/mcp.js'
 import { Skills } from './ecosystem/skills.js'
 import { MAX_SELECTED_SKILLS } from './ecosystem/types.js'
 import { complete, endpoint, modelsFor } from './core/provider.js'
 import type { ProviderConnection, ProviderUsage, UserContent } from './core/provider.js'
+import { SubAgentRuntime } from './core/subagents.js'
+import { configuredSandbox, sandboxDiagnostics } from './safety/process-sandbox.js'
 import { Checkpoints } from './safety/checkpoint.js'
+import { PermissionEngine } from './safety/permission-engine.js'
 import { CommandLogs } from './storage/command-logs.js'
+import type { CredentialVault } from './storage/credentials.js'
 import { ConfigStore } from './storage/config.js'
+import { LocalKnowledgeBase } from './storage/knowledge-base.js'
+import { CURRENT_SCHEMA_VERSION, StorageMigrations } from './storage/migrations.js'
 import { Sessions, sessionInfo } from './storage/sessions.js'
 import type { StoredSession } from './storage/sessions.js'
 import { Telemetry } from './storage/telemetry.js'
 import { identifier } from './storage/files.js'
 import { mutateWorkspace } from './tools/index.js'
 import type { GitHubBridge } from './tools/index.js'
-import { decodeText, readState, workspaceRoot } from './tools/workspace.js'
+import { inside, decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
-export const VERSION = '1.1'
+export const VERSION = '3.0'
 
 interface ActiveTurn {
   controller: AbortController
@@ -107,6 +114,11 @@ export class ZEngine {
   readonly mcp: McpManager
   readonly skills: Skills
   readonly hooks: Hooks
+  readonly extensions: ExtensionManager
+  readonly permissions: PermissionEngine
+  readonly subagents: SubAgentRuntime
+  readonly knowledge: LocalKnowledgeBase
+  readonly migrations: StorageMigrations
   readonly workspaceFiles = new WorkspaceFiles()
   readonly approvals = new ApprovalGate()
   readonly #github?: GitHubBridge
@@ -116,41 +128,78 @@ export class ZEngine {
   readonly #emit: (event: EngineEvent) => void
   #closed = false
 
-  constructor(directory: string, emit: (event: EngineEvent) => void, options?: { github?: GitHubBridge }) {
+  constructor(directory: string, emit: (event: EngineEvent) => void, options?: { github?: GitHubBridge; credentialVault?: CredentialVault }) {
     this.directory = directory
     this.#github = options?.github
-    this.config = new ConfigStore(directory)
+    this.config = new ConfigStore(directory, options?.credentialVault)
     this.sessions = new Sessions(path.join(directory, 'sessions'))
     this.telemetry = new Telemetry(directory)
     this.checkpoints = new Checkpoints(path.join(directory, 'checkpoints'))
     this.commandLogs = new CommandLogs(path.join(directory, 'command-logs'))
     this.#emit = emit
+    this.permissions = new PermissionEngine(directory)
     this.mcp = new McpManager(directory, () => this.notifyEcosystem('mcp'))
     this.skills = new Skills(directory, this.config)
     this.hooks = new Hooks(directory, () => this.notifyEcosystem('hooks'), (log) => this.#emit({ type: 'hook-event', log }))
+    this.extensions = new ExtensionManager(directory, () => this.notifyEcosystem('extensions'))
+    this.subagents = new SubAgentRuntime(this.permissions)
+    this.knowledge = new LocalKnowledgeBase(directory)
+    this.migrations = new StorageMigrations(directory)
   }
 
   status() { return { status: 'connected' as const, version: VERSION } }
 
   async initialize() {
-    await Promise.all([this.config.ensureFile(), this.telemetry.summary()])
+    await this.migrations.migrateIfNeeded(VERSION).catch(() => {})
+    await Promise.all([this.config.ensureFile(), this.telemetry.summary(), this.permissions.initialize()])
     const legacy = await this.config.legacyMcp().catch(() => undefined)
-    await Promise.all([this.sessions.list(), this.mcp.initialize(legacy), this.hooks.ensureFile().catch(() => {})])
+    await Promise.all([this.sessions.list(), this.mcp.initialize(legacy), this.hooks.ensureFile().catch(() => {}), this.config.migrateCredentials()])
+    const snap = await this.config.read().catch(() => undefined)
+    const prefs = (snap?.data?.preferences && typeof snap.data.preferences === 'object') ? snap.data.preferences as Record<string, unknown> : undefined
+    if (prefs?.subagents && typeof prefs.subagents === 'object') {
+      this.subagents.updateConfig(prefs.subagents as Record<string, unknown>)
+    }
+    if (typeof prefs?.knowledgeBaseEnabled === 'boolean') {
+      this.knowledge.setEnabled(prefs.knowledgeBaseEnabled)
+    }
   }
 
-  notifyEcosystem(area: 'mcp' | 'skills' | 'hooks') {
+  notifyEcosystem(area: 'mcp' | 'skills' | 'hooks' | 'extensions') {
     this.#emit({ type: 'ecosystem-change', area })
   }
 
   async dataInfo() {
-    const [summary, maxRounds] = await Promise.all([this.telemetry.summary(), this.config.maxRounds()])
-    return { directory: this.directory, usagePath: this.telemetry.usagePath, summary, maxRounds }
+    const [summary, maxRounds, sandbox, diagnostics] = await Promise.all([
+      this.telemetry.summary(),
+      this.config.maxRounds(),
+      configuredSandbox(),
+      sandboxDiagnostics(),
+    ])
+    return {
+      directory: this.directory,
+      usagePath: this.telemetry.usagePath,
+      summary,
+      maxRounds,
+      sandbox,
+      sandboxDiagnostics: diagnostics,
+      schemaVersion: CURRENT_SCHEMA_VERSION,
+    }
+  }
+
+  async #projectRoot(directory: string) {
+    const root = await workspaceRoot(directory)
+    const data = await realpath(this.directory).catch(() => path.resolve(this.directory))
+    const normalized = (file: string) => process.platform === 'win32' || process.platform === 'darwin' ? file.normalize('NFC').toLowerCase() : file
+    if (inside(normalized(root), normalized(data)) || inside(normalized(data), normalized(root))) {
+      throw new EngineError('project-scope', '请选择不包含引擎数据的独立项目目录。', 'Select a project folder outside the engine data directory.')
+    }
+    return root
   }
 
   async createSession(input: { projectId: string; directory: string; title: string }) {
     if (this.#closed) throw aborted()
     if (typeof input?.projectId !== 'string' || typeof input.title !== 'string') throw new Error('Invalid conversation.')
-    const directory = await workspaceRoot(input.directory)
+    const directory = await this.#projectRoot(input.directory)
     return sessionInfo(await this.sessions.create({ ...input, directory, title: input.title.trim().slice(0, 300) || 'New chat' }))
   }
 
@@ -227,9 +276,11 @@ export class ZEngine {
           this.sessions.get(id), this.config.model(input.model), this.config.maxRounds(),
         ])
         if (session.messages.some((message) => [input.messageId, input.turnId].includes(message.id))) throw new Error('Duplicate message identifier.')
-        if (await workspaceRoot(session.directory) !== session.directory) throw new Error('The project directory has changed.')
+        if (await this.#projectRoot(session.directory) !== session.directory) throw new Error('The project directory has changed.')
         const skillContext = await this.skills.selectedContext(input.skills ?? [], session.directory)
-        const userContent = await inputContent(text, input, session.directory, skillContext, controller.signal)
+        const kbContext = await this.knowledge.contextSnippet(session.directory, text).catch(() => '')
+        const combinedContext = [skillContext, kbContext].filter(Boolean).join('\n\n')
+        const userContent = await inputContent(text, input, session.directory, combinedContext, controller.signal)
         controller.signal.throwIfAborted()
         const now = Date.now()
         assistant = {
@@ -249,7 +300,8 @@ export class ZEngine {
           engineDirectory: await realpath(this.directory).catch(() => path.resolve(this.directory)),
           checkpoints: this.checkpoints,
           commandLogs: this.commandLogs,
-          approvals: this.approvals, mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
+          approvals: this.approvals, permissions: this.permissions, extensions: this.extensions,
+          mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
           save: () => this.sessions.save(session),
           emit: (event) => this.#emit({ ...event, sessionId: id, turnId: input.turnId }),
           usage: (usage) => this.#recordUsage(id, input.turnId, model.providerID, model.modelID, usage),
@@ -322,6 +374,7 @@ ${text.trim()}`]
     this.#deleting.add(id)
     try {
       await this.abort(id)
+      this.permissions.clearSession(id)
       await Promise.all([this.checkpoints.removeSession(id), this.commandLogs.removeSession(id)])
       await this.sessions.delete(id)
     } finally {
@@ -402,7 +455,7 @@ ${text.trim()}`]
       if (!['test', 'models'].includes(mode)) throw new Error('Invalid provider probe.')
       const baseURL = input.baseUrl.trim()
       const url = endpoint(baseURL, 'chat/completions')
-      const saved = input.providerId ? await this.config.connection(input.providerId) : undefined
+      const saved = input.providerId && !input.apiKey?.trim() ? await this.config.connection(input.providerId) : undefined
       const sameEndpoint = saved && endpoint(saved.baseURL, 'chat/completions').href === url.href
       const connection: ProviderConnection = { baseURL, apiKey: input.apiKey?.trim() || (sameEndpoint ? saved?.apiKey : undefined) }
       if (mode === 'models' || !input.model?.trim()) {
@@ -433,6 +486,7 @@ ${text.trim()}`]
 
   async dispose() {
     this.#closed = true
+    this.subagents.cancelAll()
     await Promise.all([this.mcp.dispose(), this.hooks.dispose(), ...[...this.#active.keys()].map((id) => this.abort(id))])
   }
 }

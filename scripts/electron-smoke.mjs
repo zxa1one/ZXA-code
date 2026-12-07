@@ -130,16 +130,33 @@ const port = probePort.address().port
 await new Promise((resolve, reject) => probePort.close((error) => error ? reject(error) : resolve()))
 
 const github = await createGitHubDesktopFixture(home)
-const child = spawn(path.join(application, 'Contents/MacOS/ZXA code'), [
-  '--zcode-smoke-test', `--user-data-dir=${path.join(home, 'profile')}`, `--remote-debugging-port=${port}`,
-], { env: {
-  ...process.env, ...github.env, ZCODE_SMOKE_HOME: home, ZCODE_SMOKE_EDITOR_ARGS: editorArgs,
-  PATH: `${editorBin}:/usr/bin:/bin:/usr/sbin:/sbin`,
-}, stdio: ['ignore', 'ignore', 'pipe'] })
 let appLog = ''
 let startupError
-child.stderr.setEncoding('utf8').on('data', (text) => { appLog += text })
-child.once('error', (error) => { startupError = error })
+function startDesktop() {
+  appLog = ''
+  startupError = undefined
+  const processHandle = spawn(path.join(application, 'Contents/MacOS/ZXA code'), [
+    '--zcode-smoke-test', `--user-data-dir=${path.join(home, 'profile')}`, `--remote-debugging-port=${port}`,
+  ], { env: {
+    ...process.env, ...github.env, ZCODE_SMOKE_HOME: home, ZCODE_SMOKE_EDITOR_ARGS: editorArgs,
+    PATH: `${editorBin}:/usr/bin:/bin:/usr/sbin:/sbin`,
+  }, stdio: ['ignore', 'ignore', 'pipe'] })
+  processHandle.stderr.setEncoding('utf8').on('data', (text) => { appLog += text })
+  processHandle.once('error', (error) => { startupError = error })
+  return processHandle
+}
+let child = startDesktop()
+
+async function stopDesktop() {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  const exited = once(child, 'exit')
+  child.kill('SIGTERM')
+  await Promise.race([exited, delay(2500)])
+  if (child.exitCode === null && child.signalCode === null) {
+    child.kill('SIGKILL')
+    await exited
+  }
+}
 
 async function until(action, label) {
   const end = Date.now() + 12_000
@@ -154,22 +171,25 @@ async function until(action, label) {
 }
 
 let socket
-try {
+async function connectPage() {
   const target = await until(async () => {
     const response = await fetch(`http://127.0.0.1:${port}/json`, { signal: AbortSignal.timeout(500) }).catch(() => null)
     const targets = response?.ok ? await response.json() : []
     return targets.find(({ type }) => type === 'page')
   }, 'Electron page')
-  socket = new WebSocket(target.webSocketDebuggerUrl)
+  const connection = new WebSocket(target.webSocketDebuggerUrl)
   await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true })
-    socket.addEventListener('error', reject, { once: true })
+    connection.addEventListener('open', resolve, { once: true })
+    connection.addEventListener('error', reject, { once: true })
   })
+  return connection
+}
+try {
   const pending = new Map()
   const protocolListeners = new Map()
   const onProtocol = (method, listener) => protocolListeners.set(method, listener)
   let nextId = 0
-  socket.addEventListener('message', ({ data }) => {
+  function onMessage({ data }) {
     const message = JSON.parse(data)
     protocolListeners.get(message.method)?.(message.params)
     const entry = pending.get(message.id)
@@ -178,7 +198,9 @@ try {
     clearTimeout(entry.timer)
     if (message.error) entry.reject(new Error(message.error.message))
     else entry.resolve(message.result)
-  })
+  }
+  socket = await connectPage()
+  socket.addEventListener('message', onMessage)
   function call(method, params) {
     const id = ++nextId
     return new Promise((resolve, reject) => {
@@ -293,10 +315,17 @@ try {
     await writeFile(path.join(directory, `${name}.png`), Buffer.from(captured.data, 'base64'))
   }
 
-  await waitText('在线 · Z Engine v1.1')
+  await waitText('在线 · Z Engine v2.0')
   assert.equal(await evaluate('window.zcode.getAppInfo().then((info) => info.isPackaged)'), true)
+  assert.equal(await evaluate('window.zcode.getAppInfo().then((info) => info.version)'), '5.1.0')
   assert.equal(await evaluate('window.zEngine.session.list().then((list) => list.length)'), 0)
   await click('打开设置')
+  await click('通用')
+  await waitText('后台任务完成时通知')
+  await clickElement('button[role="switch"][aria-label="后台任务完成时通知"]')
+  await until(() => evaluate('window.zEngine.config.read().then(({ data }) => data.preferences?.completionNotifications === false)'), 'notification disabled')
+  await clickElement('button[role="switch"][aria-label="后台任务完成时通知"]')
+  await until(() => evaluate('window.zEngine.config.read().then(({ data }) => data.preferences?.completionNotifications === true)'), 'notification enabled')
   await click('提供方')
   await click('添加自定义接口', true)
   await fill('input[placeholder="https://api.example.com/v1"]', mockUrl)
@@ -308,6 +337,10 @@ try {
   await click('同步并保存')
   await until(() => evaluate('window.zEngine.providers.catalog().then(({ models }) => models.length === 1)'), 'saved provider')
   assert.deepEqual(events.slice(0, 2), ['models', 'probe'])
+  const configLocation = path.join(home, '.zcode', 'config.json')
+  const savedConfig = await readFile(configLocation, 'utf8')
+  assert.doesNotMatch(savedConfig, /smoke-key|"apiKey"/)
+  assert.ok(Object.values(JSON.parse(savedConfig).providers).some(({ credential }) => credential?.version === 1))
 
   await verifyGitHubDesktop(github, { call, onProtocol, evaluate, until, click, fill, waitText })
   console.log('Packaged GitHub checks passed: CLI, macOS Keychain, profile/avatar, repository links, and project switching.')
@@ -319,6 +352,10 @@ try {
   await call('Page.reload', {})
   await waitText('Smoke workspace')
   await until(() => evaluate("Boolean(document.querySelector('textarea'))"), 'composer')
+  await clickElement('button[aria-haspopup="dialog"][aria-label="选择模型"]')
+  await until(() => evaluate(`[...document.querySelectorAll('img[data-provider-mark]')]
+    .some((image) => image.dataset.providerMark === 'deepseek' && image.complete && image.naturalWidth > 0)`), 'packaged model brand logo')
+  await clickElement('button[aria-haspopup="dialog"][aria-label="选择模型"]')
   await fill('textarea', 'Keep this')
   await key('Enter', 8)
   assert.equal(await evaluate("document.querySelector('textarea').value"), 'Keep this\n')
@@ -585,7 +622,7 @@ try {
     await waitText('请求上限已保存')
     assert.equal((await evaluate('window.zEngine.data.info()')).maxRounds, value)
   }
-  await openBudget(25)
+  await openBudget(100)
   await saveBudget(2)
   await click('返回')
   const budgetStart = requests.length
@@ -597,7 +634,7 @@ try {
   assert.equal(advertised.at(-1), undefined)
   assert.match(requests.at(-1).at(-1).content, /original/)
   await openBudget(2)
-  await saveBudget(25)
+  await saveBudget(100)
   await click('返回')
   const contextLabel = () => evaluate("document.querySelector('[data-context-remaining]')?.textContent")
   const beforeDraftContext = await contextLabel()
@@ -650,12 +687,13 @@ try {
   await click('数据与引擎')
   await waitText('今日 Token 总量')
   await waitText('token-usage.jsonl')
+  await waitText('macOS Seatbelt')
   assert.equal((await evaluate('window.zEngine.data.info()')).summary.today.totalTokens, usageTotal)
   await click('MCP 与技能')
   await waitText('尚未配置 MCP 服务')
   await click('添加 MCP 服务')
   await click('粘贴 JSON')
-  await fill('section[role="dialog"] textarea', JSON.stringify({ mcpServers: { smoke: { command: process.execPath, args: [mcpFixture] } } }))
+  await fill('section[role="dialog"] textarea', JSON.stringify({ mcpServers: { smoke: { command: process.execPath, args: [mcpFixture], cwd: process.cwd() } } }))
   await click('解析并保存')
   await click('2 个工具')
   await waitText('Inspect fixture state.')
@@ -712,9 +750,8 @@ try {
 
   await fill('textarea', 'Use a skill /smsk')
   await until(() => evaluate(`document.querySelector('[role="option"][aria-selected="true"]')?.textContent.includes('smoke-skill')`), 'fuzzy skill suggestion')
-  await key('ArrowDown')
-  await key('Enter')
-  await waitText('/ smoke-skill')
+  await clickElement('[role="option"][aria-selected="true"]')
+  await until(() => evaluate(`!!document.querySelector('button[aria-label*="smoke-skill"]')`), 'attached skill pill')
   await key('Enter')
   await waitText('Skill loaded.')
   assert.match(requests.at(-1)[0].content, /smoke-skill.*Smoke fixture skill/)
@@ -753,17 +790,37 @@ try {
     const screenshot = await call('Page.captureScreenshot', { format: 'png', fromSurface: true })
     await writeFile(process.env.ZCODE_SMOKE_SCREENSHOT, Buffer.from(screenshot.data, 'base64'))
   }
+  socket.close()
+  await stopDesktop()
+  const oldConfig = JSON.parse(await readFile(configLocation, 'utf8'))
+  oldConfig.providers.legacy = { name: 'Legacy provider', apiKey: 'smoke-key', settings: { baseURL: mockUrl }, models: { 'smoke-model': {} } }
+  await writeFile(configLocation, JSON.stringify(oldConfig), { mode: 0o600 })
+  child = startDesktop()
+  socket = await connectPage()
+  socket.addEventListener('message', onMessage)
+  await waitText('Z Engine v2.0')
+  const encrypted = await until(async () => {
+    const provider = JSON.parse(await readFile(configLocation, 'utf8')).providers.legacy
+    return provider?.credential ? provider : undefined
+  }, 'legacy provider credential migrated')
+  assert.equal(encrypted.apiKey, undefined)
+  assert.equal(encrypted.credential.version, 1)
+  socket.close()
+  await stopDesktop()
+  child = startDesktop()
+  socket = await connectPage()
+  socket.addEventListener('message', onMessage)
+  await waitText('Z Engine v2.0')
+  const probe = await evaluate(`window.zEngine.providers.probe(${JSON.stringify({ mode: 'models', providerId: 'legacy', baseUrl: mockUrl, language: 'en-US' })})`)
+  assert.deepEqual(probe.models, ['smoke-model'])
+  console.log('Packaged provider credentials passed Keychain migration and decryption across a full restart.')
   console.log('Packaged ZXA code passed request budget and chat recap, keyboard, paste, file links, chat bubbles, collapsed activity, reply style, editor, approvals, queue, rollback, stop, themes, deletion, usage, GitHub and MCP/Skills/Hooks checks.')
 } catch (error) {
   console.error('Mock events:', events, 'model requests:', requests.length)
   throw error
 } finally {
   socket?.close()
-  if (child.pid && child.exitCode === null && child.signalCode === null) {
-    child.kill('SIGTERM')
-    await Promise.race([once(child, 'exit'), delay(2500)])
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-  }
+  await stopDesktop()
   mock.closeAllConnections()
   mock.close()
   try { await github.close() }

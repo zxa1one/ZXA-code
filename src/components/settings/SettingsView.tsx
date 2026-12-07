@@ -13,10 +13,16 @@ import { ProjectsSettingsPage } from './ProjectsSettingsPage'
 
 const ProvidersSettingsPage = lazy(() => import('./ProvidersSettingsPage').then((module) => ({ default: module.ProvidersSettingsPage })))
 const McpSkillsSettingsPage = lazy(() => import('./McpSkillsSettingsPage').then((module) => ({ default: module.McpSkillsSettingsPage })))
+const ExtensionsSettingsPage = lazy(() => import('./ExtensionsSettingsPage').then((module) => ({ default: module.ExtensionsSettingsPage })))
+const SubAgentsSettingsPage = lazy(() => import('./SubAgentsSettingsPage').then((module) => ({ default: module.SubAgentsSettingsPage })))
+const KnowledgeBaseSettingsPage = lazy(() => import('./KnowledgeBaseSettingsPage').then((module) => ({ default: module.KnowledgeBaseSettingsPage })))
+const PrivacyBackupSettingsPage = lazy(() => import('./PrivacyBackupSettingsPage').then((module) => ({ default: module.PrivacyBackupSettingsPage })))
+const AboutUpdatesSettingsPage = lazy(() => import('./AboutUpdatesSettingsPage').then((module) => ({ default: module.AboutUpdatesSettingsPage })))
 
 export function SettingsView() {
   const { t } = useI18n()
   const settingsPage = useAppStore((state) => state.settingsPage)
+  const fallback = <p role="status" className="text-[13px] text-muted-fg">{t('settings.extensions.loading')}</p>
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
@@ -42,14 +48,39 @@ export function SettingsView() {
               )}
               {settingsPage === 'models' && <ModelsSettingsPage />}
               {settingsPage === 'permissions' && <PermissionsSettingsPage />}
+              {settingsPage === 'extensions' && (
+                <Suspense fallback={fallback}>
+                  <ExtensionsSettingsPage />
+                </Suspense>
+              )}
               {settingsPage === 'mcp-skills' && (
-                <Suspense fallback={<p role="status" className="text-[13px] text-muted-fg">{t('settings.extensions.loading')}</p>}>
+                <Suspense fallback={fallback}>
                   <McpSkillsSettingsPage />
+                </Suspense>
+              )}
+              {settingsPage === 'subagents' && (
+                <Suspense fallback={fallback}>
+                  <SubAgentsSettingsPage />
+                </Suspense>
+              )}
+              {settingsPage === 'knowledge' && (
+                <Suspense fallback={fallback}>
+                  <KnowledgeBaseSettingsPage />
                 </Suspense>
               )}
               {settingsPage === 'projects' && <ProjectsSettingsPage />}
               {settingsPage === 'github' && <GitHubSettingsPage />}
               {settingsPage === 'data-engine' && <DataEngineSettingsPage />}
+              {settingsPage === 'privacy' && (
+                <Suspense fallback={fallback}>
+                  <PrivacyBackupSettingsPage />
+                </Suspense>
+              )}
+              {settingsPage === 'about' && (
+                <Suspense fallback={fallback}>
+                  <AboutUpdatesSettingsPage />
+                </Suspense>
+              )}
             </motion.div>
           </AnimatePresence>
         </div>

@@ -57,7 +57,7 @@ export function permissionFor(mode: PermissionMode, tool: ToolName, command = ''
     const readOnly = !command || command.toUpperCase() === 'GET'
     if (readOnly) return 'allow'
     if (mode === 'plan') return 'deny'
-    return mode === 'full-access' ? 'allow' : 'ask'
+    return 'ask'
   }
   if (!(mutationTools as readonly string[]).includes(tool) || (tool === 'run_command' && dangerousCommand(command))) return 'deny'
   if (mode === 'plan') return 'deny'
@@ -65,13 +65,15 @@ export function permissionFor(mode: PermissionMode, tool: ToolName, command = ''
   return mode === 'auto-edit' || mode === 'full-access' ? 'allow' : 'deny'
 }
 
-export class ApprovalGate {
-  readonly pending = new Map<string, { request: PendingPermission; reply: (allow: boolean) => void }>()
+export type ApprovalDecision = 'allow' | 'allow-session' | 'allow-project' | 'reject'
 
-  wait(input: Omit<PendingPermission, 'id' | 'createdAt'>, signal: AbortSignal, emit: (request: PendingPermission) => void) {
+export class ApprovalGate {
+  readonly pending = new Map<string, { request: PendingPermission; reply: (decision: ApprovalDecision) => void }>()
+
+  waitDecision(input: Omit<PendingPermission, 'id' | 'createdAt'>, signal: AbortSignal, emit: (request: PendingPermission) => void) {
     signal.throwIfAborted()
     const request = { ...input, id: randomUUID(), createdAt: Date.now() }
-    return new Promise<boolean>((resolve, reject) => {
+    return new Promise<ApprovalDecision>((resolve, reject) => {
       const cleanup = () => {
         this.pending.delete(request.id)
         signal.removeEventListener('abort', stop)
@@ -80,7 +82,7 @@ export class ApprovalGate {
       signal.addEventListener('abort', stop, { once: true })
       this.pending.set(request.id, {
         request,
-        reply: (allow) => { cleanup(); resolve(allow) },
+        reply: (decision) => { cleanup(); resolve(decision) },
       })
       try {
         emit(request)
@@ -91,14 +93,19 @@ export class ApprovalGate {
     })
   }
 
+  async wait(input: Omit<PendingPermission, 'id' | 'createdAt'>, signal: AbortSignal, emit: (request: PendingPermission) => void) {
+    const decision = await this.waitDecision(input, signal, emit)
+    return decision !== 'reject'
+  }
+
   list(sessionId: string) {
     return [...this.pending.values()].map(({ request }) => request).filter((request) => request.sessionID === sessionId)
   }
 
-  reply(sessionId: string, requestId: string, decision: 'allow' | 'reject') {
+  reply(sessionId: string, requestId: string, decision: ApprovalDecision) {
     const entry = this.pending.get(requestId)
-    if (entry?.request.sessionID !== sessionId || !['allow', 'reject'].includes(decision)) return false
-    entry.reply(decision === 'allow')
+    if (entry?.request.sessionID !== sessionId || !['allow', 'allow-session', 'allow-project', 'reject'].includes(decision)) return false
+    entry.reply(decision)
     return true
   }
 }

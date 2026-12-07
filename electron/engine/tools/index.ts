@@ -5,6 +5,8 @@ import { headTail } from '../core/context.js'
 import { EngineError } from '../core/errors.js'
 import { dangerousCommand, permissionFor, readOnlyTools } from '../core/permissions.js'
 import type { ApprovalGate, ToolName } from '../core/permissions.js'
+import type { PermissionAction, PermissionCeiling, PermissionEngine } from '../safety/permission-engine.js'
+import { sanitizeToolOutput } from '../safety/prompt-guard.js'
 import type { CommandCompletion, PendingPermission, PermissionMode, ToolActivity } from '../contracts.js'
 import type { Hooks } from '../ecosystem/hooks.js'
 import type { Skills } from '../ecosystem/skills.js'
@@ -51,12 +53,12 @@ const schemas: Record<ToolName, ToolSchema['function']> = {
   },
   github_api: {
     name: 'github_api',
-    description: 'Call the GitHub REST API using the user’s authorized GitHub account in ZXA code (Keychain PAT or gh CLI). Pass a repo-relative path like "actions/runs?per_page=5", "releases", or "pulls", or an absolute API path like "/repos/owner/repo/releases". Use GET for read-only inspection; POST/PATCH/DELETE require write permission.',
+    description: 'Call the GitHub REST API for the selected project repository using its authorized GitHub account in ZXA code. GET is read-only. POST, PATCH, and DELETE always require user approval.',
     parameters: {
       type: 'object',
       properties: {
         method: { type: 'string', enum: ['GET', 'POST', 'PATCH', 'DELETE'] },
-        path: { type: 'string', description: 'Repo-relative route (e.g. "actions/runs") or absolute GitHub API route (e.g. "/user").' },
+        path: { type: 'string', description: 'Repository route such as "actions/runs", or the same repository’s absolute API route.' },
         body: { type: 'object', description: 'Optional JSON request body for POST/PATCH/DELETE.' },
       },
       required: ['path'],
@@ -115,6 +117,8 @@ interface ToolContext {
   checkpoints: Checkpoints
   commandLogs: CommandLogs
   approvals: ApprovalGate
+  permissions?: PermissionEngine
+  permissionCeiling?: PermissionCeiling
   hooks: Hooks
   skills: Skills
   github?: GitHubBridge
@@ -156,6 +160,24 @@ function assertEditableTarget(directory: string, file: string) {
   )
 }
 
+function mapToolToPermissionAction(name: ToolName, command: string): PermissionAction {
+  switch (name) {
+    case 'list_dir':
+    case 'read_file':
+    case 'search_text':
+    case 'read_skill':
+      return 'file:read'
+    case 'write_file':
+      return 'file:create'
+    case 'edit_file':
+      return 'file:write'
+    case 'run_command':
+      return 'shell:exec'
+    case 'github_api':
+      return !command || command.toUpperCase() === 'GET' ? 'file:read' : 'github:write'
+  }
+}
+
 export async function executeTool(tool: string, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
   const { signal, root } = context
   signal.throwIfAborted()
@@ -166,21 +188,50 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
     : name === 'github_api'
       ? (input.method === undefined ? 'GET' : string(input, 'method').toUpperCase())
       : ''
-  const decision = permissionFor(context.mode, name, command)
+  const action = mapToolToPermissionAction(name, command)
+  const resource = name === 'run_command'
+    ? command
+    : typeof input.path === 'string'
+      ? input.path
+      : name
+  const evaluation = context.permissions
+    ? context.permissions.evaluate({
+        mode: context.mode,
+        action,
+        resource,
+        sessionId: context.sessionId,
+        projectRoot: root,
+        source: context.permissionCeiling ? 'subagent' : 'builtin',
+        command: name === 'run_command' ? command : undefined,
+        ceiling: context.permissionCeiling,
+      })
+    : { decision: permissionFor(context.mode, name, command), reason: '' }
+  const decision = evaluation.decision
   if (decision === 'deny') {
     throw new Error(name === 'run_command' && dangerousCommand(command)
-      ? 'Blocked by the destructive system command rule.' : `Permission mode ${context.mode} blocks ${name}.`)
+      ? 'Blocked by the destructive system command rule.'
+      : evaluation.reason || `Permission mode ${context.mode} blocks ${name}.`)
   }
 
   const approve = async (resources: string[], diff?: string) => {
     if (decision !== 'ask') return
-    const allowed = await context.approvals.wait({
+    const reply = await context.approvals.waitDecision({
       sessionID: context.sessionId,
       action: name,
       resources,
       diff: diff ? headTail(diff, 48_000) : undefined,
     }, signal, context.onApproval)
-    if (!allowed) throw new Error('The user rejected the operation. Do not retry it without their direction.')
+    if (reply === 'reject') throw new Error('The user rejected the operation. Do not retry it without their direction.')
+    if (context.permissions && (reply === 'allow-session' || reply === 'allow-project')) {
+      const pattern = resources[0] || resource || '*'
+      await context.permissions.grant({
+        scope: reply === 'allow-session' ? 'session' : 'project',
+        action,
+        resourcePattern: pattern,
+        sessionId: context.sessionId,
+        projectRoot: root,
+      })
+    }
     signal.throwIfAborted()
   }
 
@@ -192,8 +243,10 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       const end = boundedInteger(input.end_line, start + 399, start, start + 399)
       const file = await resolveTarget(root, string(input, 'path'))
       const targetPath = path.relative(root, file)
+      const raw = await readFileLines(root, targetPath, start, end, signal)
+      const { content } = sanitizeToolOutput('workspace-file', targetPath, raw)
       return {
-        output: await readFileLines(root, targetPath, start, end, signal),
+        output: content,
         activity: { category: 'explore', kind: 'read', targetPath },
       }
     }
@@ -236,10 +289,13 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       const captureDone = capture && finished(capture, { cleanup: true }).then(() => true, () => false)
       let completion: CommandCompletion | undefined
       try {
-        return await runCommand(command, root, signal, context.onOutput, timeoutMs, {
+        const res = await runCommand(command, root, signal, context.onOutput, timeoutMs, {
           capture,
+          protectedPath: context.engineDirectory,
           onComplete: (result) => { completion = result },
         })
+        const { content } = sanitizeToolOutput('command-output', command.slice(0, 80), res.output)
+        return { ...res, output: content }
       } finally {
         capture?.end()
         const logAvailable = Boolean(await captureDone)

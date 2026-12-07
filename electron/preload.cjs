@@ -106,8 +106,36 @@ contextBridge.exposeInMainWorld('zEngine', {
       openConfig: engineCall('ecosystem:hooks:openConfig'),
     },
   },
+  security: {
+    sandboxDiagnostics: engineCall('security:sandboxDiagnostics'),
+    listGrants: engineCall('security:listGrants'),
+    revokeGrant: engineCall('security:revokeGrant'),
+    auditLog: engineCall('security:auditLog'),
+  },
+  extensions: {
+    list: engineCall('extensions:list'),
+    install: engineCall('extensions:install'),
+    setEnabled: engineCall('extensions:setEnabled'),
+    uninstall: engineCall('extensions:uninstall'),
+  },
+  subagents: {
+    getConfig: engineCall('subagents:getConfig'),
+    updateConfig: engineCall('subagents:updateConfig'),
+    listTasks: engineCall('subagents:listTasks'),
+    cancel: engineCall('subagents:cancel'),
+  },
+  knowledge: {
+    status: engineCall('knowledge:status'),
+    setEnabled: engineCall('knowledge:setEnabled'),
+    indexWorkspace: engineCall('knowledge:indexWorkspace'),
+    search: engineCall('knowledge:search'),
+    removeWorkspace: engineCall('knowledge:removeWorkspace'),
+  },
   data: {
     info: engineCall('data:info'),
     openFolder: engineCall('data:openFolder'),
+    listBackups: engineCall('data:listBackups'),
+    createBackup: engineCall('data:createBackup'),
+    restoreBackup: engineCall('data:restoreBackup'),
   },
 })

@@ -62,6 +62,18 @@ function persistUserProjects(projects: Project[]) {
   }
 }
 
+export const defaultMainSurfaceFeatures = {
+  extensions: false,
+  mcp: false,
+  skills: false,
+  hooks: false,
+  subagents: false,
+  knowledge: false,
+  github: false,
+  tokenStats: false,
+  taskMonitor: false,
+}
+
 const defaultPreferences: GeneralPreferences = {
   defaultEditor: 'vscode',
   startupBehavior: 'restore',
@@ -75,6 +87,7 @@ const defaultPreferences: GeneralPreferences = {
   sidebarRows: 'one-line',
   showPullRequests: true,
   showInMenuBar: true,
+  completionNotifications: true,
   confirmFileChanges: true,
   confirmCommands: true,
   confirmDestructiveActions: true,
@@ -91,6 +104,7 @@ const defaultPreferences: GeneralPreferences = {
   showChatDino: true,
   hiddenModelIds: [],
   disabledProviderIds: [],
+  mainSurfaceFeatures: { ...defaultMainSurfaceFeatures },
 }
 
 
@@ -127,6 +141,10 @@ function loadPreferences(): GeneralPreferences {
         ? parsed.userBubbleCustomColor.toUpperCase() : defaultUserBubbleCustomColor,
       backgroundOpacity: opacity,
       vibrancy: Boolean(parsed.vibrancy),
+      mainSurfaceFeatures: {
+        ...defaultMainSurfaceFeatures,
+        ...(parsed.mainSurfaceFeatures && typeof parsed.mainSurfaceFeatures === 'object' ? parsed.mainSurfaceFeatures : {}),
+      },
       fontScale:
         parsed.fontScale === 'compact' ||
         parsed.fontScale === 'standard' ||
@@ -149,6 +167,7 @@ function loadPreferences(): GeneralPreferences {
       motionPreference:
         parsed.motionPreference === 'reduced' ? 'reduced' : 'full',
       showChatDino: parsed.showChatDino !== false,
+      completionNotifications: parsed.completionNotifications !== false,
       hiddenModelIds: Array.isArray(parsed.hiddenModelIds)
         ? parsed.hiddenModelIds.filter((id): id is string => typeof id === 'string')
         : [],
@@ -822,6 +841,7 @@ export const useAppStore = create<AppState>((set, get) => {
             if (typeof saved.defaultModelId === 'string') restored.defaultModelId = saved.defaultModelId
             if (typeof saved.defaultThinkingId === 'string') restored.defaultThinkingId = saved.defaultThinkingId
             if (saved.defaultPermissionMode && Object.hasOwn(engineModes, saved.defaultPermissionMode)) restored.defaultPermissionMode = saved.defaultPermissionMode
+            if (typeof saved.completionNotifications === 'boolean') restored.completionNotifications = saved.completionNotifications
             set({ preferences: restored, permissionMode: restored.defaultPermissionMode })
           }
         } catch (error) {
@@ -1562,7 +1582,7 @@ export const useAppStore = create<AppState>((set, get) => {
       persistPreferences(preferences)
       set({ preferences })
       const enginePreferences = Object.fromEntries(Object.entries(patch).filter(([key]) => (
-        ['defaultPermissionMode', 'defaultModelId', 'defaultThinkingId'].includes(key)
+        ['defaultPermissionMode', 'defaultModelId', 'defaultThinkingId', 'completionNotifications', 'language'].includes(key)
       )))
       if (window.zEngine && Object.keys(enginePreferences).length) {
         void localConfigApi.update({ preferences: enginePreferences }).catch((error) => set({ lastError: formatEngineError(error) }))

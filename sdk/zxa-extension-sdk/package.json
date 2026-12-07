@@ -1,0 +1,8 @@
+{
+  "name": "@zxa-code/extension-sdk",
+  "version": "1.0.0",
+  "description": "Official Extension SDK for ZXA code v6.0+ (Z Engine 3.0)",
+  "main": "index.cjs",
+  "types": "index.d.ts",
+  "license": "MIT"
+}

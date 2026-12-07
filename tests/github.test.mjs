@@ -60,6 +60,31 @@ test('GitHub remotes recognize HTTPS, scp-style and SSH URLs and return clean co
   ]) assert.equal(parseGitHubRemote(remote), null)
 })
 
+test('engine GitHub requests stay in the project repository and an invalid PAT cannot switch accounts', async (t) => {
+  const directory = await repoFixture(t, { origin: 'git@github.com:fork/repo.git' })
+  let authenticatedRequests = 0
+  const github = createGitHub({
+    keychain: memoryKeychain(classic),
+    run: (command, args, options) => {
+      assert.notEqual(command, 'gh')
+      return execFile(command, args, options)
+    },
+    fetch: async (url, options) => {
+      authenticatedRequests++
+      assert.equal(url.pathname, '/repos/fork/repo/actions/runs')
+      assert.equal(options.redirect, 'error')
+      assert.equal(options.headers.Authorization, 'Bearer ' + classic)
+      return new Response(null, { status: 401 })
+    },
+  })
+  for (const route of ['/user', '/repos/fork/other/actions/runs', '../other/actions/runs', 'issues/%2F..', 'https://api.github.com/repos/fork/repo']) {
+    await assert.rejects(github.apiRequest({ directory, route }), /active project|Invalid GitHub|relative route/)
+  }
+  assert.equal(authenticatedRequests, 0)
+  await assert.rejects(github.apiRequest({ directory, route: 'actions/runs' }), { code: 'invalid-token' })
+  assert.equal(authenticatedRequests, 1)
+})
+
 test('repository discovery reads the selected Git config, prefers origin then upstream, and reports missing projects', async (t) => {
   const directory = await repoFixture(t, { upstream: 'https://github.com/source/project.git', origin: 'git@github.com:fork/repo.git' })
   const plain = await tempFolder(t)

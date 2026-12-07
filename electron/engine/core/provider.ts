@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { redactSecrets } from '../safety/redaction.js'
 import { headTail } from './context.js'
 import { aborted, EngineError } from './errors.js'
 
@@ -46,9 +47,12 @@ interface CompletionInput {
   onDelta?: (type: 'reasoning' | 'text', delta: string) => void
   onToolDelta?: () => void
   onUsage?: (usage: ProviderUsage) => void
+  onRequest?: () => void
   fetcher?: typeof fetch
   idleTimeoutMs?: number
   maxTokens?: number
+  maxRetries?: number
+  retryBaseMs?: number
 }
 
 export function endpoint(base: string, route: 'models' | 'chat/completions'): URL {
@@ -64,6 +68,12 @@ export function endpoint(base: string, route: 'models' | 'chat/completions'): UR
   }
 }
 
+function assertCredentialTransport(connection: ProviderConnection, url: URL) {
+  if (connection.apiKey && url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new EngineError('provider-tls', '提供方凭据只会发送到 HTTPS 或本机回环端点。', 'Provider credentials require HTTPS or a loopback endpoint.')
+  }
+}
+
 function requestHeaders(connection: ProviderConnection, streaming: boolean) {
   return {
     Accept: streaming ? 'text/event-stream, application/json' : 'application/json',
@@ -73,8 +83,34 @@ function requestHeaders(connection: ProviderConnection, streaming: boolean) {
 }
 
 function cleanError(text: string, key?: string) {
-  const safe = key ? text.replaceAll(key, '[redacted]') : text
-  return headTail(safe.replace(/Bearer\s+[^\s"',]+/gi, 'Bearer [redacted]').replace(/[\r\n\t]+/g, ' '), 640)
+  const safe = redactSecrets(text, key ? [key] : undefined)
+  return headTail(safe.replace(/[\r\n\t]+/g, ' '), 640)
+}
+
+function retryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined
+  const seconds = Number(header.trim())
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.min(seconds * 1000, 15_000)
+  const timestamp = Date.parse(header)
+  if (Number.isFinite(timestamp)) return Math.min(Math.max(0, timestamp - Date.now()), 15_000)
+  return undefined
+}
+
+async function waitRetry(ms: number, signal: AbortSignal) {
+  if (ms <= 0) return
+  signal.throwIfAborted()
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    timer.unref?.()
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(aborted())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function failure(status: number, raw: string, key?: string) {
@@ -212,6 +248,7 @@ function reasoningOptions(input: CompletionInput, url: URL): [string, unknown] |
 export async function complete(input: CompletionInput) {
   const { connection, signal } = input
   const url = endpoint(connection.baseURL, 'chat/completions')
+  assertCredentialTransport(connection, url)
   const fetcher = input.fetcher ?? fetch
   const reasoning = reasoningOptions(input, url)
   const controller = new AbortController()
@@ -283,8 +320,12 @@ export async function complete(input: CompletionInput) {
     let includeUsage = true
     let includeReasoning = Boolean(reasoning)
     let tokenParameter = 'max_tokens'
+    const maxRetries = Math.max(0, Math.min(input.maxRetries ?? 0, 5))
+    const retryBaseMs = Math.max(10, input.retryBaseMs ?? 400)
+    let transientRetries = 0
     let response: Response
     while (true) {
+      input.onRequest?.()
       response = await fetcher(url, {
         method: 'POST',
         redirect: 'error',
@@ -318,6 +359,13 @@ export async function complete(input: CompletionInput) {
           includeUsage = false
           continue
         }
+      }
+      if ([429, 502, 503, 504].includes(response.status) && transientRetries < maxRetries) {
+        const backoff = retryAfterMs(response.headers.get('retry-after')) ?? Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
+        transientRetries++
+        await waitRetry(backoff, combined)
+        refresh()
+        continue
       }
       throw failure(response.status, raw, connection.apiKey)
     }
@@ -362,6 +410,7 @@ export async function complete(input: CompletionInput) {
 
 export async function modelsFor(connection: ProviderConnection, fetcher = fetch) {
   const url = endpoint(connection.baseURL, 'models')
+  assertCredentialTransport(connection, url)
   const signal = AbortSignal.timeout(15_000)
   try {
     const response = await fetcher(url, {

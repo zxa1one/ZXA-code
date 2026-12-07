@@ -2,15 +2,25 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.0.0 · 2026-12-07
+
+- **内核升级至 Z Engine 3.0**：明确 Agent Runtime、Context Engine、Security Engine、Model Gateway、Extension Runtime、Observability Engine 与 Storage Layer 七大核心模块边界，前端通过纯 DTO 契约与主进程解耦。
+- **统一权限中心与跨平台安全沙箱**：建立独立于 UI 与模型的 `PermissionEngine`，在真实执行层覆盖文件读写、Shell、网络、GitHub 写入、MCP、扩展、子智能体与凭据保护；支持单次/本次会话/指定项目授权、撤销与审计日志；强化 macOS Seatbelt 凭据与解释器环境变量隔离，Windows 无原生 AppContainer 启动器时明确阻断危险命令（fail-closed）。
+- **提示词注入防御与统一脱敏**：将文件、命令输出、MCP、插件与知识库返回标记为不可信来源，自动识别注入指令并全链路脱敏 API Key、GitHub PAT、AWS Key、PEM 私钥与 Bearer Token。
+- **ZXA Extension System & SDK**：新增基于隔离 `worker_threads` + `vm` 的安全扩展宿主，支持清单与引擎版本校验、权限声明、安装/启停/更新/卸载与异常隔离；提供 `@zxa-code/extension-sdk` 及官方示例插件 `examples/workspace-stats-plugin`。
+- **子智能体与本地知识库**：新增可选的并行子智能体运行时（默认关闭，只读权限上限，支持并发/请求/Token/递归深度预算）与纯本地工作区知识库（增量索引 + 中英文 BM25 全文检索，默认零外发）。
+- **小恐龙统一设置入口与极简主界面**：移除底部独立设置按钮，将左上角像素小恐龙升级为带轻盈悬停像素动画与完整键盘可访问性的统一设置入口；在「外观与界面」新增「主界面功能管理」（高级功能主界面快捷入口默认全关、即时生效、与功能启用状态独立）。
+- **性能与发布安全**：`SettingsView` 与高级设置页全面懒加载 + Vite 代码分割，首屏主包体积减少 64%（`994.53 kB → 357.73 kB`）；模型请求支持 429/5xx 指数退避重试与 `Retry-After`；新增 Schema v3 升级前自动备份与一键回滚，CI/CD 集成版本一致性检查、密钥扫描、CycloneDX SBOM 与 SHA-256 校验。
+- 参阅 [v6.0.0 综合交付报告](docs/v6.0.0-foundation-report.md)、[Extension SDK 开发文档](docs/extension-sdk.md) 与 [用户设置使用说明](docs/user-settings-guide.md)。
+
 ## v5.1.0 · 2026-12-07
 
-[下载安装包（macOS arm64、Windows x64 与 Windows arm64）](https://github.com/zxa1one/ZXA-code-release/releases/tag/v5.1.0) · [v5.1.0 源码](https://github.com/zxa1one/ZXA-code/tree/v5.1.0)
-
-- 左上角显示 **Z Engine v2.0**，模型选择器使用 DeepSeek、通义千问、智谱、Kimi、MiniMax、OpenAI、Claude 和 Gemini 的品牌标识。
-- 离开应用窗口后，任务完成可发送系统通知。点击通知返回对应对话，可在「设置 → 通用」关闭。
-- 长对话按当前任务保留相关历史，中断后可在原对话继续。连续的本地只读工具最多四路并行，请求上限默认 100 次、最高 500 次。
-- 提供方密钥迁移至系统保护的加密存储。macOS 沙箱通过实测，Linux 后端待实机验证。Windows 版会阻止依赖命令沙箱的 Shell、Shell Hooks 和本地 STDIO MCP。
-- 58 项测试、类型检查、生产构建和 macOS 打包回归通过。 [架构、五轮审查和基准结果](https://github.com/zxa1one/ZXA-code/blob/v5.1.0/docs/z-engine-v2.md)
+- 左上角显示内核实际版本 **Z Engine v2.0**。模型选择器使用 DeepSeek、通义千问、智谱、Kimi、MiniMax、OpenAI、Claude 和 Gemini 的品牌标识。
+- ZXA code 窗口失焦时，任务完成可发送系统通知。点击通知回到对话，可在「设置 → 通用」关闭。
+- 长对话携带近期进度，并按当前提问找回相关的早期决定。重启后可在原对话继续，未确认的操作先核验再执行。
+- 连续的本地只读调用最多四路并行。根据新进展分配请求，重复无进展时提前收尾。默认上限 100 次，最高 500 次，兼容重试计入上限。
+- 提供方 API Key 迁移至系统加密存储。命令与 Hooks 在项目沙箱内运行，扩展调用和 GitHub 写操作保留独立审批。
+- macOS 使用 Seatbelt 沙箱。Windows 缺少可交付的隔离后端，此版本明确禁用模型 Shell、Shell Hooks 和本地 STDIO MCP。参阅 [架构、安全边界、五轮审查和对照测试](docs/z-engine-v2.md)。
 
 ## v4.1.3 · 2026-12-07 01:52
 
@@ -79,7 +89,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-4.1.3-arm64.dmg`
+- `release/ZXA.code-6.0.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -91,8 +101,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-4.1.3-x64-setup.exe`
-- `release/ZXA.code-4.1.3-arm64-setup.exe`
+- `release/ZXA.code-6.0.0-x64-setup.exe`
+- `release/ZXA.code-6.0.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
@@ -125,7 +135,7 @@ ZXA code 内置简体中文 / English 双语系统：
 
 ## 桌面端验证
 
-1. 启动后确认左上角显示「在线 · Z Engine v1.1」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
+1. 此开发分支启动后，左上角显示「在线 · Z Engine v2.0」。还未添加项目时，可直接打开「设置 → 提供方」，填写 Base URL 和 API Key，拉取模型或手动添加模型 ID，再测试并保存。
 2. 添加本地项目目录，选择模型并发送消息。生成期间点击停止按钮，或按 `Esc`、`⌘.`。
 3. 在「需要批准」模式中让模型修改项目内的测试文件。检查审批卡中的 Diff 并允许。回复结束后点击「撤回本轮修改」并确认，然后检查文件内容。
 4. 在「设置 → 数据与引擎」查看今日 Token 用量、日志路径和数据目录。侧边栏删除对话会同时删除会话文件与快照。

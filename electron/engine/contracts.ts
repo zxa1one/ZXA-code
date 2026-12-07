@@ -1,5 +1,144 @@
 import type { EcosystemBridge, HookLog, SkillSelection } from './ecosystem/types.js'
 
+export type SandboxBackend = 'seatbelt' | 'bubblewrap' | 'windows-appcontainer'
+
+export interface SandboxCapabilities {
+  filesystemIsolation: boolean
+  networkIsolation: boolean
+  processTreeCleanup: boolean
+  envSanitization: boolean
+  resourceLimits: boolean
+}
+
+export interface SandboxDiagnostics {
+  platform: string
+  backend: SandboxBackend | 'unavailable'
+  available: boolean
+  capabilities: SandboxCapabilities
+  reason?: string
+}
+
+export type PermissionAction =
+  | 'file:read'
+  | 'file:create'
+  | 'file:write'
+  | 'file:delete'
+  | 'shell:exec'
+  | 'network:request'
+  | 'git:write'
+  | 'github:write'
+  | 'mcp:call'
+  | 'plugin:exec'
+  | 'subagent:spawn'
+  | 'credential:read'
+
+export interface PermissionGrant {
+  id: string
+  scope: 'session' | 'project'
+  action: PermissionAction
+  resourcePattern: string
+  sessionId?: string
+  projectRoot?: string
+  createdAt: number
+}
+
+export interface PermissionAuditEntry {
+  id: string
+  timestamp: number
+  action: PermissionAction
+  decision: 'allow' | 'ask' | 'deny'
+  source: 'builtin' | 'mcp' | 'plugin' | 'subagent' | 'hook'
+  sessionId?: string
+  projectRoot?: string
+  resource: string
+  reason: string
+}
+
+export type ExtensionPermission =
+  | 'workspace:read'
+  | 'tools:register'
+  | 'ui:settings-panel'
+  | 'events:subscribe'
+
+export interface ExtensionToolContribution {
+  name: string
+  description: string
+  parameters?: Record<string, unknown>
+}
+
+export interface ExtensionManifest {
+  id: string
+  name: string
+  version: string
+  author: string
+  description?: string
+  main: string
+  engines: { zEngine: string }
+  permissions: ExtensionPermission[]
+  contributes?: {
+    tools?: ExtensionToolContribution[]
+    settingsPanel?: { title: string; description?: string }
+  }
+}
+
+export interface InstalledExtension {
+  id: string
+  manifest: ExtensionManifest
+  enabled: boolean
+  installedAt: number
+  updatedAt: number
+  installPath: string
+  lastError?: string
+}
+
+export interface SubAgentConfig {
+  enabled: boolean
+  maxConcurrency: number
+  maxRequestsPerTask: number
+  maxTokensPerTask: number
+  maxDepth: number
+  defaultModel?: ModelRef
+}
+
+export type SubAgentTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+
+export interface SubAgentTaskRecord {
+  id: string
+  parentSessionId?: string
+  title: string
+  prompt: string
+  directory: string
+  modelId: string
+  depth: number
+  status: SubAgentTaskStatus
+  createdAt: number
+  startedAt?: number
+  finishedAt?: number
+  requestsUsed: number
+  tokensUsed: number
+  summary?: string
+  error?: string
+}
+
+export interface KnowledgeWorkspaceSummary {
+  workspaceRoot: string
+  documentCount: number
+  updatedAt: number
+}
+
+export interface KnowledgeSearchHit {
+  relativePath: string
+  score: number
+  snippet: string
+}
+
+export interface BackupInfo {
+  id: string
+  createdAt: number
+  path: string
+  files: string[]
+}
+
 export type EngineLanguage = 'zh-CN' | 'en' | 'en-US'
 export type ReplyStyle = 'concise' | 'detailed'
 export type PermissionMode = 'plan' | 'ask' | 'auto-edit' | 'full-access'
@@ -148,6 +287,8 @@ export interface TurnMetrics {
   durationMs: number
   usage?: TokenCounts
   usageComplete: boolean
+  requests?: { rounds: number; http: number; limit: number; usageReports: number; modelMs: number; toolsMs: number }
+  history?: { included: number; total: number }
   context?: { providerId: string; modelId: string; inputTokens: number; outputTokens: number }
 }
 
@@ -159,7 +300,7 @@ export interface TokenSummary {
 }
 
 export type EngineEvent =
-  | { type: 'ecosystem-change'; area: 'mcp' | 'skills' | 'hooks' }
+  | { type: 'ecosystem-change'; area: 'mcp' | 'skills' | 'hooks' | 'extensions' }
   | { type: 'hook-event'; log: HookLog }
   | { type: 'token-usage'; summary: TokenSummary }
   | ({
@@ -226,7 +367,7 @@ export interface EngineBridge {
     update: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<SessionInfo>
     transcript: (id: string, language: EngineLanguage) => Promise<string>
     export: (id: string, language: EngineLanguage) => Promise<boolean>
-    replyApproval: (id: string, requestId: string, decision: 'allow' | 'reject') => Promise<boolean>
+    replyApproval: (id: string, requestId: string, decision: 'allow' | 'allow-session' | 'allow-project' | 'reject') => Promise<boolean>
     revertTurn: (id: string, turnId: string, language?: EngineLanguage) => Promise<void>
     draft: (id: string, messageId: string) => Promise<PromptContent>
   }
@@ -246,8 +387,44 @@ export interface EngineBridge {
     update: (patch: Record<string, unknown>) => Promise<ConfigSnapshot>
     openFile: () => Promise<string>
   }
+  security?: {
+    sandboxDiagnostics: () => Promise<SandboxDiagnostics>
+    listGrants: () => Promise<PermissionGrant[]>
+    revokeGrant: (grantId: string) => Promise<boolean>
+    auditLog: (limit?: number) => Promise<PermissionAuditEntry[]>
+  }
+  extensions?: {
+    list: () => Promise<InstalledExtension[]>
+    install: (sourceDir: string) => Promise<InstalledExtension>
+    setEnabled: (id: string, enabled: boolean) => Promise<void>
+    uninstall: (id: string) => Promise<void>
+  }
+  subagents?: {
+    getConfig: () => Promise<SubAgentConfig>
+    updateConfig: (patch: Partial<SubAgentConfig>) => Promise<SubAgentConfig>
+    listTasks: () => Promise<SubAgentTaskRecord[]>
+    cancel: (taskId: string) => Promise<boolean>
+  }
+  knowledge?: {
+    status: (workspaceRoot: string) => Promise<{ enabled: boolean; summary: KnowledgeWorkspaceSummary | null }>
+    setEnabled: (enabled: boolean) => Promise<boolean>
+    indexWorkspace: (workspaceRoot: string, rebuild?: boolean) => Promise<KnowledgeWorkspaceSummary & { indexed: number; skipped: number; removed: number }>
+    search: (workspaceRoot: string, query: string, limit?: number) => Promise<KnowledgeSearchHit[]>
+    removeWorkspace: (workspaceRoot: string) => Promise<void>
+  }
   data: {
-    info: () => Promise<{ directory: string; usagePath: string; summary: TokenSummary; maxRounds: number }>
+    info: () => Promise<{
+      directory: string
+      usagePath: string
+      summary: TokenSummary
+      maxRounds: number
+      sandbox: SandboxBackend | 'unavailable'
+      sandboxDiagnostics?: SandboxDiagnostics
+      schemaVersion?: number
+    }>
     openFolder: () => Promise<string>
+    listBackups?: () => Promise<BackupInfo[]>
+    createBackup?: (tag?: string) => Promise<BackupInfo>
+    restoreBackup?: (id: string) => Promise<{ restored: string[] }>
   }
 }

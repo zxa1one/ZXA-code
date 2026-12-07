@@ -164,6 +164,12 @@ const AssistantMessage = memo(function AssistantMessage({
                 })
               : t('chat.turnTokensUnknown')}
           </span>}
+          {metrics?.requests && <span className="tabular-nums"
+            title={t('chat.turnRequestTiming', { model: metrics.requests.modelMs, tools: metrics.requests.toolsMs,
+              rounds: metrics.requests.rounds, reports: metrics.requests.usageReports })}>
+            <span aria-hidden="true"> · </span>
+            {t('chat.turnRequests', { count: metrics.requests.http, limit: metrics.requests.limit })}
+          </span>}
           {response && <CopyButton value={answerPlainText(response)} label={t('chat.copyReply')} />}
           {message.checkpoint === 'available' && (
             <MotionButton type="button" disabled={busy || reverting} onClick={() => setConfirmRevert(true)} className={quietButton}>

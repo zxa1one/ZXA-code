@@ -22,6 +22,7 @@ export function DataEngineSettingsPage() {
   const [summary, setSummary] = useState<TokenSummary>()
   const [savedLimit, setSavedLimit] = useState<number>()
   const [limitDraft, setLimitDraft] = useState('')
+  const [sandbox, setSandbox] = useState<'seatbelt' | 'bubblewrap' | 'windows-appcontainer' | 'unavailable'>()
 
   useEffect(() => {
     if (!window.zEngine) return
@@ -36,6 +37,7 @@ export function DataEngineSettingsPage() {
     void engine.data.info().then((info) => {
       if (!active) return
       setUsagePath(info.usagePath)
+      setSandbox(info.sandbox)
       setSavedLimit(info.maxRounds)
       setLimitDraft(String(info.maxRounds))
       if (!updated) setSummary(info.summary)
@@ -82,6 +84,12 @@ export function DataEngineSettingsPage() {
           <div className="divide-y divide-line">
             <SettingsRow title={t('settings.dataEngine.version')}>
               <span className="font-mono text-[13px] text-secondary">{engineVersion ? `Z Engine v${engineVersion}` : '—'}</span>
+            </SettingsRow>
+            <SettingsRow title={t('settings.dataEngine.sandbox')} description={t('settings.dataEngine.sandboxHelp')}>
+              <span className="text-[13px] text-secondary">
+                {sandbox === 'seatbelt' ? 'macOS Seatbelt' : sandbox === 'bubblewrap' ? 'Bubblewrap'
+                  : sandbox === 'unavailable' ? t('settings.dataEngine.sandboxUnavailable') : '—'}
+              </span>
             </SettingsRow>
             <SettingsRow title={t('settings.dataEngine.requestLimit')} description={t('settings.dataEngine.requestLimitHelp', requestBudget)}>
               <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {

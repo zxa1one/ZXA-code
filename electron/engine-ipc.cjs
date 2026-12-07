@@ -1,6 +1,25 @@
 const { writeFile } = require('node:fs/promises')
 const { openSourceFile } = require('./editor.cjs')
 
+function assertString(value, field, maxLen = 4096) {
+  if (typeof value !== 'string' || !value.trim() || value.length > maxLen || value.includes('\0')) {
+    throw new Error(`Invalid IPC parameter: ${field}`)
+  }
+  return value
+}
+
+function assertBoolean(value, field) {
+  if (typeof value !== 'boolean') throw new Error(`Invalid IPC parameter: ${field}`)
+  return value
+}
+
+function assertPlainObject(value, field) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error(`Invalid IPC parameter: ${field}`)
+  }
+  return value
+}
+
 function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDialog) {
   const open = async (file) => {
     const error = await shell.openPath(file)
@@ -78,8 +97,43 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'ecosystem:hooks:setHookEnabled': (event, id, enabled) => engine.hooks.setHookEnabled(event, id, enabled),
     'ecosystem:hooks:remove': (event, id) => engine.hooks.remove(event, id),
     'ecosystem:hooks:openConfig': async () => open(await engine.hooks.ensureFile()),
+    'security:sandboxDiagnostics': async () => (await engine.dataInfo()).sandboxDiagnostics,
+    'security:listGrants': () => engine.permissions.listGrants(),
+    'security:revokeGrant': (grantId) => engine.permissions.revoke(assertString(grantId, 'grantId', 128)),
+    'security:auditLog': (limit) => engine.permissions.auditLog(typeof limit === 'number' ? limit : 100),
+    'extensions:list': () => engine.extensions.list(),
+    'extensions:install': (sourceDir) => engine.extensions.install(assertString(sourceDir, 'sourceDir', 4096)),
+    'extensions:setEnabled': (id, enabled) => engine.extensions.setEnabled(assertString(id, 'id', 128), assertBoolean(enabled, 'enabled')),
+    'extensions:uninstall': (id) => engine.extensions.uninstall(assertString(id, 'id', 128)),
+    'subagents:getConfig': () => engine.subagents.getConfig(),
+    'subagents:updateConfig': async (patch) => {
+      const next = engine.subagents.updateConfig(assertPlainObject(patch, 'patch'))
+      await engine.config.update({ preferences: { subagents: next } }).catch(() => {})
+      return next
+    },
+    'subagents:listTasks': () => engine.subagents.listTasks(),
+    'subagents:cancel': (taskId) => engine.subagents.cancel(assertString(taskId, 'taskId', 128)),
+    'knowledge:status': async (workspaceRoot) => ({
+      enabled: engine.knowledge.isEnabled(),
+      summary: workspaceRoot ? await engine.knowledge.status(assertString(workspaceRoot, 'workspaceRoot', 4096)) : null,
+    }),
+    'knowledge:setEnabled': async (enabled) => {
+      const next = assertBoolean(enabled, 'enabled')
+      engine.knowledge.setEnabled(next)
+      await engine.config.update({ preferences: { knowledgeBaseEnabled: next } }).catch(() => {})
+      return next
+    },
+    'knowledge:indexWorkspace': (workspaceRoot, rebuild) =>
+      engine.knowledge.indexWorkspace(assertString(workspaceRoot, 'workspaceRoot', 4096), { rebuild: Boolean(rebuild) }),
+    'knowledge:search': (workspaceRoot, query, limit) =>
+      engine.knowledge.search(assertString(workspaceRoot, 'workspaceRoot', 4096), assertString(query, 'query', 1000), typeof limit === 'number' ? limit : 6),
+    'knowledge:removeWorkspace': (workspaceRoot) =>
+      engine.knowledge.removeWorkspace(assertString(workspaceRoot, 'workspaceRoot', 4096)),
     'data:info': () => engine.dataInfo(),
     'data:openFolder': async () => open(await engine.config.ensureDirectory()),
+    'data:listBackups': () => engine.migrations.listBackups(),
+    'data:createBackup': (tag) => engine.migrations.createBackup(typeof tag === 'string' ? tag : 'manual'),
+    'data:restoreBackup': (id) => engine.migrations.restoreBackup(assertString(id, 'id', 128)),
   }
 
   for (const [method, handle] of Object.entries(handlers)) {

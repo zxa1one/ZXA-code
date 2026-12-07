@@ -8,9 +8,26 @@ import path from 'node:path'
 import test from 'node:test'
 import { ZEngine } from '../dist-electron/index.js'
 import { recentHistory } from '../dist-electron/core/loop.js'
+import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { isProseRewrite } from '../dist-electron/core/rewrite.js'
 import { ConfigStore } from '../dist-electron/storage/config.js'
 import { Telemetry } from '../dist-electron/storage/telemetry.js'
+
+const testKey = randomBytes(32)
+const credentialVault = {
+  async seal(text) {
+    const nonce = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', testKey, nonce)
+    const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()])
+    return Buffer.concat([nonce, cipher.getAuthTag(), body]).toString('base64')
+  },
+  async open(text) {
+    const bytes = Buffer.from(text, 'base64')
+    const decipher = createDecipheriv('aes-256-gcm', testKey, bytes.subarray(0, 12))
+    decipher.setAuthTag(bytes.subarray(12, 28))
+    return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8')
+  },
+}
 
 async function temporary(t) {
   const directory = await realpath(await mkdtemp(path.join(tmpdir(), 'zcode-storage-')))
@@ -135,13 +152,23 @@ test('tool turns reserve the final request and recover from work outside the pro
       limit: 8, steps: [[read('../another/sample.txt')], [read('../another/README.md'), write('unexpected.txt')], 'Select the project with the source.'],
       reason: 'workspace-recap', done: 'Select the project with the source.',
     },
+    {
+      name: 'runs consecutive local reads concurrently before the next write',
+      limit: 8, steps: [[read('sample.txt'), read('sample.txt'), read('sample.txt'), write('ordered.txt')], 'Batch complete.'],
+      done: 'Batch complete.', parallel: true,
+    },
+    {
+      name: 'stops duplicate read rounds with no new evidence',
+      limit: 100, steps: [[read('sample.txt')], [read('sample.txt')], [read('sample.txt')], [read('sample.txt')], 'Same evidence.'],
+      reason: 'loop-recap', done: 'Same evidence.',
+    },
   ]) await t.test(scenario.name, async (t) => {
     const data = await temporary(t)
     const project = await temporary(t)
     await writeFile(path.join(project, 'sample.txt'), 'sample from the project\n')
     const events = []
     const requests = []
-    const engine = new ZEngine(data, (event) => events.push(event))
+    const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
     t.after(() => engine.dispose())
     const server = createServer(async (request, response) => {
       let body = ''
@@ -172,6 +199,8 @@ test('tool turns reserve the final request and recover from work outside the pro
     assert.equal(requests.length, scenario.steps.length)
     assert.ok(finish.message.content.startsWith(scenario.done))
     assert.equal(finish.message.metrics.usage.totalTokens, requests.length * 5)
+    assert.equal(finish.message.metrics.requests.rounds, requests.length)
+    assert.equal(finish.message.metrics.requests.http, requests.length)
     assert.equal(finish.message.parts.find(({ type }) => type === 'notice')?.id, scenario.reason)
     const final = requests.at(-1)
     if (scenario.reason) {
@@ -186,7 +215,52 @@ test('tool turns reserve the final request and recover from work outside the pro
       assert.ok(final.messages.some(({ role, content }) => role === 'tool' && content.includes('sample from the project')))
     }
     await assert.rejects(stat(path.join(project, 'unexpected.txt')), { code: 'ENOENT' })
+    if (scenario.parallel) {
+      assert.deepEqual(events.filter(({ type }) => type === 'tool-start' || type === 'tool-end').map(({ type, part }) => [type, part.name]), [
+        ['tool-start', 'read_file'], ['tool-start', 'read_file'], ['tool-start', 'read_file'],
+        ['tool-end', 'read_file'], ['tool-end', 'read_file'], ['tool-end', 'read_file'],
+        ['tool-start', 'write_file'], ['tool-end', 'write_file'],
+      ])
+      assert.deepEqual(final.messages.filter(({ role }) => role === 'tool').map(({ tool_call_id }) => tool_call_id),
+        ['call_0_0', 'call_0_1', 'call_0_2', 'call_0_3'])
+      assert.equal(await readFile(path.join(project, 'ordered.txt'), 'utf8'), 'unexpected')
+    }
   })
+})
+
+test('HTTP compatibility retries spend the turn budget before any tool can run', async (t) => {
+  const data = await temporary(t)
+  const directory = await temporary(t)
+  const events = []
+  const requests = []
+  const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
+  t.after(() => engine.dispose())
+  const server = createServer(async (request, response) => {
+    let body = ''
+    for await (const chunk of request) body += chunk
+    const input = JSON.parse(body)
+    requests.push(input)
+    if (input.reasoning_effort) { response.writeHead(422).end('Unsupported reasoning_effort'); return }
+    if (input.stream_options) { response.writeHead(400).end('Unsupported stream_options'); return }
+    response.writeHead(500).end('Unexpected third request')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  await engine.config.update({ preferences: { maxRounds: 2 }, providers: { mock: {
+    settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` }, models: { assistant: {} },
+  } } })
+  const { id } = await engine.createSession({ projectId: 'project', directory, title: 'Compatibility budget' })
+  await engine.prompt(id, { text: 'Inspect the code', messageId: 'request', turnId: 'reply',
+    model: { providerID: 'mock', id: 'assistant' }, mode: 'full-access', language: 'en-US', thinking: 'high' })
+  const terminal = await waiter(events, ({ type }) => type === 'turn-error' || type === 'turn-finish')
+  assert.equal(terminal.type, 'turn-error')
+  assert.equal(terminal.error.code, 'request-limit')
+  assert.equal(requests.length, 2)
+  assert.deepEqual(requests.map(({ reasoning_effort }) => reasoning_effort), ['high', undefined])
+  assert.equal(terminal.message.metrics.requests.rounds, 1)
+  assert.equal(terminal.message.metrics.requests.http, 2)
+  assert.equal(events.some(({ type }) => type === 'tool-start'), false)
 })
 
 test('engine probes without a project, runs an approved turn, reverts snapshots, aborts HTTP, and deletes sessions', async (t) => {
@@ -196,7 +270,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   await writeFile(file, 'export const value = 1\n')
   const events = []
   const requests = []
-  const engine = new ZEngine(data, (event) => events.push(event))
+  const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
   t.after(() => engine.dispose())
   const usage = { prompt_tokens: 3, completion_tokens: 2, prompt_cache_hit_tokens: 1 }
   let disconnect
@@ -243,7 +317,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '1.1' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: '3.0' })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)
@@ -312,7 +386,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   await disconnected
   const stopped = events.find((event) => event.type === 'turn-aborted')
   assert.equal(stopped.message.content, 'Partial final answer.')
-  const reloaded = new ZEngine(data, () => {})
+  const reloaded = new ZEngine(data, () => {}, { credentialVault })
   const savedMessages = (await reloaded.getSession(id)).messages
   assert.equal(savedMessages.length, 4)
   assert.equal(savedMessages[1].content, 'Done.')
