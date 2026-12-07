@@ -164,9 +164,9 @@ test('real outside-workspace file read/write and host-user command execution wor
     /engine-data-boundary|Z Engine/i,
   )
 
-  // full-access run_command uses host-user policy and can read outsideFile directly
-  const cmd = process.platform === 'win32' ? `type "${outsideFile}"` : `cat "${outsideFile}"`
-  const cmdRes = await executeTool('run_command', { command: cmd }, { ...ctxBase, mode: 'full-access' })
+  // full-access run_command uses host-user policy and can execute in & read outsideDir directly
+  const cmd = process.platform === 'win32' ? 'type external.txt' : 'cat external.txt'
+  const cmdRes = await executeTool('run_command', { command: cmd, cwd: outsideDir }, { ...ctxBase, mode: 'full-access' })
   assert.match(cmdRes.output, /updated-outside/)
 })
 
