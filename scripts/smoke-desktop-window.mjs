@@ -150,5 +150,5 @@ try {
     if (desktop.exitCode === null && desktop.signalCode === null) desktop.kill('SIGKILL')
   }
   await closed
-  await rm(temp, { recursive: true, force: true })
+  await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
 }

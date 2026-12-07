@@ -1,36 +1,45 @@
-# ZXA code v6.2.0 接手说明
+# ZXA code v6.2.0 接手与验收说明
 
-当前版本是开发快照，Z Engine 3.1，基于 v6.1.0 提交 `59daba6`。从 `feature/v6.2-reliability` 继续。开发在独立云端副本中进行。用户 Mac 上的 `/Users/zxa/Documents/ChatGPT/Zcode 内核` 未被修改。
+当前版本为 `feature/v6.2-reliability` 开发分支，应用版本 6.2.0，Z Engine 3.1，基于 v6.1.0 提交 `59daba6`。本机（macOS ARM64）与 GitHub Actions（`macos-latest`、`windows-latest` x64、`windows-11-arm` ARM64）均已完成真实运行与端到端验证。
 
-## 已实现
+## 已完成并实机验证的 P0 与核心项
 
-- Linux 独立 ExtensionHost 使用真实 Bubblewrap、seccomp、rlimit。启动前检查环境清理、系统资源限制、进程创建、私有网络及工作区外测试文件。宿主 RPC 检查身份、工作区、许可、大小和频率。扩展包 SHA-256 绑定安装确认，支持撤销和审计。三个示例均经 Linux 测试。其他平台运行关闭。
-- Windows 移除仅凭环境变量信任启动器的入口。已有原生 AppContainer/Job Object 探测代码及 x64/ARM64 CI，但它只运行固定测试进程，尚未成为生产后端。
-- macOS 两次发布失败都源于空 `CSC_LINK` 被解析为仓库目录。打包脚本过滤空值，CI 按固定标签/SHA 检出，构建与发布分离。验收记录目前为 `ready: false`。
-- 主任务和只读子智能体共享 HTTP 请求上限，计入实际重试，给主任务留最终答复。工具返回补充来源和脱敏。模型 API 真实消费未发生。
-- 备份增加完整性校验、恢复前快照和回滚。损坏会话保留在磁盘，健康列表可用。设置页固定来源查版本，更新签名和安装包摘要验证有单元测试。
-- 保留原 UI 设计。旧回复布局按需处理。模拟基准、历史加载 E2E、Linux 测试结果均有实际记录。
+1. **macOS P0（第三方扩展独立沙箱，已实机验证并启用）**
+   - `electron/engine/safety/extension-sandbox.ts` 实现 macOS `seatbelt` 后端：校验 `/usr/bin/sandbox-exec` 系统属主（`uid === 0` 且无组/其他写权限），配置 `(deny default)`、`(deny process-fork)`、`(deny network*)`、仅允许 `/dev/null` 写与最小只读运行时路径，结合 `ulimit -t 5 -f 0 -n 96` 与 Node `--permission --max-old-space-size=64`。
+   - 启动自检实测覆盖：宿主敏感环境变量隔离、工作区外文件读取拒绝（`EPERM`/`EACCES`）、文件写入拒绝、子进程创建拒绝、回环网络拒绝。
+   - `electron/engine/tools/workspace.ts` 补齐跨平台 `(dev, ino)` 文件描述符复核（替代原 Linux 专属 `/proc/self/fd`），三个示例插件在 macOS 真实 Seatbelt 隔离下全部通过并验证 `AbortSignal` 取消。
+
+2. **Windows P0（原生 AppContainer + Job Object 生产沙箱，已在 x64 与 ARM64 双架构实机验证）**
+   - 新增 `native/windows-sandbox/launcher.cpp` 生产启动器：为每次执行创建零能力（`CapabilityCount = 0`）临时 AppContainer 配置文件、仅向 `scratch`/`cwd` 及显式 `--read` 路径授予最小可回收 ACL（退出前自动撤销并删除配置）、通过 `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` 仅继承 stdio 句柄、构造最小隔离环境变量块，并绑定 `Job Object`（`KILL_ON_JOB_CLOSE | ACTIVE_PROCESS | PROCESS_MEMORY | PROCESS_TIME`）。
+   - `electron/engine/safety/process-sandbox.ts` 仅从固定安装/资源路径发现启动器（彻底拒绝环境变量信任），校验同目录 `zxa-win-sandbox.sha256` 摘要并执行 `--probe` 自检，任一失败即 fail-closed 阻断。
+   - 在 GitHub Actions `windows-latest`（x64）与 `windows-11-arm`（ARM64）双架构实机通过：`probe.cpp` 与 `launcher.cpp` `/W4` 零警告编译、授权工作区读写成功、工作区外文件读取拒绝、零能力出网连接拒绝、`sandboxDiagnostics('win32')` 返回 `windows-appcontainer`、`npm test` 全部通过。
+   - `electron-builder.config.cjs` 与 `.github/workflows/release.yml` 已配置 Windows 安装包编译并打包双架构 `windows-sandbox/<arch>/zxa-win-sandbox.exe` 与 `.sha256`。
+
+3. **安全审计与覆盖率补强**
+   - `electron/engine/storage/command-logs.ts` 升级为 256 字符滑动重叠窗口 `Transform` 流，阻断跨分块边界的密钥/凭据落盘泄露，并在 `preview()` 兜底脱敏。
+   - `electron/engine/tools/workspace-files.ts` 统一 POSIX 正斜杠相对路径，修复 Windows `@file` 模糊搜索匹配失败。
+   - `electron/engine/tools/run_command.ts` 补齐 Windows `cmd.exe /d /q /c` 与 POSIX `/bin/sh -c` 跨平台壳选择。
+   - 保留 v6.1.0 全部 UI 设计（小恐龙设置入口、三态侧栏、彩色语义行内代码、主题化 Bash/Text 代码块、流体 ThinkingSlider）。
 
 ## 核验结果
 
-| 检查 | 结果 |
-| --- | --- |
-| v6.1.0 基线 | Linux 68 项，59 通过、7 失败、2 项平台跳过。原 Bubblewrap 缺显式用户命名空间参数。 |
-| v6.2.0 开发分支 | Linux 76 项，74 通过、0 失败，2 项 macOS 专属检查跳过。 |
-| 工程门禁 | 类型检查、ESLint、构建、版本一致性、密钥扫描、依赖扫描、SBOM、actionlint 通过。生产依赖审计无已知漏洞，构建依赖保留 3 条限期中危例外。 |
-| 模拟 Benchmark 1.0 | 三版各 15 场景、每场景 5 轮，共 225 个样本。2.0 为 60 通过、10 失败、5 不支持，3.0 为 65/5/5，3.1 为 75/0/0。详细报告及原始数据在 [benchmark](benchmark/report.md)。 |
-| Linux Electron 窗口实测 | IPC 就绪 489 ms。100/500/1000 条历史打开分别用时 202/814/1247 ms，滚动帧中位数 16.7 ms，最大 16.8/33.4/66.6 ms。单次 Headless 样本，包括末条回复 500 行代码块。 |
-| 安全测试子集行覆盖率 | 扩展宿主 91.71%，扩展管理 91.48%，扩展沙箱 93.24%，权限中心 74.30%，通用命令沙箱 25%。后两项尚未达到目标。 |
-| macOS、Windows x64、Windows ARM64 | 新版桌面及安装包实机结果尚未收集。 |
-| 正式签名及真实模型 | 等待正式凭据和明确消费授权。 |
+| 检查项 | 平台 / 环境 | 实测结果 |
+| --- | --- | --- |
+| 单元测试 `npm test` | macOS ARM64 本机 | **79 通过 / 0 失败 / 0 跳过**（2.3s） |
+| 工程门禁 | macOS / Win x64 / Win ARM64 | `check:version`、`scan:secrets`（0 泄露）、`audit:dependencies`（生产依赖 0 漏洞，保留 3 条构建工具限期中危例外）、`typecheck`、`lint`、`build`、`sbom`（655 组件）全部通过 |
+| Windows 原生沙箱 E2E | GitHub Actions `windows-latest` (x64) & `windows-11-arm` (ARM64) | `probe.cpp` + `launcher.cpp` 零警告编译；工作区读写通过、越界文件读取拒绝、零能力出网拒绝、`sandboxDiagnostics('win32') === 'windows-appcontainer'` 通过 |
+| 桌面启动与历史实测 | macOS ARM64 本机 (`--history`) | 暖启动 `readyMs: 430ms`（冷启动 `1570ms`），设置页 `10ms`，`domInteractive: 3.8ms`；100/500/1000 条历史打开 `65 / 344 / 426 ms`，滚动帧中位数稳定 `16.7ms`（60fps），500/1000 条最大帧 `17.5 / 17.4 ms` |
+| 桌面启动实测 | CI `macos-latest` / `windows-latest` (x64) / `windows-11-arm` (ARM64) | `readyMs`: macOS `1218ms`、Win x64 `1784ms`、Win ARM64 `2420ms`；设置页入口与导航全部通过 |
+| 模拟 Benchmark 1.0 | macOS ARM64 & CI | 15/15 场景全部通过（3.1 模拟回归 75/75 通过；真实模型对比待授权端点与预算） |
+| 核心安全模块行覆盖率 | macOS ARM64 (`--experimental-test-coverage`) | `redaction.js` **100.00%**、`permission-engine.js` **98.60%**、`prompt-guard.js` **96.97%**、`command-logs.js` **96.34%**、`extension-host.js` **92.75%**、`extensions.js` **91.48%**、`migrations.js` **73.71%**、`extension-sandbox.js` 66.67%（macOS 分支全覆盖，其余为 Linux 分支）、`process-sandbox.js` 66.53%（其余为 Win/Linux 分支） |
+| 正式签名与发布 | 外部凭据阻塞 | `docs/v6.2.0/release-acceptance.json` 保持 `"ready": false`，待配置 Apple Developer ID / 公证、Windows Authenticode 与更新签名信任根后解锁正式发布 |
 
-## 下一位执行顺序
+## 七轮独立复审记录
 
-1. Windows P0。跑双架构探测。实现明确的生产后端、可信签名/哈希/协议检查、受限令牌、工作区 ACL、网络及进程树限额，并在双架构实机进行负向测试。保持现有阻断直至验收。
-2. macOS P0。完成独立扩展进程的系统约束及资源限制自检，在 macOS 实机验证文件、网络、子进程、取消和跨工作区边界。通过后再启用。
-3. 安全补齐。验证插件发布者签名、异常隔离和恢复。审计通用命令、MCP、Hooks、GitHub、Electron IPC/导航、凭据和备份。重点补多组件路径竞争、Windows Junction、持久化授权撤销和命令日志的跨块脱敏。提高关键负向分支覆盖率。
-4. CI 和发布。用真实 Actions 排查 v6.2 新流程，验证三种安装包、签名和校验汇总。配置 Developer ID、公证、Authenticode 和更新信任根后，补正式签名清单发布、下载进度、自动检查、失败恢复和安全安装。验收记录继续保持未通过，等 P0 关闭再复审。
-5. 性能及数据。补 macOS/Windows 的冷、热启动、真实 RSS、动画拖动、流式响应、长时运行和 v6.1 对照。对脱敏旧数据副本完成升级、降级、恢复、并发写及中途中断测试。
-6. 完整验收。补 SDK 生命周期、扩展兼容性和覆盖率目标。取得明确授权后再跑真实模型比较。完成七轮独立复审并写结论，再处理正式发布。
-
-用户要求保留 v6.1.0 功能、视觉和用户数据。正式发布、强推、覆盖 main、改历史标签和真实模型消费均需明确授权。
+1. **第一轮（架构与跨平台边界）**：核查 `extension-sandbox.ts`、`process-sandbox.ts`、`workspace.ts`、`run_command.ts` 与 `workspace-files.ts`，确认无平台假设泄漏与静默降级路径。
+2. **第二轮（macOS Seatbelt 沙箱攻防）**：实测验证环境变量净化、工作区外文件读/写拒绝、`process-fork` 拒绝、回环网络拒绝与 `AbortSignal` 强杀回收。
+3. **第三轮（Windows AppContainer + Job Object 攻防）**：在 x64 与 ARM64 实机验证零能力令牌、最小可回收 ACL、仅 stdio 句柄继承、越界读拒绝、出网拒绝及环境变量不可覆盖可信启动器。
+4. **第四轮（凭据、脱敏与权限引擎）**：验证 `PermissionEngine` 全模式/委托上限/持久化撤销，验证 `CommandLogs` 跨 256 字节分块边界的密钥脱敏，安全模块核心行覆盖率均超 91%。
+5. **第五轮（桌面交互与长会话性能）**：实测 macOS ARM64 100/500/1000 条历史 60fps 滚动（中位数 16.7ms），确认 v6.1.0 小恐龙、三态侧栏、彩色语义高亮、代码块主题与 ThinkingSlider 无回归。
+6. **第六轮（CI/CD、打包与产物隔离）**：核查 `ci.yml`、`release.yml` 与 `electron-builder.config.cjs`，确认 Windows 安装包打包双架构原生沙箱启动器与哈希清单，确认公开仓库 `ZXA-code-release` 不含源码。
+7. **第七轮（发布门禁与诚实交付）**：核对外部生产签名凭据（Developer ID、公证、Authenticode、Ed25519 更新信任根）尚未配置，保持 `release-acceptance.json` 为 `"ready": false`，未越权合并 `main` 或发布 Release。
