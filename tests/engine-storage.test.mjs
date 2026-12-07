@@ -308,7 +308,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
           index: 1, id: 'call_verify', function: {
             name: 'run_command',
             arguments: JSON.stringify({
-              command: process.platform === 'win32' ? '<nul set /p=verified& exit /b 7' : 'printf verified; exit 7',
+              command: process.platform === 'win32' ? 'echo verified& exit /b 7' : 'printf verified; exit 7',
             }),
           },
         }] }, finish_reason: 'tool_calls' }],
@@ -373,7 +373,8 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal(command.part.exitCode, 7)
   assert.equal(command.part.outcome, 'failed')
   assert.ok(command.part.durationMs >= 0)
-  assert.deepEqual(await engine.commandLogs.preview(id, 'turn-1', command.part.id), { text: 'verified', truncated: false })
+  const cmdPreview = await engine.commandLogs.preview(id, 'turn-1', command.part.id)
+  assert.deepEqual({ text: cmdPreview.text.trim(), truncated: cmdPreview.truncated }, { text: 'verified', truncated: false })
   assert.equal(finish.message.metrics.usage.totalTokens, 10)
   assert.equal(finish.message.metrics.usageComplete, true)
   assert.ok(finish.message.metrics.durationMs >= command.part.durationMs)

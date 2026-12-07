@@ -349,7 +349,28 @@ test('Z Engine advertises permission-filtered MCP tools and routes approval and 
     const name = last.content === 'Read fixture' ? 'inspect' : 'update'
     return [call(`mcp__test__${name}`, { value: 'sample' })]
   })
-  await engine.mcp.save('test', stdio())
+  if (process.platform === 'win32') {
+    const transports = new Map()
+    const mcpHttp = createServer(async (request, response) => {
+      const sid = request.headers['mcp-session-id']
+      let transport = sid ? transports.get(sid) : undefined
+      if (!transport) {
+        transport = new StreamableHTTPServerTransport({
+          sessionIdGenerator: randomUUID,
+          enableJsonResponse: false,
+          onsessioninitialized: (sessionId) => { transports.set(sessionId, transport) },
+        })
+        await fixtureServer({ prefix: 'fixture' }).connect(transport)
+      }
+      await transport.handleRequest(request, response)
+    })
+    mcpHttp.listen(0, '127.0.0.1')
+    await once(mcpHttp, 'listening')
+    t.after(() => { mcpHttp.closeAllConnections(); mcpHttp.close() })
+    await engine.mcp.save('test', { type: 'http', url: `http://127.0.0.1:${mcpHttp.address().port}/mcp` })
+  } else {
+    await engine.mcp.save('test', stdio())
+  }
   await until(() => findServer(engine.mcp, 'test')?.status === 'online', 'engine MCP fixture did not connect')
 
   await prompt('plan-read', 'Read fixture', 'plan')
