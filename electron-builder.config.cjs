@@ -56,6 +56,15 @@ module.exports = {
         target: 'nsis',
       },
     ],
+    extraResources: fs.existsSync(path.join(__dirname, 'native', 'windows-sandbox', 'bin'))
+      ? [
+          {
+            from: 'native/windows-sandbox/bin/${arch}',
+            to: 'windows-sandbox/${arch}',
+            filter: ['zxa-win-sandbox.exe', 'zxa-win-sandbox.sha256'],
+          },
+        ]
+      : [],
     icon: fs.existsSync(icoPath) ? icoPath : undefined,
     // Embedding the exe icon and version metadata uses rcedit, which needs a Windows host.
     signAndEditExecutable: process.platform === 'win32',

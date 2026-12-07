@@ -230,11 +230,16 @@ export async function prepareSandbox(options: {
     const env = environment(scratch, runtime, options.env ?? {})
     const cwd = root || scratch
     if (backend === 'windows-appcontainer') {
+      const readArgs: string[] = []
+      for (const file of allowedFiles) {
+        readArgs.push('--read', file)
+      }
       const winArgs = [
         '--exec',
         '--cwd', cwd,
         '--scratch', scratch,
         '--writable', options.writable ? '1' : '0',
+        ...readArgs,
         '--', options.command, ...options.args,
       ]
       return { backend, executable, args: winArgs, cwd, env, cleanup }

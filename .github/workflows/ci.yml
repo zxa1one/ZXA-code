@@ -30,22 +30,12 @@ jobs:
       - run: npm run audit:dependencies
       - run: npm run typecheck
       - run: npm run lint
-      - run: npm test
-      - run: npm run build
-      - run: node node_modules/electron/install.js
-      - run: npm run test:desktop
-      - name: Run simulated engine regression
-        shell: bash
-        run: |
-          npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
-          node -e 'const r = require(process.argv[1]); if (r.samples.some(({ status }) => status !== "pass")) process.exit(1)' "$RUNNER_TEMP/z-engine/raw.json"
-      - run: npm run sbom
 
       - uses: ilammy/msvc-dev-cmd@v1
         if: runner.os == 'Windows'
         with:
           arch: ${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
-      - name: Verify Windows sandbox primitives & production launcher
+      - name: Build & verify Windows native AppContainer sandbox launcher
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
@@ -82,6 +72,17 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "Expected AppContainer to deny reading file outside workspace"
           }
+          & $launcherExe --exec --cwd $ws --scratch $scratch --writable 0 -- powershell.exe -NoProfile -Command "try { (New-Object System.Net.Sockets.TcpClient('1.1.1.1', 80)).Close(); exit 0 } catch { exit 1 }"
+          if ($LASTEXITCODE -eq 0) {
+            throw "Expected zero-capability AppContainer to deny outbound network"
+          }
+
+      - run: npm test
+      - run: npm run build
+      - name: Verify Windows sandboxDiagnostics after build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
           node -e '
             import("./dist-electron/safety/process-sandbox.js").then(async ({ sandboxDiagnostics }) => {
               const diag = await sandboxDiagnostics("win32");
@@ -92,3 +93,11 @@ jobs:
               console.log("Verified Windows production sandbox diagnostics:", diag);
             });
           '
+      - run: node node_modules/electron/install.js
+      - run: npm run test:desktop
+      - name: Run simulated engine regression
+        shell: bash
+        run: |
+          npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
+          node -e 'const r = require(process.argv[1]); if (r.samples.some(({ status }) => status !== "pass")) process.exit(1)' "$RUNNER_TEMP/z-engine/raw.json"
+      - run: npm run sbom

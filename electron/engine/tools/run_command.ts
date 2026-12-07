@@ -15,7 +15,10 @@ export async function runCommand(
   options?: { capture?: Writable; env?: NodeJS.ProcessEnv; protectedPath?: string; onComplete: (result: CommandCompletion) => void },
 ) {
   signal.throwIfAborted()
-  const sandbox = await prepareSandbox({ command: '/bin/sh', args: ['-c', command], cwd, writable: true,
+  const shellCommand = process.platform === 'win32'
+    ? { command: process.env.ComSpec || 'cmd.exe', args: ['/d', '/q', '/c', command] }
+    : { command: '/bin/sh', args: ['-c', command] }
+  const sandbox = await prepareSandbox({ command: shellCommand.command, args: shellCommand.args, cwd, writable: true,
     protectedPath: options?.protectedPath, env: options?.env })
   try {
     signal.throwIfAborted()

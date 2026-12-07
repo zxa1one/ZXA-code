@@ -12,8 +12,10 @@
 #include <userenv.h>
 #include <objbase.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <deque>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -284,6 +286,7 @@ int wmain(int argc, wchar_t** argv) {
 
   std::wstring cwd;
   std::wstring scratch;
+  std::vector<std::wstring> readPaths;
   bool writable = false;
   DWORD timeoutMs = 60'000;
   uint64_t memoryMb = 512;
@@ -295,6 +298,7 @@ int wmain(int argc, wchar_t** argv) {
     if (arg == L"--") { cmdStart = i + 1; break; }
     if (arg == L"--cwd" && i + 1 < argc) cwd = argv[++i];
     else if (arg == L"--scratch" && i + 1 < argc) scratch = argv[++i];
+    else if (arg == L"--read" && i + 1 < argc) readPaths.push_back(argv[++i]);
     else if (arg == L"--writable" && i + 1 < argc) writable = (std::wstring(argv[++i]) == L"1");
     else if (arg == L"--timeout-ms" && i + 1 < argc) timeoutMs = std::min<DWORD>(600'000, std::max<DWORD>(1000, std::stoul(argv[++i])));
     else if (arg == L"--memory-mb" && i + 1 < argc) memoryMb = std::min<uint64_t>(2048, std::max<uint64_t>(64, std::stoull(argv[++i])));
@@ -316,6 +320,13 @@ int wmain(int argc, wchar_t** argv) {
     ? (FILE_GENERIC_READ | FILE_GENERIC_WRITE | FILE_GENERIC_EXECUTE | DELETE)
     : (FILE_GENERIC_READ | FILE_GENERIC_EXECUTE);
   if (!workspaceAcl.apply(cwd, profile.sid, wsAccess)) return failure("Grant workspace ACL");
+  std::deque<ScopedAclGrant> readAcls;
+  for (const auto& readPath : readPaths) {
+    auto& grant = readAcls.emplace_back();
+    if (!grant.apply(readPath, profile.sid, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE)) {
+      return failure("Grant read ACL");
+    }
+  }
 
   Handle job;
   if (!createLimitedJob(job, maxProcs, memoryMb * 1024ULL * 1024ULL, std::max<uint64_t>(10, timeoutMs / 1000 + 5))) {
@@ -327,8 +338,9 @@ int wmain(int argc, wchar_t** argv) {
   HANDLE stdErr = GetStdHandle(STD_ERROR_HANDLE);
   std::vector<HANDLE> inheritHandles;
   for (HANDLE h : { stdIn, stdOut, stdErr }) {
-    if (h && h != INVALID_HANDLE_VALUE) {
-      SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+    if (h && h != INVALID_HANDLE_VALUE && GetFileType(h) != FILE_TYPE_UNKNOWN &&
+        std::find(inheritHandles.begin(), inheritHandles.end(), h) == inheritHandles.end() &&
+        SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT)) {
       inheritHandles.push_back(h);
     }
   }

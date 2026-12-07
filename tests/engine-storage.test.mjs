@@ -305,7 +305,12 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
         choices: [{ delta: { reasoning_content: 'thinking', tool_calls: [{
           index: 0, id: 'call_edit', function: { name: 'edit_file', arguments: JSON.stringify({ path: 'sample.js', old_text: 'value = 1', new_text: 'value = 2' }) },
         }, {
-          index: 1, id: 'call_verify', function: { name: 'run_command', arguments: JSON.stringify({ command: 'printf verified; exit 7' }) },
+          index: 1, id: 'call_verify', function: {
+            name: 'run_command',
+            arguments: JSON.stringify({
+              command: process.platform === 'win32' ? '<nul set /p=verified& exit /b 7' : 'printf verified; exit 7',
+            }),
+          },
         }] }, finish_reason: 'tool_calls' }],
       }, { choices: [], usage }])
       return

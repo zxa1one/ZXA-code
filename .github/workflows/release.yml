@@ -81,6 +81,36 @@ jobs:
       - run: npm run audit:dependencies
       - run: npm run typecheck
       - run: npm run lint
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: amd64
+      - name: Compile Windows x64 AppContainer sandbox launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archDir = "native/windows-sandbox/bin/x64"
+          New-Item -ItemType Directory -Force -Path $archDir | Out-Null
+          $launcherExe = "$archDir/zxa-win-sandbox.exe"
+          cl.exe /nologo /std:c++17 /W4 /EHsc native/windows-sandbox/launcher.cpp /Fe:"$launcherExe" /Fo:"$env:RUNNER_TEMP/zxa-win-sandbox-x64.obj" userenv.lib advapi32.lib ole32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 $launcherExe).Hash.ToLowerInvariant()
+          Set-Content -NoNewline -Path "$archDir/zxa-win-sandbox.sha256" -Value "$hash  zxa-win-sandbox.exe"
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+        with:
+          arch: amd64_arm64
+      - name: Compile Windows ARM64 AppContainer sandbox launcher
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archDir = "native/windows-sandbox/bin/arm64"
+          New-Item -ItemType Directory -Force -Path $archDir | Out-Null
+          $launcherExe = "$archDir/zxa-win-sandbox.exe"
+          cl.exe /nologo /std:c++17 /W4 /EHsc native/windows-sandbox/launcher.cpp /Fe:"$launcherExe" /Fo:"$env:RUNNER_TEMP/zxa-win-sandbox-arm64.obj" userenv.lib advapi32.lib ole32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 $launcherExe).Hash.ToLowerInvariant()
+          Set-Content -NoNewline -Path "$archDir/zxa-win-sandbox.sha256" -Value "$hash  zxa-win-sandbox.exe"
       - run: npm test
       - run: npm run build
       - run: node node_modules/electron/install.js
@@ -173,6 +203,19 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run lint
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: arm64
+      - name: Compile Windows ARM64 AppContainer sandbox launcher
+        shell: pwsh
+        run: |
+          $archDir = "native/windows-sandbox/bin/arm64"
+          New-Item -ItemType Directory -Force -Path $archDir | Out-Null
+          $launcherExe = "$archDir/zxa-win-sandbox.exe"
+          cl.exe /nologo /std:c++17 /W4 /EHsc native/windows-sandbox/launcher.cpp /Fe:"$launcherExe" /Fo:"$env:RUNNER_TEMP/zxa-win-sandbox-arm64.obj" userenv.lib advapi32.lib ole32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash -Algorithm SHA256 $launcherExe).Hash.ToLowerInvariant()
+          Set-Content -NoNewline -Path "$archDir/zxa-win-sandbox.sha256" -Value "$hash  zxa-win-sandbox.exe"
       - run: npm test
 
   assemble:

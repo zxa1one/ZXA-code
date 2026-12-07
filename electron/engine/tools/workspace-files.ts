@@ -19,7 +19,7 @@ async function indexWorkspace(root: string) {
       for await (const entry of await opendir(directory)) {
         if (visited++ >= MAX_INDEX_ENTRIES) break
         if (ignored.has(entry.name) || protectedWorkspaceEntry(entry.name) || entry.name === 'dist-electron') continue
-        const target = path.join(relative, entry.name)
+        const target = path.join(relative, entry.name).replace(/\\/g, '/')
         if (entry.isFile()) entries.push(target)
         else if (entry.isDirectory()) folders.push(target)
       }
