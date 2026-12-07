@@ -290,29 +290,56 @@ function variantLabel(variantID: string) {
 }
 
 function modelCategory(model: EngineModelInfo, provider?: EngineProviderInfo) {
-  const modelName = `${model.name}`.toLowerCase()
-  const haystack =
-    `${provider?.id ?? model.providerID} ${provider?.name ?? ''} ${model.name}`.toLowerCase()
-
-  if (haystack.includes('deepseek')) return 'deepseek' as const
-  if (haystack.includes('glm') || haystack.includes('zhipu')) return 'zhipu' as const
-  if (haystack.includes('kimi') || haystack.includes('moonshot')) return 'kimi' as const
-  if (haystack.includes('minimax')) return 'minimax' as const
-  if (haystack.includes('anthropic') || haystack.includes('claude')) {
-    return 'anthropic' as const
-  }
-  if (haystack.includes('gemini') || haystack.includes('google')) return 'google' as const
-  if (haystack.includes('openai') || modelName.includes('gpt-') || modelName.includes('o1-')) {
-    return 'openai' as const
-  }
+  const modelName = `${model.id ?? ''} ${model.name}`.toLowerCase()
+  // 1. Always classify by the model's own brand first so OpenAI-compatible relays
+  //    (e.g. providerID = "custom-openai") never hijack Qwen / DeepSeek / custom models into OpenAI.
+  if (modelName.includes('deepseek')) return 'deepseek' as const
+  if (modelName.includes('glm') || modelName.includes('zhipu')) return 'zhipu' as const
+  if (modelName.includes('kimi') || modelName.includes('moonshot')) return 'kimi' as const
+  if (modelName.includes('minimax')) return 'minimax' as const
+  if (modelName.includes('claude') || modelName.includes('anthropic')) return 'anthropic' as const
+  if (modelName.includes('gemini')) return 'google' as const
   if (
-    haystack.includes('alibaba') ||
-    haystack.includes('aliyun') ||
-    haystack.includes('qwen') ||
-    haystack.includes('bailian') ||
-    haystack.includes('dashscope')
+    modelName.includes('qwen') ||
+    modelName.includes('qwq') ||
+    modelName.includes('tongyi')
   ) {
     return 'aliyun' as const
+  }
+  if (
+    /(?:^|[/\-_ ])(?:gpt|o1|o3|o4|chatgpt)(?:[-.\d]|$)/.test(modelName) ||
+    modelName.includes('openai/')
+  ) {
+    return 'openai' as const
+  }
+
+  // 2. Fall back to provider metadata only when it is not a generic OpenAI-compatible protocol ID.
+  const providerId = (provider?.id ?? model.providerID ?? '').toLowerCase()
+  const providerName = (provider?.name ?? '').toLowerCase()
+  const isGenericCompat =
+    providerId.startsWith('custom-openai') ||
+    providerName.includes('openai 兼容') ||
+    providerName.includes('openai-compat') ||
+    providerName.includes('openai compatible')
+  const providerText = `${providerId} ${providerName}`
+
+  if (providerText.includes('deepseek')) return 'deepseek' as const
+  if (providerText.includes('zhipu') || providerText.includes('glm')) return 'zhipu' as const
+  if (providerText.includes('kimi') || providerText.includes('moonshot')) return 'kimi' as const
+  if (providerText.includes('minimax')) return 'minimax' as const
+  if (providerText.includes('anthropic') || providerText.includes('claude')) return 'anthropic' as const
+  if (providerText.includes('google') || providerText.includes('gemini')) return 'google' as const
+  if (
+    providerText.includes('alibaba') ||
+    providerText.includes('aliyun') ||
+    providerText.includes('qwen') ||
+    providerText.includes('bailian') ||
+    providerText.includes('dashscope')
+  ) {
+    return 'aliyun' as const
+  }
+  if (!isGenericCompat && providerText.includes('openai')) {
+    return 'openai' as const
   }
   return 'custom' as const
 }

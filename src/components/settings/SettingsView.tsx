@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { motion } from 'framer-motion'
 import { useI18n } from '../../i18n/useI18n'
 import { useAppStore } from '../../store/useAppStore'
 import { AppearanceSettingsPage } from './AppearanceSettingsPage'
@@ -30,14 +30,12 @@ export function SettingsView() {
 
       <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[960px] px-8 pb-16 pt-10 lg:px-12">
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.div
-              key={settingsPage}
-              initial={{ opacity: 0, y: 5 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -3 }}
-              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-            >
+          <motion.div
+            key={settingsPage}
+            initial={{ opacity: 0.92, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
+          >
               {settingsPage === 'general' && <GeneralSettingsPage />}
               {settingsPage === 'appearance' && <AppearanceSettingsPage />}
               {settingsPage === 'keyboard' && <KeyboardSettingsPage />}
@@ -81,8 +79,7 @@ export function SettingsView() {
                   <AboutUpdatesSettingsPage />
                 </Suspense>
               )}
-            </motion.div>
-          </AnimatePresence>
+          </motion.div>
         </div>
       </div>
     </main>

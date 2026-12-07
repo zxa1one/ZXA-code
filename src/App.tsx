@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
+import { MotionConfig } from 'framer-motion'
 import { EngineNotice } from './components/EngineNotice'
 import { ProjectCreateDialog } from './components/ProjectCreateDialog'
 import { PreviewPanel } from './components/PreviewPanel'
@@ -267,35 +267,19 @@ export default function App() {
         <TopBar />
         <div className="flex min-h-0 flex-1 overflow-hidden">
           <Sidebar />
-          <AnimatePresence mode="wait" initial={false}>
+          <div className="relative flex min-w-0 flex-1 overflow-hidden bg-canvas">
             {settingsMode ? (
-              <motion.div
-                key="settings-shell"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="flex min-w-0 flex-1"
-              >
-                <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
-                  <SettingsView />
-                </Suspense>
-              </motion.div>
+              <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
+                <SettingsView />
+              </Suspense>
             ) : (
-              <motion.div
-                key="workspace-shell"
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-                className="flex min-w-0 flex-1"
-              >
+              <div className="flex min-w-0 flex-1">
                 <Workspace />
                 <PreviewPanel />
                 <RightPanel />
-              </motion.div>
+              </div>
             )}
-          </AnimatePresence>
+          </div>
         </div>
         <SearchPalette />
         <EngineNotice />

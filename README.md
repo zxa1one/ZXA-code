@@ -2,6 +2,11 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.2.1 · Patch Update · 2026-12-07
+
+- **修复 macOS 切换设置页右侧全透明问题**：为右侧主容器固定不透明 `bg-canvas` 画布背景，并移除外层与设置页内层和 `React.lazy` 冲突的 `AnimatePresence mode="wait"`，彻底消除 macOS 透明窗口下进入/返回设置页右侧变透明的问题。
+- **修复自定义 OpenAI 兼容端点模型误分类问题**：优先按模型名称本身识别品牌（`qwen` / `qwq` / `tongyi` 正确归入通义千问，其余各品牌与自定义模型各自归位），不再被 `custom-openai` 协议标识劫持进 OpenAI（GPT）列表。
+
 ## v6.2.0 · Reliability Update · 2026-12-07
 
 - **跨平台独立安全沙箱全面落地（macOS & Windows P0 关闭）**：
@@ -109,7 +114,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.2.0-arm64.dmg`
+- `release/ZXA.code-6.2.1-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -121,8 +126,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.2.0-x64-setup.exe`
-- `release/ZXA.code-6.2.0-arm64-setup.exe`
+- `release/ZXA.code-6.2.1-x64-setup.exe`
+- `release/ZXA.code-6.2.1-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
