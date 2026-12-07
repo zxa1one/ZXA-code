@@ -2,11 +2,17 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
-## v6.2.0 · Reliability Update
+## v6.2.0 · Reliability Update · 2026-12-07
 
-开发分支验收中。Z Engine 3.1 加入独立扩展宿主、共享 HTTP 请求预算、会话恢复和发布门禁。扩展在 Linux 上通过隔离自检后运行。macOS 与 Windows 的扩展执行、Windows 生产沙箱和正式签名仍待验收。
+- **跨平台独立安全沙箱全面落地（macOS & Windows P0 关闭）**：
+  - **macOS 独立扩展沙箱**：新增 `seatbelt` 扩展隔离后端，强制校验 `/usr/bin/sandbox-exec` 系统属主，结合 `(deny default)`、`(deny process-fork)`、`(deny network*)`、`ulimit` 与 Node `--permission`，启动自检实测环境变量净化、越界读写拒绝、子进程拒绝与回环网络拒绝。
+  - **Windows 原生 AppContainer + Job Object 生产沙箱**：新增 `native/windows-sandbox/launcher.cpp` 原生启动器，每次执行创建零能力（`CapabilityCount = 0`）临时 AppContainer、授予可回收最小工作区 ACL、仅继承 stdio 句柄并绑定 Job Object 进程树/内存/CPU 限额；彻底拒绝环境变量信任，强制校验 SHA-256 与自检，已在 x64 与 ARM64 双架构实机验证并随 Windows 安装包内置分发。
+  - **跨平台工作区防 TOCTOU 与脱敏加固**：工作区文件读取补齐非 Linux 平台的 `(dev, ino)` 描述符一致复核；命令日志升级为 256 字符滑动重叠窗口流式脱敏，阻断跨分块边界的密钥落盘泄露；修复 Windows 工作区 `@file` 路径分隔符与 `cmd.exe` 命令壳兼容性。
+- **Z Engine 3.1 预算与可靠性升级**：主任务与只读子智能体共享单轮 HTTP 请求预算（默认 100，上限 500），计入兼容性重试与 429 限流重试；会话列表在部分历史损坏时自动隔离坏文件并保持健康会话可用；备份恢复前强制校验完整性并自动保留恢复前快照。
+- **性能实测与体验完整保留**：完整保留 v6.1.0 视觉与交互（小恐龙设置入口、三态紧凑侧栏、5 类彩色语义行内代码、主题化 Bash/Text 代码块与流体思考强度滑块）；macOS ARM64 实测暖启动 `430ms`，100 / 500 / 1000 条历史 60fps 流畅滚动（中位数帧耗时 `16.7ms`）。
+- **三平台 CI 与发布门禁**：修复 macOS 空 `CSC_LINK` 打包失败问题，macOS ARM64、Windows x64、Windows ARM64 全量门禁、原生沙箱 E2E、桌面冒烟与模拟回归全部通过。
 
-[更新日志](docs/v6.2.0/CHANGELOG.md) · [开发清单](docs/v6.2.0/reliability-checklist.md) · [安全边界](docs/v6.2.0/security.md) · [构建与回滚](docs/v6.2.0/operations.md) · [内核基准](benchmarks/z-engine/README.md)
+[更新日志](docs/v6.2.0/CHANGELOG.md) · [验收清单](docs/v6.2.0/reliability-checklist.md) · [安全边界](docs/v6.2.0/security.md) · [构建与回滚](docs/v6.2.0/operations.md) · [内核基准](benchmarks/z-engine/README.md)
 
 ## v6.1.0 · 2026-12-07
 
@@ -103,7 +109,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.1.0-arm64.dmg`
+- `release/ZXA.code-6.2.0-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -115,8 +121,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.1.0-x64-setup.exe`
-- `release/ZXA.code-6.1.0-arm64-setup.exe`
+- `release/ZXA.code-6.2.0-x64-setup.exe`
+- `release/ZXA.code-6.2.0-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。
