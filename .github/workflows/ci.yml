@@ -68,7 +68,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or -not ($readOk -match "workspace-ok") -or -not (Test-Path (Join-Path $ws "created.txt"))) {
             throw "Expected authorized workspace read/write to succeed: $readOk"
           }
-          & $launcherExe --exec --cwd $ws --scratch $scratch --writable 0 -- cmd.exe /d /q /c "type `"$outside`""
+          & $launcherExe --exec --cwd $ws --scratch $scratch --writable 0 -- cmd.exe /d /q /c "type $outside"
           if ($LASTEXITCODE -eq 0) {
             throw "Expected AppContainer to deny reading file outside workspace"
           }
@@ -76,6 +76,8 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             throw "Expected zero-capability AppContainer to deny outbound network"
           }
+          Write-Host "Windows AppContainer E2E verified ($($env:RUNNER_ARCH)): workspace RW ok, outside-file denied, outbound network denied."
+          exit 0
 
       - run: npm test
       - run: npm run build
