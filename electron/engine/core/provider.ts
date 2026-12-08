@@ -129,8 +129,29 @@ function timeout() {
   return new EngineError('timeout', '模型请求超时，请检查网络或稍后重试。', 'The model request timed out. Check the network or retry.')
 }
 
-function networkError() {
-  return new EngineError('network', '无法连接到提供方或连接已断开，请检查网络与 Base URL。', 'The provider connection failed or was interrupted. Check your network and the Base URL.')
+function networkError(error?: unknown, key?: string) {
+  const raw = error instanceof Error
+    ? [error.message, (error as { cause?: { code?: string; message?: string } }).cause?.code, (error as { cause?: { message?: string } }).cause?.message]
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .join(' · ')
+    : ''
+  const detail = raw ? ` (${cleanError(raw, key).slice(0, 160)})` : ''
+  return new EngineError(
+    'network',
+    `无法连接到提供方或连接已断开，请检查网络与 Base URL。${detail}`,
+    `The provider connection failed or was interrupted. Check your network and the Base URL.${detail}`,
+  )
+}
+
+function isRetryableTransportError(error: unknown): boolean {
+  if (!error || error instanceof EngineError || error instanceof SyntaxError) return false
+  if (error instanceof Error) {
+    const cause = (error as { cause?: { code?: string; message?: string } }).cause
+    const combined = `${error.name} ${error.message} ${cause?.code ?? ''} ${cause?.message ?? ''}`.toLowerCase()
+    if (/abort/.test(combined)) return false
+    return /fetch failed|econnreset|etimedout|econnrefused|epipe|enotfound|eai_again|socket|other side closed|terminated|network|premature close|und_err/.test(combined)
+  }
+  return false
 }
 
 function protocolError(key?: string, raw = '') {
@@ -324,65 +345,110 @@ export async function complete(input: CompletionInput) {
     const retryBaseMs = Math.max(10, input.retryBaseMs ?? 400)
     let transientRetries = 0
     let response: Response
-    while (true) {
-      input.onRequest?.()
-      response = await fetcher(url, {
-        method: 'POST',
-        redirect: 'error',
-        signal: combined,
-        headers: requestHeaders(connection, true),
-        body: JSON.stringify({
-          model: input.model,
-          messages: input.messages,
-          stream: true,
-          ...(input.tools?.length ? { tools: input.tools } : {}),
-          ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
-          ...(includeReasoning && reasoning ? { [reasoning[0]]: reasoning[1] } : {}),
-          ...(input.maxTokens ? { [tokenParameter]: input.maxTokens } : {}),
-        }),
-      })
-      refresh()
-      if (response.ok) break
-      const raw = responseError(await readBody(response, 32_000))
-      if (response.status === 400 || response.status === 422) {
-        const unsupported = /unsupported|not support|not (?:allowed|permitted|recognized)|unrecognized|unknown|unexpected|invalid|extra|illegal|不支持|未知|无效/i.test(raw)
-        const key = reasoning?.[0]
-        if (unsupported && includeReasoning && key && raw.toLowerCase().includes(key.toLowerCase())) {
-          includeReasoning = false
-          continue
+    const sendRequest = async (): Promise<Response> => {
+      while (true) {
+        input.onRequest?.()
+        let res: Response
+        try {
+          res = await fetcher(url, {
+            method: 'POST',
+            redirect: 'error',
+            signal: combined,
+            headers: requestHeaders(connection, true),
+            body: JSON.stringify({
+              model: input.model,
+              messages: input.messages,
+              stream: true,
+              ...(input.tools?.length ? { tools: input.tools } : {}),
+              ...(includeUsage ? { stream_options: { include_usage: true } } : {}),
+              ...(includeReasoning && reasoning ? { [reasoning[0]]: reasoning[1] } : {}),
+              ...(input.maxTokens ? { [tokenParameter]: input.maxTokens } : {}),
+            }),
+          })
+        } catch (fetchErr) {
+          if (signal.aborted || controller.signal.aborted) throw fetchErr
+          if (isRetryableTransportError(fetchErr) && transientRetries < maxRetries) {
+            const backoff = Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
+            transientRetries++
+            await waitRetry(backoff, combined)
+            refresh()
+            continue
+          }
+          throw fetchErr
         }
-        if (input.maxTokens && tokenParameter === 'max_tokens' && /max_tokens/i.test(raw) && /max_completion_tokens/i.test(raw)) {
-          tokenParameter = 'max_completion_tokens'
-          continue
-        }
-        if (unsupported && includeUsage && /stream_options|include_usage/i.test(raw)) {
-          includeUsage = false
-          continue
-        }
-      }
-      if ([429, 502, 503, 504].includes(response.status) && transientRetries < maxRetries) {
-        const backoff = retryAfterMs(response.headers.get('retry-after')) ?? Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
-        transientRetries++
-        await waitRetry(backoff, combined)
         refresh()
-        continue
+        if (res.ok) return res
+        const raw = responseError(await readBody(res, 32_000))
+        if (res.status === 400 || res.status === 422) {
+          const unsupported = /unsupported|not support|not (?:allowed|permitted|recognized)|unrecognized|unknown|unexpected|invalid|extra|illegal|不支持|未知|无效/i.test(raw)
+          const key = reasoning?.[0]
+          if (unsupported && includeReasoning && key && raw.toLowerCase().includes(key.toLowerCase())) {
+            includeReasoning = false
+            continue
+          }
+          if (input.maxTokens && tokenParameter === 'max_tokens' && /max_tokens/i.test(raw) && /max_completion_tokens/i.test(raw)) {
+            tokenParameter = 'max_completion_tokens'
+            continue
+          }
+          if (unsupported && includeUsage && /stream_options|include_usage/i.test(raw)) {
+            includeUsage = false
+            continue
+          }
+        }
+        if ([408, 429, 500, 502, 503, 504].includes(res.status) && transientRetries < maxRetries) {
+          const backoff = retryAfterMs(res.headers.get('retry-after')) ?? Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
+          transientRetries++
+          await waitRetry(backoff, combined)
+          refresh()
+          continue
+        }
+        throw failure(res.status, raw, connection.apiKey)
       }
-      throw failure(response.status, raw, connection.apiKey)
     }
 
-    if (response.headers.get('content-type')?.includes('application/json')) {
-      const raw: unknown = JSON.parse(await readBody(response, 8 * 1024 * 1024))
-      consume(raw)
-      finished ||= Array.isArray(object(raw).choices) && Boolean(text || thought || calls.size)
-    } else {
-      for await (const payload of sse(response, refresh)) {
-        if (payload.trim() === '[DONE]') {
-          finished = true
-          break
+    while (true) {
+      response = await sendRequest()
+      try {
+        if (response.headers.get('content-type')?.includes('application/json')) {
+          const raw: unknown = JSON.parse(await readBody(response, 8 * 1024 * 1024))
+          consume(raw)
+          finished ||= Array.isArray(object(raw).choices) && Boolean(text || thought || calls.size)
+        } else {
+          for await (const payload of sse(response, refresh)) {
+            if (payload.trim() === '[DONE]') {
+              finished = true
+              break
+            }
+            payloadBytes += payload.length
+            if (payloadBytes > 8 * 1024 * 1024) throw protocolError()
+            consume(JSON.parse(payload) as unknown)
+          }
         }
-        payloadBytes += payload.length
-        if (payloadBytes > 8 * 1024 * 1024) throw protocolError()
-        consume(JSON.parse(payload) as unknown)
+        if (!finished && !text && !thought && calls.size === 0 && !signal.aborted && !controller.signal.aborted && transientRetries < maxRetries) {
+          const backoff = Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
+          transientRetries++
+          await waitRetry(backoff, combined)
+          refresh()
+          continue
+        }
+        break
+      } catch (streamErr) {
+        // Retry if the stream dropped before delivering any visible text/reasoning/tool delta.
+        const noVisibleOutput = !text && !thought && calls.size === 0
+        if (
+          noVisibleOutput &&
+          !signal.aborted &&
+          !controller.signal.aborted &&
+          isRetryableTransportError(streamErr) &&
+          transientRetries < maxRetries
+        ) {
+          const backoff = Math.min(retryBaseMs * (2 ** transientRetries), 10_000)
+          transientRetries++
+          await waitRetry(backoff, combined)
+          refresh()
+          continue
+        }
+        throw streamErr
       }
     }
     combined.throwIfAborted()
@@ -400,7 +466,7 @@ export async function complete(input: CompletionInput) {
     if (controller.signal.aborted) throw timeout()
     if (error instanceof EngineError) throw error
     if (error instanceof SyntaxError) throw protocolError()
-    throw networkError()
+    throw networkError(error, connection.apiKey)
   } finally {
     clearTimeout(idleTimer!)
     clearTimeout(hardTimer)

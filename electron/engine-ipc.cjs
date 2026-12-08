@@ -1,3 +1,4 @@
+const path = require('node:path')
 const { writeFile } = require('node:fs/promises')
 const { openSourceFile } = require('./editor.cjs')
 
@@ -102,7 +103,18 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'security:grantDirectory': (input) => {
       const obj = assertPlainObject(input, 'input')
       const action = assertString(obj.action, 'action', 64)
-      const directory = assertString(obj.directory, 'directory', 4096)
+      if (!['file:read', 'file:create', 'file:write'].includes(action)) {
+        throw new Error('Invalid IPC parameter: action')
+      }
+      const directory = assertString(obj.directory, 'directory', 4096).trim()
+      if (!path.isAbsolute(directory) || directory.includes('\0')) {
+        throw new Error('Invalid IPC parameter: directory must be an absolute path')
+      }
+      const resolvedDir = path.resolve(directory).toLowerCase()
+      const resolvedEngine = path.resolve(engine.directory).toLowerCase()
+      if (resolvedDir === resolvedEngine || resolvedDir.startsWith(resolvedEngine + path.sep) || resolvedEngine.startsWith(resolvedDir + path.sep)) {
+        throw new Error('Cannot grant direct filesystem access to the Z Engine data directory')
+      }
       return engine.permissions.grant({ scope: 'directory', action, resourcePattern: '*', directory })
     },
     'security:revokeGrant': (grantId) => engine.permissions.revoke(assertString(grantId, 'grantId', 128)),

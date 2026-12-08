@@ -265,3 +265,49 @@ test('process-sandbox rejects unsupported platforms and overly broad workspace s
     )
   }
 })
+
+test('provider retries transient socket/keep-alive disconnects and surfaces redacted cause when exhausted', async () => {
+  let attempts = 0
+  const okRes = await complete({
+    connection: { baseURL: 'http://127.0.0.1:1/v1', apiKey: 'sk-keepalive-secret-999999' },
+    model: 'demo',
+    messages: [{ role: 'user', content: 'hi' }],
+    signal: new AbortController().signal,
+    maxRetries: 3,
+    retryBaseMs: 10,
+    fetcher: async () => {
+      attempts++
+      if (attempts < 3) {
+        const err = new TypeError('fetch failed')
+        err.cause = { code: 'ECONNRESET', message: 'other side closed' }
+        throw err
+      }
+      return new Response(
+        'data: {"choices":[{"delta":{"content":"recovered"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+        { status: 200, headers: { 'content-type': 'text/event-stream' } },
+      )
+    },
+  })
+  assert.equal(attempts, 3)
+  assert.equal(okRes.text, 'recovered')
+
+  await assert.rejects(
+    complete({
+      connection: { baseURL: 'http://127.0.0.1:1/v1', apiKey: 'sk-keepalive-secret-999999' },
+      model: 'demo',
+      messages: [{ role: 'user', content: 'hi' }],
+      signal: new AbortController().signal,
+      maxRetries: 1,
+      retryBaseMs: 10,
+      fetcher: async () => {
+        const err = new TypeError('fetch failed with sk-keepalive-secret-999999')
+        err.cause = { code: 'ECONNRESET', message: 'other side closed' }
+        throw err
+      },
+    }),
+    (err) =>
+      err.details?.code === 'network' &&
+      err.details?.zh.includes('ECONNRESET') &&
+      !err.details?.zh.includes('sk-keepalive-secret-999999'),
+  )
+})

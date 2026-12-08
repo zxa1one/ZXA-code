@@ -677,7 +677,7 @@ if (!gotSingleInstanceLock) {
             automation: 'ms-settings:privacy',
             files: 'ms-settings:privacy-broadfilesystemaccess',
           }
-          await shell.openExternal(map[target] || map.privacy)
+          await shell.openExternal(map[target] || map.automation)
           return true
         }
         return false

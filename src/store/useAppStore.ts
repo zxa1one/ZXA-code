@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { defaultUserBubbleCustomColor, permissionModes, userBubbleTints } from '../data/uiConfig'
 import { truncateTitle } from '../lib/format'
+import { loadModelPreferences, persistModelPreferences, resolveFavoriteModels } from '../lib/modelPreferences'
 import { composerKey, draftPreview, emptyDraft, emptyQueue, hasDraftContent, normalizeDraft } from '../lib/composer'
 import type { ComposerDraft, DraftEdit, QueuedMessage } from '../lib/composer'
 import { translate } from '../i18n/translations'
@@ -86,6 +87,7 @@ export function resolveThinkingForModel(
 const PREFERENCES_KEY = 'zcode.desktop.preferences.v1'
 const LEGACY_PREFERENCES_KEY = 'opencode.desktop.preferences.v1'
 const USER_PROJECTS_KEY = 'zcode.desktop.user-projects.v1'
+const initialModelPreferences = loadModelPreferences()
 
 function loadUserProjects(): Project[] {
   if (typeof window === 'undefined') return []
@@ -581,7 +583,13 @@ export const useAppStore = create<AppState>((set, get) => {
   let sessionListRevision = 0
   let githubCredentialRevision = 0
   let pullRequestsRevision = 0
+  let favoritesNeedDefaults = initialModelPreferences.favoriteModelIds === null
   const localized = (zh: string, en: string) => get().preferences.language === 'en' ? en : zh
+
+  const selectModel = (selectedModelId: string, selectedThinkingLevel: string) => {
+    set({ selectedModelId, selectedThinkingLevel })
+    persistModelPreferences({ selectedModelId })
+  }
 
   const selectedGitHubProject = () => {
     const { projects, selectedProjectId } = get()
@@ -845,18 +853,9 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 
   const normalizeFavorites = (models: ModelOption[], selectedModelId: string) => {
-    const current = get().favoriteModelIds.filter((id) =>
-      models.some((model) => model.id === id),
-    )
-    if (current.length > 0) return current
-    const next: string[] = []
-    if (selectedModelId) next.push(selectedModelId)
-    const deepSeek = models.find(
-      (model) => model.category === 'deepseek' && !next.includes(model.id),
-    )
-    if (deepSeek) next.push(deepSeek.id)
-    if (next.length === 0 && models[0]) next.push(models[0].id)
-    return next
+    const current = get().favoriteModelIds
+    const saved = favoritesNeedDefaults && current.length === 0 ? null : current
+    return resolveFavoriteModels(models, selectedModelId, saved)
   }
 
   const loadSessionData = async (sessionId: string) => {
@@ -940,9 +939,9 @@ export const useAppStore = create<AppState>((set, get) => {
     sessionHistory: [null],
     historyIndex: 0,
     selectedProjectId: initialProjects[0]?.id ?? '',
-    selectedModelId: '',
+    selectedModelId: initialModelPreferences.selectedModelId,
     selectedThinkingLevel: '',
-    favoriteModelIds: [],
+    favoriteModelIds: initialModelPreferences.favoriteModelIds ?? [],
     permissionMode: initialPreferences.defaultPermissionMode,
     runningSessionIds: [],
     pendingPermissions: {},
@@ -1025,6 +1024,7 @@ export const useAppStore = create<AppState>((set, get) => {
           visible, state.selectedModelId || state.preferences.defaultModelId, catalog.defaultModel,
           state.selectedThinkingLevel || state.preferences.defaultThinkingId,
         )
+        persistModelPreferences({ selectedModelId: selection.selectedModelId })
         set({ models, ...selection, favoriteModelIds: normalizeFavorites(visible, selection.selectedModelId) })
       } catch (error) {
         if (revision === catalogRevision) set({ lastError: formatEngineError(error) })
@@ -1477,10 +1477,7 @@ export const useAppStore = create<AppState>((set, get) => {
       ) {
         return
       }
-      set({
-        selectedModelId: model.id,
-        selectedThinkingLevel: resolveThinkingForModel(model, get().preferences),
-      })
+      selectModel(model.id, resolveThinkingForModel(model, get().preferences))
     },
 
     setSelectedThinkingLevel: (level) => set({ selectedThinkingLevel: level }),
@@ -1506,12 +1503,15 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
-    toggleFavoriteModel: (modelId) =>
-      set((state) => ({
-        favoriteModelIds: state.favoriteModelIds.includes(modelId)
-          ? state.favoriteModelIds.filter((id) => id !== modelId)
-          : [...state.favoriteModelIds, modelId],
-      })),
+    toggleFavoriteModel: (modelId) => {
+      const state = get()
+      const favoriteModelIds = state.favoriteModelIds.includes(modelId)
+        ? state.favoriteModelIds.filter((id) => id !== modelId)
+        : [...state.favoriteModelIds, modelId]
+      favoritesNeedDefaults = false
+      set({ favoriteModelIds })
+      persistModelPreferences({ favoriteModelIds })
+    },
 
     setPermissionMode: (mode) => set({ permissionMode: mode }),
 
@@ -1537,6 +1537,7 @@ export const useAppStore = create<AppState>((set, get) => {
           model.thinkingOptions[0]?.id ||
           '',
       })
+      persistModelPreferences({ selectedModelId: model.id })
       get().updatePreferences({
         defaultModelId: model.id,
         defaultThinkingId:
@@ -1569,12 +1570,9 @@ export const useAppStore = create<AppState>((set, get) => {
         : undefined
       get().updatePreferences({ disabledProviderIds })
       if (nextSelected) {
-        set({
-          selectedModelId: nextSelected.id,
-          selectedThinkingLevel: nextSelected.defaultThinkingId,
-        })
+        selectModel(nextSelected.id, nextSelected.defaultThinkingId)
       } else if (selectedWasDisabled) {
-        set({ selectedModelId: '', selectedThinkingLevel: '' })
+        selectModel('', '')
       }
     },
 
@@ -1591,12 +1589,9 @@ export const useAppStore = create<AppState>((set, get) => {
           !state.preferences.disabledProviderIds.includes(model.providerID),
       )
       if (wasSelected && next) {
-        set({
-          selectedModelId: next.id,
-          selectedThinkingLevel: next.defaultThinkingId,
-        })
+        selectModel(next.id, next.defaultThinkingId)
       } else if (wasSelected) {
-        set({ selectedModelId: '', selectedThinkingLevel: '' })
+        selectModel('', '')
       }
       get().updatePreferences({
         hiddenModelIds,
@@ -1621,10 +1616,7 @@ export const useAppStore = create<AppState>((set, get) => {
             !get().preferences.disabledProviderIds.includes(item.providerID),
         )
         if (model) {
-          set({
-            selectedModelId: model.id,
-            selectedThinkingLevel: model.defaultThinkingId,
-          })
+          selectModel(model.id, model.defaultThinkingId)
         }
       }
     },
@@ -1652,6 +1644,7 @@ export const useAppStore = create<AppState>((set, get) => {
             }
           : {}),
       })
+      if (removedSelected) persistModelPreferences({ selectedModelId: '' })
       void get().refreshModels()
     },
 

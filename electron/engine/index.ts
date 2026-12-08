@@ -33,7 +33,7 @@ import type { GitHubBridge } from './tools/index.js'
 import { inside, decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
 
-export const VERSION = '3.2'
+export const VERSION = '3.3'
 
 interface ActiveTurn {
   controller: AbortController

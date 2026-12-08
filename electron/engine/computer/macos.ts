@@ -318,10 +318,14 @@ end run
   },
 
   async launchApp({ app, args = [], signal }) {
-    const openArgs = ['-a', app]
+    const cleanApp = app.trim()
+    if (!cleanApp || cleanApp.startsWith('-') || cleanApp.includes('\0')) {
+      throw new Error('Invalid application name.')
+    }
+    const openArgs = ['-a', cleanApp]
     if (args.length) openArgs.push('--args', ...args)
     await runNative('/usr/bin/open', openArgs, signal, 10_000)
-    return `Launched application "${app}".`
+    return `Launched application "${cleanApp}".`
   },
 
   async uiTree({ app, maxDepth = 3, maxNodes = 80, signal }): Promise<ComputerUiNode[]> {
@@ -380,14 +384,18 @@ function run(argv) {
   },
 
   async browser({ action, url, browser = 'Google Chrome', signal }) {
+    const cleanBrowser = browser.trim()
+    if (!cleanBrowser || cleanBrowser.startsWith('-') || cleanBrowser.includes('\0')) {
+      throw new Error('Invalid browser name.')
+    }
     if (action === 'open_url') {
       if (!url) throw new Error('URL is required for open_url.')
       const parsed = new URL(url)
       if (!['http:', 'https:'].includes(parsed.protocol)) {
         throw new Error('Only http:// and https:// URLs are allowed in computer_browser.')
       }
-      await runNative('/usr/bin/open', ['-a', browser, parsed.toString()], signal, 8000)
-      return `Opened ${parsed.toString()} in ${browser}.`
+      await runNative('/usr/bin/open', ['-a', cleanBrowser, parsed.toString()], signal, 8000)
+      return `Opened ${parsed.toString()} in ${cleanBrowser}.`
     }
     const target = /safari/i.test(browser) ? 'Safari' : 'Google Chrome'
     const script = target === 'Safari'

@@ -439,7 +439,7 @@ export async function runTurn(parameters: LoopInput) {
             tools,
             thinking: input.thinking,
             signal,
-            maxRetries: 2,
+            maxRetries: 3,
             onDelta: (type, delta) => {
               if (!activePart || activePart.type !== type) {
                 finishReasoning()

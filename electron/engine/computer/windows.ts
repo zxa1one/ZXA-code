@@ -182,8 +182,9 @@ Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle }
   async focusWindow({ app, signal }) {
     const script = `
 Add-Type -Namespace ZxaWin -Name Focus -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);'
-$p = Get-Process | Where-Object { $_.ProcessName -like ${psQuote(`*${app}*`)} -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
-if (-not $p) { throw "Window not found for ${app.replace(/"/g, '')}" }
+$appName = ${psQuote(app)}
+$p = Get-Process | Where-Object { $_.ProcessName -like ('*' + $appName + '*') -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+if (-not $p) { throw ('Window not found for ' + $appName) }
 [ZxaWin.Focus]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
 `
     await runPowerShell(script, signal, 8000)
@@ -197,13 +198,15 @@ if (-not $p) { throw "Window not found for ${app.replace(/"/g, '')}" }
   },
 
   async uiTree({ maxDepth = 3, maxNodes = 80, signal }): Promise<ComputerUiNode[]> {
+    const safeDepth = Math.min(5, Math.max(1, Math.trunc(Number(maxDepth) || 3)))
+    const safeNodes = Math.min(150, Math.max(10, Math.trunc(Number(maxNodes) || 80)))
     const script = `
 Add-Type -AssemblyName UIAutomationClient
 $root = [System.Windows.Automation.AutomationElement]::FocusedElement
 if (-not $root) { $root = [System.Windows.Automation.AutomationElement]::RootElement }
 $script:count = 0
 function Walk($el, $depth) {
-  if ($script:count -ge ${maxNodes} -or $depth -gt ${maxDepth}) { return $null }
+  if ($script:count -ge ${safeNodes} -or $depth -gt ${safeDepth}) { return $null }
   $script:count++
   $rect = $el.Current.BoundingRectangle
   $node = [ordered]@{
@@ -213,7 +216,7 @@ function Walk($el, $depth) {
   if (-not [double]::IsInfinity($rect.X)) {
     $node.bounds = @{ x=[int]$rect.X; y=[int]$rect.Y; width=[int]$rect.Width; height=[int]$rect.Height }
   }
-  if ($depth -lt ${maxDepth} -and $script:count -lt ${maxNodes}) {
+  if ($depth -lt ${safeDepth} -and $script:count -lt ${safeNodes}) {
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     $child = $walker.GetFirstChild($el)
     $children = @()
