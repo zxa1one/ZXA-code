@@ -160,6 +160,20 @@ const runtimeCandidates = [
   path.join(homedir(), '.local', 'bin'), path.dirname(process.execPath),
 ]
 
+async function macElectronRuntime() {
+  if (!process.versions.electron) return
+  const executable = await realpath(process.execPath)
+  const macOS = path.dirname(executable)
+  const contents = path.dirname(macOS)
+  if (path.basename(macOS) !== 'MacOS' || path.basename(contents) !== 'Contents' ||
+      !path.basename(path.dirname(contents)).endsWith('.app')) return
+  const frameworks = path.join(contents, 'Frameworks')
+  // Seatbelt matches dyld's resolved framework paths, not just Contents/MacOS.
+  // Never expose the rest of Contents (including Resources) or mount unrelated bundles.
+  if (await realpath(frameworks).catch(() => undefined) !== frameworks) return
+  return { executable, frameworks }
+}
+
 // Keep common project credentials out of child-process data access even when
 // the project itself is writable. Metadata remains available to shell tools.
 const secretNames = '(^|/)([.]env([.](local|development|production|test|staging)([.]local)?)?|[.]ssh|[.]aws|[.]gnupg|[.]kube|[.]docker/config[.]json|[.]git-credentials|[.]npmrc|[.]netrc|[.]pypirc|id_rsa|id_ed25519|.*[.]pem|.*[.]p12|.*[.]pfx)(/|$)'
@@ -245,7 +259,13 @@ export async function prepareSandbox(options: {
       return { backend, executable, args: winArgs, cwd, env, cleanup }
     }
     if (backend === 'seatbelt') {
-      const readable = [...runtime, '/usr/lib', scratch, ...(root ? [root] : [])]
+      const electron = await macElectronRuntime()
+      const directElectron = electron && path.isAbsolute(options.command) &&
+        await realpath(options.command).catch(() => undefined) === electron.executable
+      // A direct invocation of our Electron binary in a tool sandbox is a Node
+      // process, not a second desktop instance with the user's profile.
+      const launchEnv = directElectron ? { ...env, ELECTRON_RUN_AS_NODE: '1' } : env
+      const readable = [...runtime, ...(electron ? [electron.frameworks] : []), '/usr/lib', scratch, ...(root ? [root] : [])]
       const profile = [
         '(version 1)', '(deny default)', '(allow process-fork)', '(allow process-exec)',
         '(allow signal (target self))', '(allow sysctl-read)',
@@ -260,7 +280,7 @@ export async function prepareSandbox(options: {
         ...(protectedPath ? ['(deny file-read* file-write* (subpath ' + JSON.stringify(protectedPath) + '))'] : []),
         '(deny network*)',
       ].join('\n')
-      return { backend, executable, args: ['-p', profile, options.command, ...options.args], cwd, env, cleanup }
+      return { backend, executable, args: ['-p', profile, options.command, ...options.args], cwd, env: launchEnv, cleanup }
     }
     const mounts = ['/usr', '/bin', '/sbin', '/lib', '/lib64'].filter((file) =>
       runtime.includes(file) || (file === '/bin' || file === '/sbin' || file.startsWith('/lib')))

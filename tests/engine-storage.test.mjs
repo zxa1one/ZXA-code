@@ -130,6 +130,7 @@ test('recentHistory compacts oversized tool turns instead of dropping all prior 
 test('tool turns reserve the final request and recover from work outside the project', async (t) => {
   const read = (file) => ({ name: 'read_file', arguments: { path: file } })
   const write = (file) => ({ name: 'write_file', arguments: { path: file, content: 'unexpected' } })
+  const webSearch = { name: 'web_search', arguments: { query: 'public documentation' } }
 
   for (const scenario of [
     {
@@ -153,8 +154,8 @@ test('tool turns reserve the final request and recover from work outside the pro
       reason: 'workspace-recap', done: 'Select the project with the source.',
     },
     {
-      name: 'runs consecutive local reads concurrently before the next write',
-      limit: 8, steps: [[read('sample.txt'), read('sample.txt'), read('sample.txt'), write('ordered.txt')], 'Batch complete.'],
+      name: 'runs six local and web reads concurrently while preserving the write barrier and result order',
+      limit: 8, steps: [[webSearch, ...Array.from({ length: 6 }, () => read('sample.txt')), write('ordered.txt')], 'Batch complete.'],
       done: 'Batch complete.', parallel: true,
     },
     {
@@ -168,7 +169,17 @@ test('tool turns reserve the final request and recover from work outside the pro
     await writeFile(path.join(project, 'sample.txt'), 'sample from the project\n')
     const events = []
     const requests = []
-    const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
+    const engine = new ZEngine(data, (event) => events.push(event), {
+      credentialVault,
+      ...(scenario.parallel ? {
+        web: {
+          env: {}, dnsLookup: async () => [{ address: '198.18.10.11', family: 4 }],
+          fetcher: async () => new Response('<li class="b_algo"><h2><a href="https://example.com/public">Public docs</a></h2><p>Fake-IP regression fixture.</p></li>',
+            { headers: { 'content-type': 'text/html' } }),
+        },
+        github: { isAvailable: async () => false, apiRequest: async () => assert.fail('Unbound GitHub must not be called') },
+      } : {}),
+    })
     t.after(() => engine.dispose())
     const server = createServer(async (request, response) => {
       let body = ''
@@ -216,13 +227,21 @@ test('tool turns reserve the final request and recover from work outside the pro
     }
     await assert.rejects(stat(path.join(project, 'unexpected.txt')), { code: 'ENOENT' })
     if (scenario.parallel) {
-      assert.deepEqual(events.filter(({ type }) => type === 'tool-start' || type === 'tool-end').map(({ type, part }) => [type, part.name]), [
-        ['tool-start', 'read_file'], ['tool-start', 'read_file'], ['tool-start', 'read_file'],
-        ['tool-end', 'read_file'], ['tool-end', 'read_file'], ['tool-end', 'read_file'],
-        ['tool-start', 'write_file'], ['tool-end', 'write_file'],
+      const activity = events.filter(({ type }) => type === 'tool-start' || type === 'tool-end')
+      assert.deepEqual(activity.slice(0, 6).map(({ type, part }) => [type, part.name]), [
+        ['tool-start', 'web_search'], ...Array.from({ length: 5 }, () => ['tool-start', 'read_file']),
+      ])
+      assert.ok(activity.slice(6, 12).every(({ type }) => type === 'tool-end'))
+      assert.deepEqual(activity.slice(12).map(({ type, part }) => [type, part.name]), [
+        ['tool-start', 'read_file'], ['tool-end', 'read_file'], ['tool-start', 'write_file'], ['tool-end', 'write_file'],
       ])
       assert.deepEqual(final.messages.filter(({ role }) => role === 'tool').map(({ tool_call_id }) => tool_call_id),
-        ['call_0_0', 'call_0_1', 'call_0_2', 'call_0_3'])
+        Array.from({ length: 8 }, (_, index) => 'call_0_' + index))
+      const names = requests[0].tools.map(({ function: tool }) => tool.name)
+      assert.deepEqual(names, [...names].sort())
+      assert.equal(names.some((name) => name.startsWith('computer_') || name === 'github_api'), false)
+      assert.equal(JSON.stringify(requests[0].tools), JSON.stringify(final.tools))
+      assert.match(final.messages.find((message) => message.tool_call_id === 'call_0_0').content, /Fake-IP regression fixture/)
       assert.equal(await readFile(path.join(project, 'ordered.txt'), 'utf8'), 'unexpected')
     }
   })
@@ -261,6 +280,66 @@ test('HTTP compatibility retries spend the turn budget before any tool can run',
   assert.equal(terminal.message.metrics.requests.rounds, 1)
   assert.equal(terminal.message.metrics.requests.http, 2)
   assert.equal(events.some(({ type }) => type === 'tool-start'), false)
+})
+
+test('a network-exhausted turn resumes from disk without re-running completed tool steps', async (t) => {
+  const data = await temporary(t)
+  const directory = await temporary(t)
+  await writeFile(path.join(directory, 'checkpoint.txt'), 'checkpoint evidence')
+  const requests = []
+  let online = false
+  const server = createServer(async (request, response) => {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    requests.push(JSON.parse(Buffer.concat(chunks).toString()))
+    if (requests.length === 1) {
+      sendSse(response, [{ choices: [{ delta: { tool_calls: [{ index: 0, id: 'checkpoint_call',
+        function: { name: 'read_file', arguments: JSON.stringify({ path: 'checkpoint.txt' }) } }] }, finish_reason: 'tool_calls' }] }])
+    } else if (online) {
+      sendSse(response, [{ choices: [{ delta: { content: 'Recovered.' }, finish_reason: 'stop' }] }])
+    } else response.writeHead(522, { 'Retry-After': '0' }).end()
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.closeAllConnections(); server.close() })
+  const events = []
+  const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
+  t.after(() => engine.dispose())
+  await engine.config.update({ providers: { mock: {
+    settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` }, models: { assistant: {} },
+  } } })
+  const { id } = await engine.createSession({ projectId: 'project', directory, title: 'Checkpoint recovery' })
+  await engine.prompt(id, { text: 'Read the file', messageId: 'request', turnId: 'reply',
+    model: { providerID: 'mock', id: 'assistant' }, mode: 'plan', language: 'en-US' })
+  const failed = await waiter(events, ({ type }) => type === 'turn-error')
+  assert.equal(failed.message.canResume, true)
+  assert.equal(events.filter(({ type }) => type === 'retry-status').length, 6)
+  assert.equal(events.findLast(({ type }) => type === 'retry-status').retry, undefined)
+  assert.equal(events.filter(({ type }) => type === 'tool-start').length, 1)
+  const checkpoint = (await engine.sessions.get(id)).resume
+  assert.equal(checkpoint.completedSteps, 1)
+  assert.match(checkpoint.history.at(-1).content, /checkpoint evidence/)
+  await engine.dispose()
+
+  online = true
+  const resumedEvents = []
+  const reopened = new ZEngine(data, (event) => resumedEvents.push(event), { credentialVault })
+  t.after(() => reopened.dispose())
+  assert.equal((await reopened.getSession(id)).messages.at(-1).canResume, true)
+  await reopened.resumeTurn(id, 'reply', 'full-access', 'en-US')
+  const finished = await waiter(resumedEvents, ({ type }) => type === 'turn-finish' || type === 'turn-error')
+  assert.equal(finished.type, 'turn-finish')
+  assert.equal(finished.message.content, 'Recovered.')
+  assert.equal(resumedEvents.some(({ type }) => type === 'tool-start'), false)
+  const sent = requests.at(-1)
+  assert.match(sent.messages[0].content, /Plan mode/)
+  assert.equal(sent.messages.at(-1).tool_call_id, 'checkpoint_call')
+  assert.match(sent.messages.at(-1).content, /checkpoint evidence/)
+  const saved = await reopened.sessions.get(id)
+  assert.equal(saved.messages.length, 2)
+  assert.equal(saved.turns.length, 1)
+  assert.equal(saved.turns[0].completedSteps, 2)
+  assert.equal(saved.resume, undefined)
 })
 
 test('engine probes without a project, runs an approved turn, reverts snapshots, aborts HTTP, and deletes sessions', async (t) => {
@@ -312,7 +391,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
             }),
           },
         }] }, finish_reason: 'tool_calls' }],
-      }, { choices: [], usage }])
+      }, { choices: [], usage: { ...usage, prompt_cache_hit_tokens: 0 } }])
       return
     }
     sendSse(response, [{ choices: [{ delta: { content: 'Done.' }, finish_reason: 'stop' }] }, { choices: [], usage }])
@@ -322,7 +401,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '3.3' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: '5.0' })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)
@@ -376,6 +455,8 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   const cmdPreview = await engine.commandLogs.preview(id, 'turn-1', command.part.id)
   assert.deepEqual({ text: cmdPreview.text.trim(), truncated: cmdPreview.truncated }, { text: 'verified', truncated: false })
   assert.equal(finish.message.metrics.usage.totalTokens, 10)
+  assert.equal(finish.message.metrics.usage.inputTokens, 6)
+  assert.equal(finish.message.metrics.usage.cacheReadTokens, 1)
   assert.equal(finish.message.metrics.usageComplete, true)
   assert.ok(finish.message.metrics.durationMs >= command.part.durationMs)
   assert.ok(finish.message.parts.some(({ reasoningDurationMs }) => reasoningDurationMs >= 0))
@@ -389,7 +470,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   await waiter(events, (event) => event.type === 'text-delta' && event.turnId === 'turn-2')
   assert.match(requests.at(-1).messages[0].content, /Reply style: detailed/)
   assert.match(requests.at(-1).messages[0].content, /Do not narrate, announce, or comment on tool calls/)
-  assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text'])
+  assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text', 'web_fetch', 'web_search'])
   assert.equal(await engine.abort(id), true)
   await disconnected
   const stopped = events.find((event) => event.type === 'turn-aborted')
@@ -403,7 +484,8 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal(await engine.resolveSessionFile(id, 'sample.js'), file)
   await assert.rejects(engine.resolveSessionFile(id, '../outside.txt'), /outside/)
   assert.equal((await engine.dataInfo()).summary.today.totalTokens, 20)
-  assert.deepEqual(finish.message.metrics.context, { providerId: 'local', modelId: 'mock', inputTokens: 3, outputTokens: 2 })
+  assert.deepEqual(finish.message.metrics.context, { providerId: 'local', modelId: 'mock', inputTokens: 3, outputTokens: 2, cacheReadTokens: 1 })
+  assert.deepEqual(savedMessages[1].metrics.context, finish.message.metrics.context)
   await engine.updateSession(id, { title: 'Renamed', pinned: true })
   assert.equal((await reloaded.listSessions())[0].title, 'Renamed')
   assert.equal((await reloaded.listSessions())[0].pinned, true)

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { Brain, ChevronDown, ChevronRight, FileDiff, Search, Terminal, Wrench } from 'lucide-react'
+import { Brain, ChevronDown, ChevronRight, FileDiff, Globe, Search, Terminal, Wrench } from 'lucide-react'
 import type { ChatMessagePart, FileLocation, ToolActivity, ToolMessagePart } from '../../../electron/engine/contracts'
 import { useI18n } from '../../i18n/useI18n'
 import type { MessageKey } from '../../i18n/translations'
@@ -77,10 +77,15 @@ function Disclosure({
 export function DiffPreview({ diff }: { diff: string }) {
   const { t } = useI18n()
   const lines = diff.replace(/^={6,}\n/, '').replace(/\n$/, '').split('\n')
-  const hunk = lines.findIndex((line) => line.startsWith('@@ '))
+  let inHunk = false
+  const hunkLines = lines.map((line) => {
+    if (/^={6,}$/.test(line)) inHunk = false
+    if (line.startsWith('@@ ')) inHunk = true
+    return inHunk
+  })
   const row = (index: number) => {
     const line = lines[index]
-    const changed = hunk >= 0 && index > hunk && line
+    const changed = hunkLines[index] && line
     const addition = Boolean(changed && line.startsWith('+'))
     const deletion = Boolean(changed && line.startsWith('-'))
     return (
@@ -250,7 +255,9 @@ function EditStep({ part }: { part: Edit }) {
     <div>
       <Disclosure open={open} onToggle={() => setOpen(!open)} tone={runningTool(part) ? 'active' : undefined}>
         <FileDiff size={13} className="shrink-0" aria-hidden="true" />
-        <span className="min-w-0 truncate font-mono text-secondary" title={part.filePath}>{part.filePath}</span>
+        <span className="min-w-0 truncate font-mono text-secondary" title={part.files?.map((file) => file.filePath).join('\n') ?? part.filePath}>
+          {part.files && part.files.length > 1 ? t('chat.batchPatched', { count: part.files.length }) : part.filePath}
+        </span>
         {part.additions !== undefined && (
           <span className="flex shrink-0 gap-1.5 font-mono text-[12px] tabular-nums" aria-label={t('chat.diff')}>
             <span className="text-[var(--chat-added)]">+{part.additions}</span>
@@ -354,7 +361,28 @@ function CommandStep({ part, sessionId, turnId }: { part: Command; sessionId: st
 function ToolStep({ part, sessionId, turnId }: { part: ToolMessagePart; sessionId: string; turnId: string }) {
   if (part.category === 'edit') return <EditStep part={part} />
   if (part.category === 'command') return <CommandStep part={part} sessionId={sessionId} turnId={turnId} />
+  if (part.category === 'web') return <WebStep part={part} />
   return <OtherStep part={part} />
+}
+
+function webLabel(part: Extract<ToolActivity, { category: 'web' }>, t: Translator) {
+  const name = part.title ? `${part.label} · ${part.title}` : part.label || '—'
+  return part.kind === 'web_fetch' ? t('chat.webFetch', { name }) : part.resultCount === undefined
+    ? t('chat.webSearch', { name }) : t('chat.webSearchDone', { name, count: part.resultCount })
+}
+
+function WebStep({ part }: { part: ToolMessagePart & Extract<ToolActivity, { category: 'web' }> }) {
+  const { t } = useI18n()
+  const label = webLabel(part, t)
+  return (
+    <div>
+      <div className={timelineRow}>
+        <Globe size={13} className={cn('shrink-0', runningTool(part) && 'animate-soft-pulse')} aria-hidden="true" />
+        <span className="min-w-0 truncate" title={label}>{label}</span>
+      </div>
+      {part.error && <p className="ml-5 text-[12px] text-warning">{part.error}</p>}
+    </div>
+  )
 }
 
 function OtherStep({ part }: { part: ToolMessagePart }) {
@@ -378,6 +406,7 @@ function progressLabel(parts: ProcessPart[], directory: string, t: Translator) {
     const tool = normalizeTimelineTool(running, directory)
     if (tool.category === 'command') return t('chat.progressCommand')
     if (tool.category === 'explore') return explorationLabel(tool, t, true)
+    if (tool.category === 'web') return webLabel(tool, t)
     if (tool.category === 'edit') return t('chat.progressEdit', { name: fileName(tool.filePath) })
     return t('chat.progressTool', { name: tool.name })
   }

@@ -5,14 +5,13 @@ import {
   LayoutGrid,
   MessageSquare,
   Monitor,
-  Moon,
   Palette,
   RotateCcw,
   Sparkles,
-  Sun,
   Type,
 } from 'lucide-react'
 import { defaultUserBubbleCustomColor } from '../../data/uiConfig'
+import { themePalette, themePalettes } from '../../data/themePalettes'
 import { useI18n } from '../../i18n/useI18n'
 import { cardMotion } from '../../lib/motion'
 import { isMacPlatform } from '../../lib/platform'
@@ -67,6 +66,7 @@ const SAMPLE_TEXT_PREVIEW = `[INFO]  Z Engine 3.0 initialized (sandbox=seatbelt)
 
 const appearanceDefaults = {
   themeMode: 'dark' as ThemeMode,
+  themePalette: 'zxa' as const,
   accentColor: '#6B6CEB',
   userBubbleColor: 'accent' as UserBubbleColor,
   userBubbleCustomColor: defaultUserBubbleCustomColor,
@@ -184,56 +184,37 @@ export function AppearanceSettingsPage() {
               layoutId="settings-theme-mode"
               className="w-full"
             />
-            <div className="mt-4 grid grid-cols-3 gap-2.5">
-              {[
-                { mode: 'system', icon: Monitor, label: t('settings.appearance.themeModeSystem') },
-                { mode: 'light', icon: Sun, label: t('settings.appearance.themeModeLight') },
-                { mode: 'dark', icon: Moon, label: t('settings.appearance.themeModeDark') },
-              ].map(({ mode, icon: Icon, label }) => {
-                const active = preferences.themeMode === mode
+            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+              {themePalettes.map((palette) => {
+                const selected = preferences.themePalette === palette.id
+                const colors = preferences.themeMode === 'light' ? palette.light : palette.dark
                 return (
                   <MotionButton
-                    key={mode}
+                    key={palette.id}
                     type="button"
-                    data-theme-preview={mode}
-                    onClick={() => updatePreferences({ themeMode: mode as ThemeMode })}
+                    data-theme-choice={palette.id}
+                    aria-pressed={selected}
                     {...cardMotion}
+                    onClick={() => updatePreferences({
+                      themePalette: palette.id,
+                      ...(preferences.accentColor === themePalette(preferences.themePalette).accent
+                        ? { accentColor: palette.accent } : {}),
+                    })}
                     className={
-                      active
-                        ? 'rounded-[var(--radius-card)] border border-line-focus bg-elevated p-3 text-left shadow-[var(--shadow-card)]'
-                        : 'rounded-[var(--radius-card)] border border-line bg-surface p-3 text-left transition-colors hover:bg-hover'
+                      selected
+                        ? 'min-w-0 rounded-lg border border-line-focus bg-elevated p-2 text-left'
+                        : 'min-w-0 rounded-lg border border-line bg-surface p-2 text-left transition-colors hover:bg-hover'
                     }
                   >
-                    <div className="flex items-center gap-2 text-[13px] font-medium text-primary">
-                      <Icon size={14} strokeWidth={1.8} />
-                      {label}
+                    <div aria-hidden="true" className="flex h-10 overflow-hidden rounded-md border border-line"
+                      style={{ background: colors[0] }}>
+                      <div className="w-1/3" style={{ background: colors[1] }} />
+                      <span className="m-2 h-1.5 w-5 rounded-full" style={{ background: palette.accent }} />
                     </div>
-                    <div
-                      className={
-                        mode === 'light'
-                          ? 'mt-3 h-10 rounded-[6px] border border-[var(--preview-light-line)] bg-[var(--preview-light-surface)]'
-                          : mode === 'dark'
-                            ? 'mt-3 h-10 rounded-[6px] border border-[var(--preview-dark-line)] bg-[var(--preview-dark-surface)]'
-                            : 'theme-preview-system mt-3 h-10 rounded-[6px] border border-line-strong'
-                      }
-                    />
+                    <span className="mt-1.5 block truncate text-[12.5px] font-medium text-primary">{palette.name}</span>
                   </MotionButton>
                 )
               })}
-            </div>
-            <p className="mt-4 text-[12.5px] text-muted-fg">
-              {t('settings.appearance.previewTitle') ?? 'Preview'}
-            </p>
-            <div className="mt-2 rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3.5">
-              <div className="text-[14px] font-medium text-primary">
-                {t('settings.appearance.previewPrimary')}
-              </div>
-              <div className="mt-1 text-[13px] text-secondary">
-                {t('settings.appearance.previewSecondary')}
-              </div>
-              <div className="mt-1 text-[12.5px] text-muted-fg">
-                {t('settings.appearance.previewMuted')}
-              </div>
             </div>
           </div>
         </SettingsCard>

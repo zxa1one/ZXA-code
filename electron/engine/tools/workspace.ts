@@ -1,5 +1,6 @@
 import { constants, fstatSync } from 'node:fs'
 import { lstat, mkdir, open, realpath, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import path from 'node:path'
 import { missing } from '../storage/files.js'
 import { EngineError } from '../core/errors.js'
@@ -27,6 +28,17 @@ function boundaryError(target: string) {
 export function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate)
   return relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)
+}
+
+/**
+ * Expand a leading `~` to the host user's home directory. Only a bare `~` or `~/` prefix is
+ * expanded: `~other` and shell-style `$VARS` stay literal so paths cannot silently redirect.
+ */
+export function expandUserPath(target: string) {
+  const home = process.env.HOME || process.env.USERPROFILE || homedir()
+  if (target === '~') return home
+  if (/^~[\\/]/.test(target)) return path.join(home, target.slice(2))
+  return target
 }
 
 // Windows resolves drive letters and directory names with its own casing, so compare paths case-insensitively there.
@@ -85,9 +97,10 @@ export async function resolveTarget(root: string, target: string, allowMissing =
  */
 export async function resolvePathWithScope(
   root: string,
-  target: string,
+  requestedTarget: string,
   options?: { allowOutside?: boolean; allowMissing?: boolean },
 ): Promise<{ file: string; outsideWorkspace: boolean }> {
+  const target = expandUserPath(requestedTarget)
   if (typeof target !== 'string' || !target || target.includes('\0')) {
     throw new Error('A valid file path is required.')
   }

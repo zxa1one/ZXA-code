@@ -17,9 +17,9 @@ export function SettingsPageHeader({
   description: string
 }) {
   return (
-    <div className="mb-7">
-      <h1 className="text-[24px] font-semibold tracking-[-0.028em] text-primary">{title}</h1>
-      <p className="mt-2 max-w-[660px] text-[14px] leading-6 text-secondary">{description}</p>
+    <div className="mb-5">
+      <h1 className="text-[22px] font-semibold tracking-[-0.028em] text-primary">{title}</h1>
+      <p className="mt-1 max-w-[660px] text-[13px] leading-5 text-secondary">{description}</p>
     </div>
   )
 }
@@ -38,16 +38,16 @@ export function SettingsCard({
   children: ReactNode
 }) {
   return (
-    <section className="overflow-hidden rounded-[var(--radius-card)] border border-line-strong bg-surface shadow-[var(--shadow-card)]">
-      <div className="border-b border-line px-4 py-3.5">
+    <section className="overflow-hidden rounded-[var(--radius-card)] border border-line-strong bg-surface">
+      <div className="border-b border-line px-4 py-2.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             {Icon && (
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] border border-line-strong bg-elevated text-secondary">
+              <span className="flex size-5 shrink-0 items-center justify-center text-secondary">
                 <Icon size={13.5} strokeWidth={1.8} />
               </span>
             )}
-            <h2 className="truncate text-[15px] font-semibold text-primary">{title}</h2>
+            <h2 className="min-w-0 text-[14px] font-semibold text-primary">{title}</h2>
           </div>
           {action}
         </div>
@@ -70,7 +70,7 @@ export function SettingsRow({
   children: ReactNode
 }) {
   return (
-    <div className="flex min-h-[56px] items-center justify-between gap-6 px-4 py-3.5">
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-5 gap-y-2 px-4 py-2.5">
       <div className="min-w-0">
         <div className="text-[14px] font-medium text-primary">{title}</div>
         {description && (

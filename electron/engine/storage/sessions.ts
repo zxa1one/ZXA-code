@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, unlink } from 'node:fs/promises'
 import path from 'node:path'
-import type { ChatMessage, SessionInfo } from '../contracts.js'
+import type { ChatMessage, PromptInput, SessionInfo } from '../contracts.js'
 import type { ProviderMessage } from '../core/provider.js'
 import type { TurnHandoff } from '../core/turn-context.js'
 import { EngineError } from '../core/errors.js'
@@ -12,12 +12,39 @@ export interface StoredTurn {
   turnId: string
   messages: ProviderMessage[]
   handoff?: TurnHandoff
+  completedSteps?: number
+}
+
+// Only settled model/tool exchanges belong here. Never replay a tool batch with
+// an unknown outcome (including a process crash while the batch is in flight).
+export interface TurnResume {
+  input: Pick<PromptInput, 'model' | 'messageId' | 'turnId' | 'mode' | 'thinking' | 'replyStyle' | 'language'>
+  history: ProviderMessage[]
+  completedSteps: number
+  groupProgress: string[][]
+  observations: string[]
+  workspaceDenials: number
+  stalledRounds: number
+  softLimit: number
+  partCount: number
+  state: 'waiting-model' | 'running-tools' | 'failed'
+  partialText?: string
 }
 
 export interface StoredSession extends Omit<SessionInfo, 'busy'> {
   schemaVersion: 1
   messages: ChatMessage[]
   turns: StoredTurn[]
+  resume?: TurnResume
+}
+
+export function resumableTurn(session: StoredSession, turnId: string) {
+  const checkpoint = session.resume
+  const latest = session.messages.at(-1)
+  if (!checkpoint || !['waiting-model', 'failed'].includes(checkpoint.state) || checkpoint.input.turnId !== turnId ||
+      latest?.id !== turnId || latest.role !== 'assistant' || latest.checkpoint === 'reverted' ||
+      session.messages.at(-2)?.id !== checkpoint.input.messageId || checkpoint.history[0]?.role !== 'user') return
+  return checkpoint
 }
 
 export function sessionInfo(session: StoredSession, busy = false): SessionInfo {

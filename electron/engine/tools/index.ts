@@ -4,9 +4,9 @@ import { finished } from 'node:stream/promises'
 import type { ToolSchema } from '../core/provider.js'
 import { headTail } from '../core/context.js'
 import { EngineError } from '../core/errors.js'
-import { dangerousCommand, permissionFor, readOnlyTools, resolvePermissionPolicy } from '../core/permissions.js'
+import { computerReadOnlyTools, isWebTool, readOnlyTools, resolvePermissionPolicy } from '../core/permissions.js'
 import type { ApprovalGate, ToolName } from '../core/permissions.js'
-import type { PermissionAction, PermissionCeiling, PermissionEngine } from '../safety/permission-engine.js'
+import { PermissionEngine, type PermissionAction, type PermissionCeiling } from '../safety/permission-engine.js'
 import { sanitizeToolOutput } from '../safety/prompt-guard.js'
 import type { CommandCompletion, ComputerUseConfig, PendingPermission, PermissionMode, ToolActivity } from '../contracts.js'
 import type { ComputerUseController } from '../computer/controller.js'
@@ -14,19 +14,38 @@ import { computerToolPermissionAction, computerToolSchemas, executeComputerTool,
 import type { Hooks } from '../ecosystem/hooks.js'
 import type { Skills } from '../ecosystem/skills.js'
 import type { SkillSelection } from '../ecosystem/types.js'
-import type { Checkpoints } from '../safety/checkpoint.js'
+import type { CheckpointChange, Checkpoints } from '../safety/checkpoint.js'
 import { atomicWrite, serialQueue } from '../storage/files.js'
 import type { CommandLogs } from '../storage/command-logs.js'
 import { diffStatistics, editText, unifiedDiff } from './edit_file.js'
+import { parsePatch, patchText } from './apply_patch.js'
 import { listDir, readFileLines, searchText } from './read.js'
 import { runCommand } from './run_command.js'
-import { decodeText, inside, MAX_EDIT_BYTES, readState, resolvePathWithScope } from './workspace.js'
+import { WebTools, webActivity } from './web.js'
+import { decodeText, expandUserPath, inside, MAX_EDIT_BYTES, readState, resolvePathWithScope } from './workspace.js'
 
 const filePath = { type: 'string', description: 'Workspace-relative or absolute path (outside-workspace access depends on permission mode and approval).' }
 const text = { type: 'string' }
 const integer = { type: 'integer' }
 type CoreToolName = Exclude<ToolName, import('../core/permissions.js').ComputerToolName>
 const schemas: Record<CoreToolName, ToolSchema['function']> = {
+  web_search: {
+    name: 'web_search', description: 'Search public web sources for current information. Queries go to external search providers; never include private text or secrets.',
+    parameters: { type: 'object', required: ['query'], additionalProperties: false, properties: {
+      query: { type: 'string', minLength: 1, maxLength: 500 },
+      max_results: { type: 'integer', minimum: 1, maximum: 10, default: 6 },
+      region: { type: 'string', enum: ['auto', 'cn', 'global'], default: 'auto' },
+      recency: { type: 'string', enum: ['day', 'week', 'month', 'year'] },
+      domains: { type: 'array', items: { type: 'string', maxLength: 253 }, maxItems: 10 },
+    } },
+  },
+  web_fetch: {
+    name: 'web_fetch', description: 'Read publicly accessible HTTP(S) text or HTML as concise Markdown. Does not execute JavaScript or authenticate.',
+    parameters: { type: 'object', required: ['url'], additionalProperties: false, properties: {
+      url: { type: 'string', maxLength: 4096 },
+      max_chars: { type: 'integer', minimum: 1000, maximum: 30000, default: 12000 },
+    } },
+  },
   list_dir: {
     name: 'list_dir', description: 'List a directory tree. Common generated and Git directories are skipped.',
     parameters: { type: 'object', properties: { path: filePath, depth: integer }, additionalProperties: false },
@@ -51,6 +70,11 @@ const schemas: Record<CoreToolName, ToolSchema['function']> = {
     name: 'edit_file', description: 'Replace a unique snippet. Read the file first, include enough exact surrounding lines, and keep the original indentation.',
     parameters: { type: 'object', properties: { path: filePath, old_text: text, new_text: text }, required: ['path', 'old_text', 'new_text'], additionalProperties: false },
   },
+  apply_patch: {
+    name: 'apply_patch',
+    description: 'Apply one transactional patch to workspace files. Wrap it in *** Begin Patch / *** End Patch. Use *** Add File: path with + lines, *** Delete File: path with no body, or *** Update File: path with @@ hunks (space context, - old, + new). Include unique exact context. The whole patch is undoable.',
+    parameters: { type: 'object', properties: { patch: text }, required: ['patch'], additionalProperties: false },
+  },
   run_command: {
     name: 'run_command', description: 'Run a shell command. Defaults to a 60-second timeout. Optional cwd overrides the working directory when permitted.',
     parameters: { type: 'object', properties: { command: text, cwd: filePath, timeout_seconds: integer }, required: ['command'], additionalProperties: false },
@@ -72,6 +96,7 @@ const schemas: Record<CoreToolName, ToolSchema['function']> = {
 }
 
 export interface GitHubBridge {
+  isAvailable?: (directory: string, signal: AbortSignal) => Promise<boolean>
   apiRequest: (input: {
     directory: string
     method?: string
@@ -99,13 +124,21 @@ export function toolDefinitions(
   return [
     ...definitions.map((definition) => ({ type: 'function' as const, function: definition })),
     ...computerToolSchemas(mode, computerConfig),
-  ]
+  ].sort(compareToolNames)
+}
+
+export function compareToolNames(left: ToolSchema, right: ToolSchema) {
+  const a = left.function.name
+  const b = right.function.name
+  return a < b ? -1 : a === b ? 0 : 1
 }
 
 export const mutateWorkspace = serialQueue()
+const defaultWeb = new WebTools()
 
-export function toolActivity(name: string, input: Record<string, unknown>, root: string): ToolActivity | undefined {
-  const target = typeof input.path === 'string' ? input.path : '.'
+export function toolActivity(name: string, input: Record<string, unknown>, root: string, secrets: string[] = []): ToolActivity | undefined {
+  if (isWebTool(name)) return webActivity(name, input, secrets)
+  const target = typeof input.path === 'string' ? expandUserPath(input.path) : '.'
   const absolute = path.resolve(root, target)
   const relative = inside(root, absolute) ? path.relative(root, absolute) || '.' : target
   switch (name) {
@@ -114,6 +147,7 @@ export function toolActivity(name: string, input: Record<string, unknown>, root:
     case 'search_text': return { category: 'explore', kind: 'search', targetPath: relative, query: typeof input.query === 'string' ? input.query : undefined }
     case 'edit_file':
     case 'write_file': return { category: 'edit', filePath: relative }
+    case 'apply_patch': return { category: 'edit', filePath: 'apply_patch' }
     case 'run_command': return { category: 'command', command: typeof input.command === 'string' ? input.command : '', cwd: root }
   }
 }
@@ -136,6 +170,8 @@ interface ToolContext {
   hooks: Hooks
   skills: Skills
   github?: GitHubBridge
+  web?: WebTools
+  webSecrets?: string[]
   selectedSkills?: SkillSelection[]
   onApproval: (request: PendingPermission) => void
   onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void
@@ -182,9 +218,12 @@ function mapToolToPermissionAction(name: ToolName, command: string): PermissionA
     case 'search_text':
     case 'read_skill':
       return 'file:read'
+    case 'web_search': return 'web:search'
+    case 'web_fetch': return 'web:fetch'
     case 'write_file':
       return 'file:create'
     case 'edit_file':
+    case 'apply_patch':
       return 'file:write'
     case 'run_command':
       return 'shell:exec'
@@ -193,73 +232,174 @@ function mapToolToPermissionAction(name: ToolName, command: string): PermissionA
   }
 }
 
+async function applyWorkspacePatch(patch: string, context: ToolContext): Promise<ToolResult> {
+  const { root, signal, mode, sessionId, turnId } = context
+  if (mode === 'plan') throw new Error('Permission mode plan blocks apply_patch.')
+  const permissions = context.permissions ?? new PermissionEngine(context.engineDirectory ?? root)
+  const paths = new Set<string>()
+  const targets = []
+  for (const change of parsePatch(patch)) {
+    signal.throwIfAborted()
+    // The same checkpoint journal covers the entire patch. Its paths must stay within this project.
+    const { file } = await resolvePathWithScope(root, change.path, { allowMissing: change.kind === 'add' })
+    assertEditableTarget(context.engineDirectory, file)
+    const canonical = process.platform === 'linux' ? file : file.normalize('NFC').toLowerCase()
+    if (paths.has(canonical) || [...paths].some((other) => inside(other, canonical) || inside(canonical, other))) {
+      throw new Error(`Overlapping patch paths: ${change.path}`)
+    }
+    if (change.kind === 'delete' && path.resolve(root, expandUserPath(change.path)) !== file) {
+      throw new Error(`Delete the resolved file directly: ${path.relative(root, file)}`)
+    }
+    paths.add(canonical)
+    const action: PermissionAction = change.kind === 'add' ? 'file:create' : change.kind === 'delete' ? 'file:delete' : 'file:write'
+    const evaluate = () => permissions.evaluate({ mode, action, resource: file, targetPath: file,
+      projectRoot: root, sessionId, source: context.permissionCeiling ? 'subagent' : 'builtin', ceiling: context.permissionCeiling })
+    const decision = evaluate()
+    if (decision.decision === 'deny') throw new Error(decision.reason)
+    targets.push({ change, file, relative: path.relative(root, file), decision, evaluate })
+  }
+  let preparedBytes = 0
+  const changes: (typeof targets[number] & CheckpointChange & { original: string | null; diff: string })[] = []
+  for (const target of targets) {
+    signal.throwIfAborted()
+    const before = await readState(target.file)
+    const original = before ? decodeText(before.bytes) : null
+    const updated = patchText(target.change, original)
+    if (updated === original) continue
+    const after = updated === null ? null : Buffer.from(updated)
+    if ((after?.length ?? 0) > MAX_EDIT_BYTES) throw new Error('Updated file exceeds the 4 MiB limit.')
+    preparedBytes += (before?.bytes.length ?? 0) + (after?.length ?? 0)
+    if (preparedBytes > 32 * 1024 * 1024) throw new Error('The combined original and patched files exceed 32 MiB.')
+    changes.push({ ...target, before, original, after, diff: unifiedDiff(target.relative, original, updated) })
+  }
+  if (!changes.length) return { output: 'The patch made no changes.', activity: { category: 'edit', filePath: 'apply_patch', additions: 0, deletions: 0 } }
+  const needsApproval = changes.some(({ decision }) => decision.decision === 'ask')
+  if (needsApproval) {
+    const reply = await context.approvals.waitDecision({
+      sessionID: sessionId,
+      action: 'apply_patch',
+      resources: changes.map(({ change, relative }) => `${change.kind} ${relative}`),
+      diff: headTail(changes.map(({ diff }) => diff).join('\n'), 48_000),
+    }, signal, context.onApproval)
+    if (reply !== 'allow') throw new Error('The user rejected the patch. Do not retry it without their direction.')
+  }
+  await mutateWorkspace(async () => {
+    signal.throwIfAborted()
+    for (const { change, file, evaluate } of changes) {
+      const { file: current } = await resolvePathWithScope(root, change.path, { allowMissing: change.kind === 'add' })
+      if (current !== file) throw new Error(`Patch path changed after permission evaluation: ${change.path}`)
+      const { decision, reason } = evaluate()
+      if (decision === 'deny' || (decision === 'ask' && !needsApproval)) throw new Error(reason)
+    }
+    await context.checkpoints.applyBatch(sessionId, turnId, root, changes, signal, context.onCheckpoint)
+    let ranHook = false
+    for (const { file, after } of changes) {
+      if (after) ranHook = (await context.hooks.run('post_edit', { ...context, file })).ran || ranHook
+    }
+    if (ranHook) {
+      for (const change of changes) {
+        const after = await context.checkpoints.refreshAfterHook(sessionId, turnId, root, change.file)
+        change.diff = unifiedDiff(change.relative, change.original, after ? decodeText(after.bytes) : null)
+      }
+    }
+  })
+  const diff = changes.map((change) => change.diff).join('\n')
+  const files = changes.map(({ relative, diff }) => ({ filePath: relative, ...diffStatistics(diff) }))
+  const totals = files.reduce((sum, file) => ({
+    additions: sum.additions + file.additions, deletions: sum.deletions + file.deletions,
+  }), { additions: 0, deletions: 0 })
+  return {
+    output: `Patched ${files.length} file(s): ${files.map(({ filePath }) => filePath).join(', ')}.\n${headTail(diff)}`,
+    activity: { category: 'edit', filePath: files[0].filePath, files, ...totals },
+    diff,
+  }
+}
+
 export async function executeTool(tool: string, input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> {
   const { signal, root } = context
   signal.throwIfAborted()
   if (!Object.hasOwn(schemas, tool) && !isComputerTool(tool)) throw new Error(`Unknown tool: ${tool}`)
-  const name = tool as ToolName
+  if (tool === 'apply_patch') return applyWorkspacePatch(string(input, 'patch'), context)
+  const name = tool as Exclude<ToolName, 'apply_patch'>
   const command = name === 'run_command'
     ? string(input, 'command')
     : name === 'github_api'
       ? (input.method === undefined ? 'GET' : string(input, 'method').toUpperCase())
       : isComputerTool(name)
-        ? JSON.stringify(input).slice(0, 300)
+        ? JSON.stringify(input)
         : ''
   const action = mapToolToPermissionAction(name, command)
-  const rawPath = (name === 'list_dir' || name === 'read_file' || name === 'search_text' || name === 'write_file' || name === 'edit_file')
-    ? (typeof input.path === 'string' ? input.path : '.')
-    : name === 'run_command' && typeof input.cwd === 'string'
-      ? input.cwd
-      : undefined
-  const resolvedCandidate = rawPath ? path.resolve(root, rawPath) : undefined
-  const outsideWorkspace = resolvedCandidate ? !inside(root, resolvedCandidate) : false
-  const resource = name === 'run_command'
-    ? command
-    : rawPath ?? (isComputerTool(name) ? `${name}:${command}` : name)
+  const writing = name === 'write_file' || name === 'edit_file'
+  const rawPath = writing || name === 'read_file' ? string(input, 'path')
+    : name === 'list_dir' || name === 'search_text' ? string(input, 'path', '.')
+      : name === 'run_command' ? string(input, 'cwd', '.').trim() || '.' : undefined
+  if (name === 'run_command' && (!command.trim() || command.length > 24_000)) {
+    throw new Error('Command is empty or exceeds 24,000 characters.')
+  }
+  if (context.mode === 'plan' && (writing || name === 'run_command' ||
+      isComputerTool(name) && !(computerReadOnlyTools as readonly string[]).includes(name))) {
+    throw new Error(`Permission mode plan blocks ${name}.`)
+  }
   const source = context.permissionCeiling ? 'subagent' : 'builtin'
-  const fallbackPolicy = resolvePermissionPolicy(context.mode, source)
-  const evaluation = context.permissions
-    ? context.permissions.evaluate({
-        mode: context.mode,
-        action,
-        resource,
-        sessionId: context.sessionId,
-        projectRoot: root,
-        source,
-        command: name === 'run_command' || isComputerTool(name) ? command : undefined,
-        outsideWorkspace,
-        targetPath: resolvedCandidate,
-        ceiling: context.permissionCeiling,
-      })
-    : { decision: permissionFor(context.mode, name, command), reason: '', policy: fallbackPolicy, highRisk: false }
-  const decision = evaluation.decision
-  const allowOutside = evaluation.policy.filesystem !== 'workspace-readonly' && !context.permissionCeiling
-  if (decision === 'deny') {
-    if (outsideWorkspace && (action === 'file:read' || action === 'file:create' || action === 'file:write')) {
-      throw new EngineError('workspace-boundary', `拒绝访问项目目录以外的路径：${resource}`, `Path is outside the project directory: ${resource}`)
-    }
-    throw new Error(name === 'run_command' && dangerousCommand(command)
-      ? 'Blocked by the destructive system command rule.'
-      : evaluation.reason || `Permission mode ${context.mode} blocks ${name}.`)
+  const policy = resolvePermissionPolicy(context.mode, source)
+  const allowOutside = policy.filesystem !== 'workspace-readonly' && !context.permissionCeiling
+  // Authorize the canonical target before reading data or asking for approval.
+  // Strict workspace resolution still rejects links from the project to outside it.
+  const target = rawPath === undefined ? undefined : await resolvePathWithScope(root, rawPath, {
+    allowOutside, allowMissing: name === 'write_file',
+  })
+  const outsideWorkspace = target?.outsideWorkspace ?? false
+  if (writing && target) assertEditableTarget(context.engineDirectory, target.file)
+  const resource = name === 'run_command' ? JSON.stringify([target?.file ?? root, command])
+    : name === 'github_api' ? `${command} ${string(input, 'path')}`
+      : target?.file ?? (isComputerTool(name) ? `${name}:${command}` : name)
+  const evaluation = (context.permissions ?? new PermissionEngine(context.engineDirectory ?? root)).evaluate({
+    mode: context.mode,
+    action,
+    resource,
+    sessionId: context.sessionId,
+    projectRoot: root,
+    source,
+    command: name === 'run_command' || isComputerTool(name) ? command : undefined,
+    readOnlyHint: isComputerTool(name) && (computerReadOnlyTools as readonly string[]).includes(name),
+    outsideWorkspace,
+    targetPath: writing || action === 'file:read' ? target?.file : undefined,
+    cwd: name === 'run_command' ? target?.file : undefined,
+    ceiling: context.permissionCeiling,
+  })
+  if (evaluation.decision === 'deny') throw new Error(evaluation.reason)
+  const checkTarget = async () => {
+    if (!target || rawPath === undefined) throw new Error(`Missing target for ${name}.`)
+    const current = await resolvePathWithScope(root, rawPath, { allowOutside, allowMissing: name === 'write_file' })
+    if (current.file !== target.file) throw new Error('Target path changed after permission evaluation. Try again with the resolved path.')
+    return target
   }
 
   const approve = async (resources: string[], diff?: string) => {
-    if (decision !== 'ask') return
+    if (evaluation.decision !== 'ask') return
+    const canRemember = Boolean(context.permissions && !evaluation.highRisk && name !== 'github_api' && context.mode !== 'plan')
+    const grantDirectory = canRemember && outsideWorkspace && target && (writing || action === 'file:read')
+      ? name === 'list_dir' || name === 'search_text' ? target.file : path.dirname(target.file)
+      : undefined
     const reply = await context.approvals.waitDecision({
       sessionID: context.sessionId,
       action: name,
       resources,
+      canRemember,
+      grantDirectory,
       diff: diff ? headTail(diff, 48_000) : undefined,
     }, signal, context.onApproval)
     if (reply === 'reject') throw new Error('The user rejected the operation. Do not retry it without their direction.')
-    if (context.permissions && !evaluation.highRisk && (reply === 'allow-session' || reply === 'allow-project')) {
-      const pattern = resources[0] || resource || '*'
+    signal.throwIfAborted()
+    if (target) await checkTarget()
+    if (context.permissions && canRemember && reply !== 'allow') {
       await context.permissions.grant({
-        scope: reply === 'allow-session' ? 'session' : 'project',
+        scope: reply === 'allow-session' ? 'session' : reply === 'allow-project' ? 'project' : 'directory',
         action,
-        resourcePattern: pattern,
+        resourcePattern: reply === 'allow-directory' ? '*' : resource,
         sessionId: context.sessionId,
         projectRoot: root,
+        directory: grantDirectory,
       })
     }
     signal.throwIfAborted()
@@ -285,19 +425,20 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
   }
 
   switch (name) {
+    case 'web_search': return (context.web ?? defaultWeb).search(input, signal, context.webSecrets)
+    case 'web_fetch': return (context.web ?? defaultWeb).fetch(input, signal, context.webSecrets)
     case 'list_dir': {
-      const target = string(input, 'path', '.')
-      if (outsideWorkspace) await approve([resolvedCandidate ?? target])
-      return { output: await listDir(root, target, boundedInteger(input.depth, 2, 1, 5), signal, false, allowOutside) }
+      await approve([resource])
+      const { file, outsideWorkspace: isOutside } = await checkTarget()
+      return { output: await listDir(root, file, boundedInteger(input.depth, 2, 1, 5), signal, false, isOutside) }
     }
     case 'read_file': {
       const start = boundedInteger(input.start_line, 1, 1, Number.MAX_SAFE_INTEGER - 400)
       const end = boundedInteger(input.end_line, start + 399, start, start + 399)
-      const requested = string(input, 'path')
-      if (outsideWorkspace) await approve([resolvedCandidate ?? requested])
-      const { file, outsideWorkspace: isOutside } = await resolvePathWithScope(root, requested, { allowOutside })
+      await approve([resource])
+      const { file, outsideWorkspace: isOutside } = await checkTarget()
       const targetPath = isOutside ? file : path.relative(root, file)
-      const raw = await readFileLines(root, targetPath, start, end, signal, false, allowOutside)
+      const raw = await readFileLines(root, targetPath, start, end, signal, false, isOutside)
       const { content } = sanitizeToolOutput('workspace-file', targetPath, raw)
       return {
         output: content,
@@ -306,13 +447,13 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
     }
     case 'search_text': {
       const query = string(input, 'query')
-      const target = string(input, 'path', '.')
       if (!query || query.length > 2000) throw new Error('Search query must contain between 1 and 2000 characters.')
-      if (outsideWorkspace) await approve([resolvedCandidate ?? target])
+      await approve([resource])
+      const { file, outsideWorkspace: isOutside } = await checkTarget()
       return { output: await searchText({
-        root, directory: target, query, regex: input.regex === true,
+        root, directory: file, query, regex: input.regex === true,
         limit: boundedInteger(input.max_results, 50, 1, 150),
-        allowOutside,
+        allowOutside: isOutside,
       }, signal) }
     }
     case 'read_skill':
@@ -335,10 +476,8 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       return { output: headTail(`HTTP ${response.status} ${method} ${response.route}\n${response.output}`) }
     }
     case 'run_command': {
-      if (!command.trim() || command.length > 24_000) throw new Error('Command is empty or exceeds 24,000 characters.')
-      await approve([command])
-      const requestedCwd = typeof input.cwd === 'string' && input.cwd.trim() ? input.cwd : '.'
-      const { file: execCwd } = await resolvePathWithScope(root, requestedCwd, { allowOutside })
+      await approve([command, ...(outsideWorkspace && target ? [target.file] : [])])
+      const { file: execCwd } = await checkTarget()
       const timeoutMs = boundedInteger(input.timeout_seconds, 60, 1, 600) * 1000
       const pre = await context.hooks.run('pre_command', { ...context, command })
       if (pre.blocked) return { output: '', error: pre.blocked }
@@ -363,12 +502,9 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
     }
     case 'write_file':
     case 'edit_file': {
-      const requested = string(input, 'path')
-      const { file, outsideWorkspace: isOutside } = await resolvePathWithScope(root, requested, {
-        allowOutside,
-        allowMissing: name === 'write_file',
-      })
-      assertEditableTarget(context.engineDirectory, file)
+      // A diff for an out-of-scope file can itself reveal its contents.
+      if (outsideWorkspace && evaluation.decision === 'ask') await approve([resource])
+      const { file, outsideWorkspace: isOutside } = await checkTarget()
       const relative = isOutside ? file : path.relative(root, file)
       const before = await readState(file)
       const original = before ? decodeText(before.bytes) : null
@@ -389,12 +525,11 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
         output: `No changes to ${relative}.`,
         activity: { category: 'edit', filePath: relative, additions: 0, deletions: 0 },
       }
-      await approve([relative], diff)
+      if (!outsideWorkspace) await approve([relative], diff)
       await mutateWorkspace(async () => {
         signal.throwIfAborted()
-        const { file: target } = await resolvePathWithScope(root, requested, { allowOutside, allowMissing: true })
-        if (target !== file) throw new Error(`Target path changed while preparing the edit: ${relative}`)
-        const state = await readState(target)
+        await checkTarget()
+        const state = await readState(file)
         if (state?.mode !== before?.mode || (state && before && !state.bytes.equals(before.bytes))) {
           throw new Error(`File changed while preparing the edit: ${relative}. Read it again before retrying.`)
         }

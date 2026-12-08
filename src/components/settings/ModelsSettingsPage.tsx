@@ -12,6 +12,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useI18n } from '../../i18n/useI18n'
+import { thinkingLabel } from '../../lib/thinkingOptions'
 import { cn } from '../../lib/cn'
 import { rowMotion } from '../../lib/motion'
 import { localConfigApi } from '../../services/zEngine'
@@ -91,6 +92,8 @@ export function ModelsSettingsPage() {
     visibleModels.find((model) => model.id === preferences.defaultModelId) ??
     visibleModels.find((model) => model.id === selectedModelId) ??
     visibleModels[0]
+
+  const reasoningModel = modelSupportsThinking(defaultModel) ? defaultModel : visibleModels.find(modelSupportsThinking)
 
   const filteredModels = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase(language)
@@ -215,14 +218,14 @@ export function ModelsSettingsPage() {
               title={t('settings.models.defaultThinking')}
               description={
                 language === 'zh-CN'
-                  ? '全局默认思考强度（未单独覆盖的模型默认采用各自支持的最高档位，与单轮请求预算独立）。'
-                  : 'Global default thinking intensity (models without overrides default to their highest supported level, independent of request budget).'
+                  ? '未单独设置思考强度的模型共用此档位；不支持所选档位时使用模型自身的默认值。'
+                  : 'Models without an override use this level, or their own default if the level is unavailable.'
               }
             >
-              {defaultModel && modelSupportsThinking(defaultModel) ? (
+              {reasoningModel ? (
                 <ThinkingSlider
-                  options={defaultModel.thinkingOptions}
-                  value={resolveThinkingForModel(defaultModel, {
+                  options={reasoningModel.thinkingOptions}
+                  value={resolveThinkingForModel(reasoningModel, {
                     defaultThinkingId: preferences.defaultThinkingId,
                     modelThinkingOverrides: {},
                   })}
@@ -361,6 +364,8 @@ export function ModelsSettingsPage() {
                               const isDefault = defaultModel?.id === model.id
                               const favorite = favoriteModelIds.includes(model.id)
                               const isCustom = model.providerID === 'custom-openai'
+                              const thinkingOverrides = model.thinkingOptions
+                              const thinkingOverride = preferences.modelThinkingOverrides?.[model.id]
                               return (
                                 <div
                                   key={model.id}
@@ -396,7 +401,7 @@ export function ModelsSettingsPage() {
                                   {modelSupportsThinking(model) && (
                                     <select
                                       aria-label={language === 'zh-CN' ? `${model.name} 专属默认思考强度` : `${model.name} thinking override`}
-                                      value={preferences.modelThinkingOverrides?.[model.id] ?? ''}
+                                      value={thinkingOverrides.find(({ id }) => id === thinkingOverride)?.id ?? ''}
                                       onChange={(event) =>
                                         setModelThinkingOverride(model.id, event.target.value || null)
                                       }
@@ -405,13 +410,11 @@ export function ModelsSettingsPage() {
                                       <option value="">
                                         {language === 'zh-CN' ? '跟随全局/最高' : 'Follow global / max'}
                                       </option>
-                                      {model.thinkingOptions
-                                        .filter((o) => o.id && o.id !== 'default')
-                                        .map((opt) => (
-                                          <option key={opt.id} value={opt.id}>
-                                            {opt.label}
-                                          </option>
-                                        ))}
+                                      {thinkingOverrides.map((opt) => (
+                                        <option key={opt.id} value={opt.id}>
+                                          {thinkingLabel(opt, language)}
+                                        </option>
+                                      ))}
                                     </select>
                                   )}
                                   <MotionButton

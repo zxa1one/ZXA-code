@@ -30,6 +30,7 @@ export interface SettingsNavItem {
 
 export interface SettingsNavGroup {
   labelKey: MessageKey
+  collapsible?: boolean
   items: SettingsNavItem[]
 }
 
@@ -72,6 +73,35 @@ export const settingsNavGroups: SettingsNavGroup[] = [
         descriptionKey: 'settings.nav.models.description',
         icon: Cpu,
       },
+    ],
+  },
+  {
+    labelKey: 'settings.group.codeIntegrations',
+    items: [
+      {
+        id: 'projects',
+        labelKey: 'settings.nav.projects.label',
+        descriptionKey: 'settings.nav.projects.description',
+        icon: FolderGit2,
+      },
+      {
+        id: 'github',
+        labelKey: 'settings.nav.github.label',
+        descriptionKey: 'settings.nav.github.description',
+        icon: GitPullRequest,
+      },
+      {
+        id: 'about',
+        labelKey: 'settings.nav.about.label',
+        descriptionKey: 'settings.nav.about.description',
+        icon: Info,
+      },
+    ],
+  },
+  {
+    labelKey: 'settings.group.advanced',
+    collapsible: true,
+    items: [
       {
         id: 'data-engine',
         labelKey: 'settings.nav.dataEngine.label',
@@ -114,34 +144,11 @@ export const settingsNavGroups: SettingsNavGroup[] = [
         descriptionKey: 'settings.nav.knowledge.description',
         icon: BookOpen,
       },
-    ],
-  },
-  {
-    labelKey: 'settings.group.codeIntegrations',
-    items: [
-      {
-        id: 'projects',
-        labelKey: 'settings.nav.projects.label',
-        descriptionKey: 'settings.nav.projects.description',
-        icon: FolderGit2,
-      },
-      {
-        id: 'github',
-        labelKey: 'settings.nav.github.label',
-        descriptionKey: 'settings.nav.github.description',
-        icon: GitPullRequest,
-      },
       {
         id: 'privacy',
         labelKey: 'settings.nav.privacy.label',
         descriptionKey: 'settings.nav.privacy.description',
         icon: Archive,
-      },
-      {
-        id: 'about',
-        labelKey: 'settings.nav.about.label',
-        descriptionKey: 'settings.nav.about.description',
-        icon: Info,
       },
     ],
   },
@@ -159,12 +166,14 @@ export interface LocalizedSettingsNavItem extends Omit<
 
 export interface LocalizedSettingsNavGroup {
   label: string
+  collapsible?: boolean
   items: LocalizedSettingsNavItem[]
 }
 
 export function localizeSettingsNavGroups(language: Language): LocalizedSettingsNavGroup[] {
   return settingsNavGroups.map((group) => ({
     label: translate(language, group.labelKey),
+    collapsible: group.collapsible,
     items: group.items.map((item) => ({
       id: item.id,
       icon: item.icon,

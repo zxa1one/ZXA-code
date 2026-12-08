@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type {
-  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, NativePermissionBridge, PromptContent, PromptInput, ProviderProbe,
+  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, NativePermissionBridge, PermissionMode, PromptContent, PromptInput, ProviderProbe,
 } from './contracts.js'
 import { ComputerUseController } from './computer/controller.js'
 import { assemblePromptText, MAX_FILE_REFERENCES, MAX_PROMPT_LENGTH } from './composer.js'
@@ -13,7 +13,7 @@ import { ExtensionManager } from './ecosystem/extensions.js'
 import { McpManager } from './ecosystem/mcp.js'
 import { Skills } from './ecosystem/skills.js'
 import { MAX_SELECTED_SKILLS } from './ecosystem/types.js'
-import { complete, endpoint, modelsFor } from './core/provider.js'
+import { complete, endpoint, modelsFor, redactProviderError } from './core/provider.js'
 import type { ProviderConnection, ProviderUsage, UserContent } from './core/provider.js'
 import { SubAgentRuntime } from './core/subagents.js'
 import { configuredSandbox, sandboxDiagnostics } from './safety/process-sandbox.js'
@@ -24,20 +24,24 @@ import type { CredentialVault } from './storage/credentials.js'
 import { ConfigStore } from './storage/config.js'
 import { LocalKnowledgeBase } from './storage/knowledge-base.js'
 import { CURRENT_SCHEMA_VERSION, StorageMigrations } from './storage/migrations.js'
-import { Sessions, sessionInfo } from './storage/sessions.js'
+import { resumableTurn, Sessions, sessionInfo } from './storage/sessions.js'
 import type { StoredSession } from './storage/sessions.js'
 import { Telemetry } from './storage/telemetry.js'
 import { identifier } from './storage/files.js'
 import { mutateWorkspace } from './tools/index.js'
 import type { GitHubBridge } from './tools/index.js'
+import { WebTools } from './tools/web.js'
+import type { WebOptions } from './tools/web.js'
 import { inside, decodeText, readState, workspaceRoot } from './tools/workspace.js'
 import { WorkspaceFiles, referenceContext, resolveWorkspaceFile } from './tools/workspace-files.js'
+import { openReplyFile } from './tools/reply-file.js'
+import { VERSION } from './version.js'
 
-export const VERSION = '3.3'
+export { VERSION }
 
 interface ActiveTurn {
   controller: AbortController
-  input: PromptInput
+  input?: PromptInput
   session?: StoredSession
   settled: Promise<void>
 }
@@ -124,6 +128,7 @@ export class ZEngine {
   readonly workspaceFiles = new WorkspaceFiles()
   readonly approvals = new ApprovalGate()
   readonly #github?: GitHubBridge
+  readonly #web: WebTools
   readonly #active = new Map<string, ActiveTurn>()
   readonly #maintenance = new Set<string>()
   readonly #deleting = new Set<string>()
@@ -134,11 +139,12 @@ export class ZEngine {
   constructor(
     directory: string,
     emit: (event: EngineEvent) => void,
-    options?: { github?: GitHubBridge; credentialVault?: CredentialVault; nativePermissions?: NativePermissionBridge },
+    options?: { github?: GitHubBridge; credentialVault?: CredentialVault; nativePermissions?: NativePermissionBridge; web?: WebOptions },
   ) {
     this.directory = directory
     this.#github = options?.github
     this.config = new ConfigStore(directory, options?.credentialVault)
+    this.#web = new WebTools({ braveKey: () => this.config.webSearchKey(), ...options?.web })
     this.sessions = new Sessions(path.join(directory, 'sessions'))
     this.telemetry = new Telemetry(directory)
     this.checkpoints = new Checkpoints(path.join(directory, 'checkpoints'))
@@ -239,6 +245,14 @@ export class ZEngine {
         if (message.checkpoint !== 'reverted') {
           message.checkpoint = await this.checkpoints.status(id, message.id) ?? message.checkpoint
         }
+        if (message.checkpoint !== 'reverted' && resumableTurn(session, message.id)) {
+          message.canResume = true
+          if (message.status !== 'error') {
+            message.status = 'error'
+            const zh = session.resume?.input.language === 'zh-CN'
+            ;(message.parts ??= []).push({ id: 'error', type: 'error', message: zh ? '任务已中断，可从断点继续。' : 'The task was interrupted and can be resumed.' })
+          }
+        } else delete message.canResume
       }))
     }
     return { session: sessionInfo(session, Boolean(active)), messages, permissions: this.approvals.list(id) }
@@ -249,13 +263,14 @@ export class ZEngine {
     const session = active?.session ?? await this.sessions.get(id)
     const message = session.messages.find((message) => message.id === messageId && message.role === 'user')
     if (!message) throw new Error('User message not found.')
-    const previous = session.turns.find((turn) => turn.messageId === messageId)?.messages[0]
+    const previous = session.turns.find((turn) => turn.messageId === messageId)?.messages[0] ??
+      (session.resume?.input.messageId === messageId ? session.resume.history[0] : undefined)
     return {
       text: message.content,
       pastes: message.pastes,
       references: message.references,
       ...(message.skills ? { skills: message.skills } : {}),
-      files: active?.input.messageId === messageId
+      files: active?.input?.messageId === messageId
         ? active.input.files
         : restoreAttachments(previous?.role === 'user' ? previous.content : undefined, message.attachments ?? []),
     }
@@ -266,57 +281,103 @@ export class ZEngine {
     return resolveWorkspaceFile(session.directory, target)
   }
 
+  async openSessionDownload(id: string, href: string) {
+    const session = this.#active.get(id)?.session ?? await this.sessions.get(id)
+    return openReplyFile(session.directory, href)
+  }
+
   async prompt(id: string, input: PromptInput) {
+    if (!input || input.messageId === input.turnId) throw new Error('Invalid conversation message.')
+    identifier(input.messageId)
+    identifier(input.turnId)
+    await this.#startTurn(id, input, promptText(input))
+  }
+
+  async resumeTurn(id: string, turnId: string, mode: PermissionMode, language: EngineLanguage) {
+    identifier(turnId)
+    await this.#startTurn(id, { turnId, mode, language })
+  }
+
+  async #startTurn(id: string, request: PromptInput | Pick<PromptInput, 'turnId' | 'mode' | 'language'>, text?: string) {
     identifier(id)
     if (this.#closed) throw aborted()
     if (this.#storageRecovery) throw new Error('Restart ZXA code after restoring a backup.')
     if (this.#active.has(id) || this.#maintenance.has(id)) throw new Error('Conversation is busy.')
-    if (!input || input.messageId === input.turnId) throw new Error('Invalid conversation message.')
-    const text = promptText(input)
-    if (!['plan', 'ask', 'auto-edit', 'full-access'].includes(input.mode)) throw new Error('Invalid permission mode.')
-    identifier(input.messageId)
-    identifier(input.turnId)
-
+    const modes: PermissionMode[] = ['plan', 'ask', 'auto-edit', 'full-access']
+    if (!modes.includes(request.mode)) throw new Error('Invalid permission mode.')
     const controller = new AbortController()
     let ready: () => void = () => undefined
     let fail: (error: unknown) => void = () => undefined
     const accepted = new Promise<void>((resolve, reject) => { ready = resolve; fail = reject })
-    const active: ActiveTurn = { controller, input, settled: Promise.resolve() }
+    const active: ActiveTurn = { controller, settled: Promise.resolve() }
     this.#active.set(id, active)
     active.settled = (async () => {
       let assistant: ChatMessage | undefined
+      let apiKey: string | undefined
       try {
-        const [session, { model, connection }, maxRounds] = await Promise.all([
-          this.sessions.get(id), this.config.model(input.model), this.config.maxRounds(),
-        ])
-        if (session.messages.some((message) => [input.messageId, input.turnId].includes(message.id))) throw new Error('Duplicate message identifier.')
-        if (await this.#projectRoot(session.directory) !== session.directory) throw new Error('The project directory has changed.')
-        const skillContext = await this.skills.selectedContext(input.skills ?? [], session.directory)
-        const kbContext = await this.knowledge.contextSnippet(session.directory, text).catch(() => '')
-        const combinedContext = [skillContext, kbContext].filter(Boolean).join('\n\n')
-        const userContent = await inputContent(text, input, session.directory, combinedContext, controller.signal)
-        controller.signal.throwIfAborted()
-        const now = Date.now()
-        assistant = {
-          id: input.turnId, role: 'assistant', content: '', createdAt: now, status: 'streaming', parts: [], modelName: model.name,
+        const session = await this.sessions.get(id)
+        const resume = 'messageId' in request ? undefined : resumableTurn(session, request.turnId)
+        let input: PromptInput
+        if ('messageId' in request) input = request
+        else {
+          if (!resume || await this.checkpoints.status(id, request.turnId) === 'reverted') throw new Error(
+            request.language === 'zh-CN' ? '没有可继续的断点。' : 'No resumable checkpoint is available.',
+          )
+          const user = session.messages.at(-2)!
+          input = {
+            ...resume.input, text: user.content, pastes: user.pastes, references: user.references, skills: user.skills,
+            // A resume can reduce permissions, but must not silently expand the original scope.
+            mode: modes[Math.min(modes.indexOf(resume.input.mode), modes.indexOf(request.mode))] ?? 'plan',
+            language: request.language,
+          }
         }
-        session.messages.push({
-          id: input.messageId, role: 'user', content: input.text, createdAt: now,
-          status: 'complete', attachments: input.files?.map(({ name }) => name),
-          pastes: input.pastes, references: input.references, skills: input.skills,
-        }, assistant)
-        session.updatedAt = now
+        active.input = input
+        const [{ model, connection }, maxRounds] = await Promise.all([this.config.model(input.model), this.config.maxRounds()])
+        apiKey = connection.apiKey
+        if (await this.#projectRoot(session.directory) !== session.directory) throw new Error('The project directory has changed.')
+        let userContent: UserContent
+        if (resume) {
+          const first = resume.history[0]
+          if (first?.role !== 'user') throw new Error('Invalid checkpoint history.')
+          userContent = first.content
+          input.files = restoreAttachments(userContent, session.messages.at(-2)?.attachments ?? [])
+          assistant = session.messages.at(-1)!
+          assistant.parts = assistant.parts?.slice(0, resume.partCount) ?? []
+          assistant.content = ''
+          assistant.status = 'streaming'
+          delete assistant.canResume
+          delete assistant.metrics
+        } else {
+          if (session.messages.some((message) => [input.messageId, input.turnId].includes(message.id))) throw new Error('Duplicate message identifier.')
+          const skillContext = await this.skills.selectedContext(input.skills ?? [], session.directory)
+          const kbContext = await this.knowledge.contextSnippet(session.directory, text ?? '').catch(() => '')
+          const combinedContext = [skillContext, kbContext].filter(Boolean).join('\n\n')
+          userContent = await inputContent(text ?? '', input, session.directory, combinedContext, controller.signal)
+          const now = Date.now()
+          assistant = {
+            id: input.turnId, role: 'assistant', content: '', createdAt: now, status: 'streaming', parts: [], modelName: model.name,
+          }
+          delete session.resume
+          session.messages.push({
+            id: input.messageId, role: 'user', content: input.text, createdAt: now,
+            status: 'complete', attachments: input.files?.map(({ name }) => name),
+            pastes: input.pastes, references: input.references, skills: input.skills,
+          }, assistant)
+        }
+        controller.signal.throwIfAborted()
+        session.updatedAt = Date.now()
         await this.sessions.save(session)
         active.session = session
+        if (resume) this.#emit({ type: 'turn-resumed', sessionId: id, turnId: input.turnId, message: structuredClone(assistant) })
         ready()
         const event = await runTurn({
-          session, input, assistant, userContent, model, connection, maxRounds, signal: controller.signal,
+          session, input, assistant, userContent, resume, model, connection, maxRounds, signal: controller.signal,
           engineDirectory: await realpath(this.directory).catch(() => path.resolve(this.directory)),
           checkpoints: this.checkpoints,
           commandLogs: this.commandLogs,
           approvals: this.approvals, permissions: this.permissions, computer: this.computer, extensions: this.extensions,
           subagents: this.subagents,
-          mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github,
+          mcp: this.mcp, skills: this.skills, hooks: this.hooks, github: this.#github, web: this.#web,
           save: () => this.sessions.save(session),
           emit: (event) => this.#emit({ ...event, sessionId: id, turnId: input.turnId }),
           usage: (usage) => this.#recordUsage(id, input.turnId, model.providerID, model.modelID, usage),
@@ -328,13 +389,14 @@ export class ZEngine {
           outcome: event.type === 'turn-finish' ? 'completed' : event.type === 'turn-aborted' ? 'aborted' : 'failed',
         })
       } catch (error) {
-        if (!active.session || !assistant) fail(new Error(localize(errorDetails(error), input.language)))
+        const raw = errorDetails(error)
+        const details = { ...raw, zh: redactProviderError(raw.zh, apiKey), en: redactProviderError(raw.en, apiKey) }
+        if (!active.session || !assistant) fail(new Error(localize(details, request.language)))
         else {
-          const details = errorDetails(error)
           assistant.status = 'error'
-          assistant.parts?.push({ id: 'error', type: 'error', message: localize(details, input.language) })
+          assistant.parts?.push({ id: 'error', type: 'error', message: localize(details, request.language) })
           this.#active.delete(id)
-          this.#emit({ type: 'turn-error', sessionId: id, turnId: input.turnId, message: assistant, error: details })
+          this.#emit({ type: 'turn-error', sessionId: id, turnId: request.turnId, message: assistant, error: details })
         }
       } finally {
         if (this.#active.get(id) === active) this.#active.delete(id)
@@ -456,6 +518,13 @@ ${text.trim()}`]
       if (!message) throw new EngineError('no-checkpoint', '找不到本轮快照。', 'No checkpoint exists for this turn.')
       await mutateWorkspace(() => this.checkpoints.revert(id, turnId, session.directory))
       message.checkpoint = 'reverted'
+      delete message.canResume
+      // Reverting any earlier step invalidates the saved workspace assumptions.
+      if (session.resume) {
+        const resumed = session.messages.find(({ id }) => id === session.resume?.input.turnId)
+        if (resumed) delete resumed.canResume
+        delete session.resume
+      }
       await this.sessions.save(session)
       this.#emit({ type: 'checkpoint-reverted', sessionId: id, turnId })
     } catch (error) {
@@ -480,7 +549,10 @@ ${text.trim()}`]
       const url = endpoint(baseURL, 'chat/completions')
       const saved = input.providerId && !input.apiKey?.trim() ? await this.config.connection(input.providerId) : undefined
       const sameEndpoint = saved && endpoint(saved.baseURL, 'chat/completions').href === url.href
-      const connection: ProviderConnection = { baseURL, apiKey: input.apiKey?.trim() || (sameEndpoint ? saved?.apiKey : undefined) }
+      const connection: ProviderConnection = {
+        baseURL, apiKey: input.apiKey?.trim() || (sameEndpoint ? saved?.apiKey : undefined),
+        protocol: input.protocol ?? (sameEndpoint ? saved?.protocol : undefined),
+      }
       if (mode === 'models' || !input.model?.trim()) {
         const result = await modelsFor(connection)
         return { ...result, ok: true, message: '' }

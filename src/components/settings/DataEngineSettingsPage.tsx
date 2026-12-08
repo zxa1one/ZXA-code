@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Database, FileJson2, FolderOpen, Server } from 'lucide-react'
+import { Database, FileJson2, FolderOpen, Globe, Server } from 'lucide-react'
 import { requestBudget } from '../../../electron/engine/core/request-budget'
 import { useI18n } from '../../i18n/useI18n'
 import { engineErrorMessage, getEngine } from '../../services/zEngine'
@@ -22,6 +22,8 @@ export function DataEngineSettingsPage() {
   const [summary, setSummary] = useState<TokenSummary>()
   const [savedLimit, setSavedLimit] = useState<number>()
   const [limitDraft, setLimitDraft] = useState('')
+  const [webKeyConfigured, setWebKeyConfigured] = useState<boolean>()
+  const [webKeyDraft, setWebKeyDraft] = useState('')
   const [sandbox, setSandbox] = useState<'seatbelt' | 'bubblewrap' | 'windows-appcontainer' | 'unavailable'>()
 
   useEffect(() => {
@@ -44,6 +46,9 @@ export function DataEngineSettingsPage() {
     }).catch((error) => {
       if (active) setNotice(engineErrorMessage(error))
     })
+    void engine.config.read().then(({ data }) => {
+      if (active) setWebKeyConfigured(Boolean((data.webSearch as { hasApiKey?: boolean } | undefined)?.hasApiKey))
+    }).catch((error) => { if (active) setNotice(engineErrorMessage(error)) })
     return () => { active = false; unsubscribe() }
   }, [])
 
@@ -119,6 +124,34 @@ export function DataEngineSettingsPage() {
               <span className="max-w-[360px] break-all text-right font-mono text-[12px] text-secondary">{usagePath}</span>
             </SettingsRow>
           </div>
+        </SettingsCard>
+
+        <SettingsCard icon={Globe} title={t('settings.dataEngine.webTitle')} description={t('settings.dataEngine.webDescription')}>
+          <SettingsRow title={t('settings.dataEngine.webKey')}
+            description={webKeyConfigured === undefined ? undefined : t(webKeyConfigured ? 'settings.dataEngine.webKeySet' : 'settings.dataEngine.webKeyUnset')}>
+            <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+              event.preventDefault()
+              if (!webKeyDraft.trim()) return
+              void execute(async () => {
+                await getEngine().config.update({ webSearch: { apiKey: webKeyDraft.trim() } })
+                setWebKeyDraft('')
+                setWebKeyConfigured(true)
+              })
+            }}>
+              <input type="password" aria-label={t('settings.dataEngine.webKey')} autoComplete="new-password" spellCheck={false}
+                value={webKeyDraft} minLength={6} maxLength={512} onChange={(event) => setWebKeyDraft(event.target.value)}
+                disabled={busy || webKeyConfigured === undefined}
+                className="h-9 w-44 rounded-[var(--radius-control)] border border-line-strong bg-elevated px-2.5 text-[14px] text-primary" />
+              <MotionButton type="submit" disabled={busy || webKeyConfigured === undefined || webKeyDraft.trim().length < 6} className={buttonClass}>
+                {t('common.save')}
+              </MotionButton>
+              {webKeyConfigured && <MotionButton type="button" disabled={busy} className={buttonClass} onClick={() => void execute(async () => {
+                await getEngine().config.update({ webSearch: null })
+                setWebKeyDraft('')
+                setWebKeyConfigured(false)
+              })}>{t('settings.dataEngine.webKeyRemove')}</MotionButton>}
+            </form>
+          </SettingsRow>
         </SettingsCard>
 
         <SettingsCard icon={FileJson2} title={t('settings.dataEngine.configTitle')} description={t('settings.dataEngine.configDescription')}>

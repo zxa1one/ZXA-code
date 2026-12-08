@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { smokeChatCharts } from './smoke-chat-charts.mjs'
 
 const require = createRequire(import.meta.url)
 const binary = process.env.ZXA_ELECTRON_BINARY || require('electron')
@@ -14,8 +15,8 @@ const profile = path.join(temp, 'profile')
 await mkdir(profile)
 const historyCounts = process.argv.includes('--history') ? [100, 500, 1000] : []
 const workspace = path.join(temp, 'workspace')
+await mkdir(workspace)
 if (historyCounts.length) {
-  await mkdir(workspace)
   const sessions = path.join(temp, '.zcode', 'sessions')
   await mkdir(sessions, { recursive: true })
   const timestamp = Date.now()
@@ -97,6 +98,8 @@ try {
   const info = await wait(() => evaluate('window.zcode?.getAppInfo && window.zcode.getAppInfo()'), 'desktop IPC bridge')
   assert.equal(info.version, app.version)
   assert.match(info.engineVersion, /^\d+\.\d+$/)
+  await wait(() => evaluate(`document.querySelector('[data-sidebar-engine]')?.textContent.trim() === ${JSON.stringify(`Z Engine v${info.engineVersion}`)}`), 'compact engine status')
+  assert.equal(await evaluate("Boolean(document.querySelector('aside button[aria-label=\"Collapse to mini sidebar\"]'))"), false)
   const readyMs = Math.round(performance.now() - started)
   const histories = []
   if (historyCounts.length) {
@@ -130,6 +133,7 @@ try {
         scrollFrameMaxMs: Number(frames.at(-1).toFixed(1)) })
     }
   }
+  const charts = await smokeChatCharts({ evaluate, wait, workspace })
   const visible = await wait(() => evaluate(`[...document.querySelectorAll('button[aria-label]')].some(
     (button) => /(?:settings|设置)/i.test(button.getAttribute('aria-label')))`), 'settings button')
   assert.equal(visible, true)
@@ -138,10 +142,26 @@ try {
   const settingsStarted = performance.now()
   await wait(() => evaluate(`[...document.querySelectorAll('button')].some(
     (button) => /(?:appearance|外观)/i.test(button.textContent))`), 'settings navigation')
+  const advanced = "[aria-controls=settings-advanced-pages]"
+  assert.equal(await evaluate(`document.querySelector('${advanced}').getAttribute('aria-expanded')`), 'false')
+  await evaluate(`document.querySelector('${advanced}').click()`)
+  assert.equal(await evaluate("document.querySelector('#settings-advanced-pages').hidden"), false)
+  await evaluate(`[...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === 'Appearance').click()`)
+  await wait(() => evaluate("document.querySelectorAll('[data-theme-choice]').length === 5"), 'theme gallery')
+  const colors = new Set()
+  for (const palette of ['zxa', 'vscode', 'github', 'nord', 'paper']) {
+    await evaluate(`document.querySelector('[data-theme-choice=${palette}]').click()`)
+    await wait(() => evaluate(`document.documentElement.dataset.themePalette === '${palette}'`), 'theme palette ' + palette)
+    colors.add(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas-rgb').trim()"))
+  }
+  assert.equal(colors.size, 5)
+  await evaluate("[...document.querySelectorAll('[data-settings-view] button')].find((button) => button.textContent.trim() === 'Light').click()")
+  await wait(() => evaluate("document.documentElement.dataset.theme === 'light'"), 'light Paper theme')
+  assert.equal(await evaluate("JSON.parse(localStorage.getItem('zcode.desktop.preferences.v1')).themePalette"), 'paper')
   const navigation = await evaluate('performance.getEntriesByType("navigation")[0]?.domInteractive')
   console.log(JSON.stringify({ platform: process.platform, architecture: process.arch,
     app: info.version, engine: info.engineVersion, readyMs, settingsMs: Math.round(performance.now() - settingsStarted),
-    documentInteractiveMs: navigation, histories }))
+    documentInteractiveMs: navigation, histories, charts, themePalettes: colors.size }))
 } finally {
   socket?.close()
   if (desktop.exitCode === null && desktop.signalCode === null) {

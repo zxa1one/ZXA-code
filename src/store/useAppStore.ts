@@ -1,7 +1,9 @@
 import { create } from 'zustand'
 import { defaultUserBubbleCustomColor, permissionModes, userBubbleTints } from '../data/uiConfig'
+import { themePalette } from '../data/themePalettes'
 import { truncateTitle } from '../lib/format'
 import { loadModelPreferences, persistModelPreferences, resolveFavoriteModels } from '../lib/modelPreferences'
+import { modelSupportsThinking, normalizeThinkingOptions, resolveThinkingForModel } from '../lib/thinkingOptions'
 import { composerKey, draftPreview, emptyDraft, emptyQueue, hasDraftContent, normalizeDraft } from '../lib/composer'
 import type { ComposerDraft, DraftEdit, QueuedMessage } from '../lib/composer'
 import { translate } from '../i18n/translations'
@@ -39,51 +41,8 @@ export function clampSidebarWidth(width: number): number {
   return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(width)))
 }
 
-const THINKING_RANK: Record<string, number> = {
-  off: 0,
-  none: 0,
-  default: 1,
-  minimal: 2,
-  low: 3,
-  medium: 4,
-  high: 5,
-  xhigh: 6,
-  max: 7,
-}
+export { modelSupportsThinking, resolveThinkingForModel } from '../lib/thinkingOptions'
 
-export function sortThinkingOptions(options: { id: string; label: string }[]) {
-  return [...options].sort((a, b) => {
-    const rankA = THINKING_RANK[a.id.toLowerCase()] ?? 3.5
-    const rankB = THINKING_RANK[b.id.toLowerCase()] ?? 3.5
-    return rankA - rankB
-  })
-}
-
-export function highestThinkingId(options: { id: string }[]): string {
-  const ordered = options
-    .filter((o) => o.id && o.id !== 'default')
-    .sort((a, b) => (THINKING_RANK[a.id.toLowerCase()] ?? 3.5) - (THINKING_RANK[b.id.toLowerCase()] ?? 3.5))
-  if (ordered.length > 0) return ordered[ordered.length - 1].id
-  return options[0]?.id ?? ''
-}
-
-export function modelSupportsThinking(model?: ModelOption): boolean {
-  if (!model) return false
-  const meaningful = model.thinkingOptions.filter((o) => o.id && o.id !== 'default')
-  return meaningful.length >= 2
-}
-
-export function resolveThinkingForModel(
-  model: ModelOption | undefined,
-  prefs: Pick<GeneralPreferences, 'defaultThinkingId' | 'modelThinkingOverrides'>,
-): string {
-  if (!model || !modelSupportsThinking(model)) return ''
-  const ids = new Set(model.thinkingOptions.map((o) => o.id))
-  const override = prefs.modelThinkingOverrides?.[model.id]
-  if (override && ids.has(override)) return override
-  if (prefs.defaultThinkingId && ids.has(prefs.defaultThinkingId)) return prefs.defaultThinkingId
-  return highestThinkingId(model.thinkingOptions)
-}
 const PREFERENCES_KEY = 'zcode.desktop.preferences.v1'
 const LEGACY_PREFERENCES_KEY = 'opencode.desktop.preferences.v1'
 const USER_PROJECTS_KEY = 'zcode.desktop.user-projects.v1'
@@ -155,6 +114,7 @@ const defaultPreferences: GeneralPreferences = {
   confirmCommands: true,
   confirmDestructiveActions: true,
   themeMode: 'dark',
+  themePalette: 'zxa',
   accentColor: '#6B6CEB',
   userBubbleColor: 'accent',
   userBubbleCustomColor: defaultUserBubbleCustomColor,
@@ -184,6 +144,7 @@ function loadPreferences(): GeneralPreferences {
     return {
       ...defaultPreferences,
       ...parsed,
+      themePalette: themePalette(parsed.themePalette).id,
       language: parsed.language === 'en' ? 'en' : 'zh-CN',
       replyStyle: parsed.replyStyle === 'detailed' ? 'detailed' : 'concise',
       themeMode:
@@ -278,19 +239,6 @@ function persistPreferences(preferences: GeneralPreferences) {
   }
 }
 
-function variantLabel(variantID: string) {
-  const labels: Record<string, string> = {
-    none: 'Off',
-    low: 'Low',
-    medium: 'Medium',
-    high: 'High',
-    max: 'Max',
-    xhigh: 'Max+',
-    default: 'Default',
-  }
-  return labels[variantID.toLowerCase()] ?? variantID
-}
-
 function modelCategory(model: EngineModelInfo, provider?: EngineProviderInfo) {
   const modelName = `${model.id ?? ''} ${model.name}`.toLowerCase()
   // 1. Always classify by the model's own brand first so OpenAI-compatible relays
@@ -367,14 +315,10 @@ function normaliseModel(
 ): ModelOption {
   const provider = providers.find((item) => item.id === model.providerID)
   const category = modelCategory(model, provider)
-  const variants = Object.keys(model.variants)
-  const sortedOptions = sortThinkingOptions(
-    variants.map((id) => ({ id, label: model.variants[id].label || variantLabel(id) })),
-  )
-  // Default thinking intensity is the highest supported level for the model (never forced if unsupported).
-  const preferredVariant = sortedOptions.filter((o) => o.id && o.id !== 'default').length >= 2
-    ? highestThinkingId(sortedOptions)
-    : ''
+  const variants = Object.entries(model.variants).map(([id, variant]) => ({ id, label: variant.label ?? id }))
+  const sortedOptions = normalizeThinkingOptions(category, variants)
+  // Keep the existing model defaults when the newly available MAX is not requested.
+  const preferredVariant = ['max', 'xhigh', 'high', 'medium', 'low'].find((id) => Object.hasOwn(model.variants, id)) ?? 'high'
 
   return {
     id: `${model.providerID}/${model.id}`,
@@ -385,7 +329,7 @@ function normaliseModel(
     name: model.name,
     description: modelDescription(model, category),
     thinkingOptions: sortedOptions,
-    defaultThinkingId: preferredVariant,
+    defaultThinkingId: sortedOptions.some(({ id }) => id === preferredVariant) ? preferredVariant : '',
     contextLimit: model.limit?.context,
     supportsTools: Boolean(model.capabilities?.tools),
     supportsImages: Boolean(model.capabilities?.input?.includes('image')),
@@ -523,13 +467,15 @@ interface AppState {
   openSourceFile: (sessionId: string, location: FileLocation) => Promise<void>
   abortGeneration: () => Promise<void>
   retryLastGeneration: () => Promise<void>
+  resumeTurn: (sessionId: string, turnId: string) => Promise<void>
+  retryStatuses: Record<string, Extract<EngineEvent, { type: 'retry-status' }> | undefined>
   deleteSession: (sessionId: string) => Promise<boolean>
   updateSession: (sessionId: string, patch: { title?: string; pinned?: boolean }) => Promise<boolean>
   reportError: (message: string) => void
   revertTurn: (sessionId: string, turnId: string) => Promise<boolean>
   replyPermission: (
     requestID: string,
-    decision: 'once' | 'reject',
+    decision: 'once' | 'allow-session' | 'allow-project' | 'allow-directory' | 'reject',
   ) => Promise<void>
   handleEngineEvent: (event: EngineEvent) => void
   setSelectedProject: (projectId: string) => void
@@ -588,7 +534,7 @@ export const useAppStore = create<AppState>((set, get) => {
 
   const selectModel = (selectedModelId: string, selectedThinkingLevel: string) => {
     set({ selectedModelId, selectedThinkingLevel })
-    persistModelPreferences({ selectedModelId })
+    persistModelPreferences({ selectedModelId, selectedThinkingLevel })
   }
 
   const selectedGitHubProject = () => {
@@ -762,8 +708,12 @@ export const useAppStore = create<AppState>((set, get) => {
         if (session.id !== sessionId) return session
         const messages = [...session.messages]
         let index = messages.findIndex((item) => item.id === turnId)
+        if (event.type === 'checkpoint-reverted') {
+          return { ...session, messages: messages.map((item) => ({
+            ...item, canResume: undefined, ...(item.id === turnId ? { checkpoint: 'reverted' as const } : {}),
+          })) }
+        }
         if (index < 0) {
-          if (event.type === 'checkpoint-reverted') return session
           messages.push({
             id: turnId, role: 'assistant', content: '', status: 'streaming', createdAt: Date.now(),
             modelName: state.models.find((model) => model.id === state.selectedModelId)?.name,
@@ -788,7 +738,6 @@ export const useAppStore = create<AppState>((set, get) => {
             break
           }
           case 'checkpoint-created': checkpoint = 'available'; break
-          case 'checkpoint-reverted': checkpoint = 'reverted'; break
           case 'text-delta':
           case 'reasoning-delta': {
             const partIndex = parts.findIndex((part) => part.id === event.partId)
@@ -940,11 +889,12 @@ export const useAppStore = create<AppState>((set, get) => {
     historyIndex: 0,
     selectedProjectId: initialProjects[0]?.id ?? '',
     selectedModelId: initialModelPreferences.selectedModelId,
-    selectedThinkingLevel: '',
+    selectedThinkingLevel: initialModelPreferences.selectedThinkingLevel ?? '',
     favoriteModelIds: initialModelPreferences.favoriteModelIds ?? [],
     permissionMode: initialPreferences.defaultPermissionMode,
     runningSessionIds: [],
     pendingPermissions: {},
+    retryStatuses: {},
     drafts: {},
     draftEdits: {},
     queues: {},
@@ -1022,9 +972,9 @@ export const useAppStore = create<AppState>((set, get) => {
         ))
         const selection = selectAvailableModel(
           visible, state.selectedModelId || state.preferences.defaultModelId, catalog.defaultModel,
-          state.selectedThinkingLevel || state.preferences.defaultThinkingId,
+          state.selectedThinkingLevel,
         )
-        persistModelPreferences({ selectedModelId: selection.selectedModelId })
+        persistModelPreferences(selection)
         set({ models, ...selection, favoriteModelIds: normalizeFavorites(visible, selection.selectedModelId) })
       } catch (error) {
         if (revision === catalogRevision) set({ lastError: formatEngineError(error) })
@@ -1319,6 +1269,22 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
+    resumeTurn: async (sessionId, turnId) => {
+      const state = get()
+      const session = state.sessions.find(({ id }) => id === sessionId)
+      const latest = session?.messages.at(-1)
+      if (!session || session.busy || dispatching.has(sessionId) || deleting.has(sessionId) || !latest?.canResume || latest.id !== turnId) return
+      dispatching.add(sessionId)
+      try {
+        await getEngine().session.resume(sessionId, turnId, engineModes[state.permissionMode], state.preferences.language)
+      } catch (error) {
+        set({ lastError: formatEngineError(error) })
+      } finally {
+        dispatching.delete(sessionId)
+        if (!get().sessions.find(({ id }) => id === sessionId)?.busy) void drainQueue(sessionId)
+      }
+    },
+
     reportError: (message) => set({ lastError: message }),
     updateSession: async (sessionId, patch) => {
       try {
@@ -1403,7 +1369,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const sessionId = get().activeSessionId
       if (!sessionId) return
       try {
-        await getEngine().session.replyApproval(sessionId, requestId, decision === 'once' ? 'allow' : 'reject')
+        const accepted = await getEngine().session.replyApproval(sessionId, requestId, decision === 'once' ? 'allow' : decision)
+        if (!accepted) return
         set((current) => ({
           pendingPermissions: {
             ...current.pendingPermissions,
@@ -1422,6 +1389,23 @@ export const useAppStore = create<AppState>((set, get) => {
       }
       if (event.type === 'token-usage' || event.type === 'ecosystem-change' || event.type === 'hook-event') return
       const { sessionId, turnId } = event
+      if (event.type === 'retry-status') {
+        set((state) => ({ retryStatuses: { ...state.retryStatuses, [sessionId]: event.retry ? event : undefined } }))
+        return
+      }
+      if (event.type === 'attempt-reset' || event.type === 'turn-resumed') {
+        clearTextFrames(sessionId, turnId, event.type === 'attempt-reset')
+        set((state) => ({
+          ...(event.type === 'turn-resumed' ? { runningSessionIds: [...new Set([...state.runningSessionIds, sessionId])], lastError: null } : {}),
+          sessions: state.sessions.map((session) => session.id !== sessionId ? session : {
+            ...session,
+            ...(event.type === 'turn-resumed' ? { busy: true, updatedAt: Date.now() } : {}),
+            messages: session.messages.map((message) => message.id !== turnId ? message : event.type === 'turn-resumed'
+              ? event.message : { ...message, parts: message.parts?.filter(({ id }) => !event.partIds.includes(id)) }),
+          }),
+        }))
+        return
+      }
       if (event.type === 'approval-request') {
         set((state) => ({
           pendingPermissions: {
@@ -1435,8 +1419,10 @@ export const useAppStore = create<AppState>((set, get) => {
         clearTextFrames(sessionId, turnId)
         sessionListRevision++
         set((state) => ({
-          pausedQueues: event.type === 'turn-finish' || !state.queues[sessionId]?.length
-            ? state.pausedQueues : { ...state.pausedQueues, [sessionId]: true },
+          retryStatuses: { ...state.retryStatuses, [sessionId]: undefined },
+          pausedQueues: event.type === 'turn-finish' && state.pausedQueues[sessionId]
+            ? { ...state.pausedQueues, [sessionId]: false }
+            : !state.queues[sessionId]?.length ? state.pausedQueues : { ...state.pausedQueues, [sessionId]: event.type !== 'turn-finish' },
           runningSessionIds: state.runningSessionIds.filter((id) => id !== sessionId),
           pendingPermissions: { ...state.pendingPermissions, [sessionId]: [] },
           sessions: state.sessions.map((session) => {
@@ -1480,14 +1466,20 @@ export const useAppStore = create<AppState>((set, get) => {
       selectModel(model.id, resolveThinkingForModel(model, get().preferences))
     },
 
-    setSelectedThinkingLevel: (level) => set({ selectedThinkingLevel: level }),
+    setSelectedThinkingLevel: (level) => {
+      const { models, selectedModelId } = get()
+      if (models.find(({ id }) => id === selectedModelId)?.thinkingOptions.some(({ id }) => id === level)) {
+        selectModel(selectedModelId, level)
+      }
+    },
 
     setGlobalDefaultThinking: (level) => {
       get().updatePreferences({ defaultThinkingId: level })
       const state = get()
       const current = state.models.find((m) => m.id === state.selectedModelId)
-      if (current && !state.preferences.modelThinkingOverrides?.[current.id]) {
-        set({ selectedThinkingLevel: resolveThinkingForModel(current, { ...state.preferences, defaultThinkingId: level }) })
+      const override = current && state.preferences.modelThinkingOverrides?.[current.id]
+      if (current && !current.thinkingOptions.some(({ id }) => id === override)) {
+        selectModel(current.id, resolveThinkingForModel(current, state.preferences))
       }
     },
 
@@ -1499,7 +1491,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const state = get()
       if (state.selectedModelId === modelId) {
         const model = state.models.find((m) => m.id === modelId)
-        set({ selectedThinkingLevel: resolveThinkingForModel(model, { ...state.preferences, modelThinkingOverrides: currentOverrides }) })
+        if (model) selectModel(model.id, resolveThinkingForModel(model, state.preferences))
       }
     },
 
@@ -1529,23 +1521,9 @@ export const useAppStore = create<AppState>((set, get) => {
       ) {
         return
       }
-      set({
-        selectedModelId: model.id,
-        selectedThinkingLevel:
-          thinkingId ||
-          model.defaultThinkingId ||
-          model.thinkingOptions[0]?.id ||
-          '',
-      })
-      persistModelPreferences({ selectedModelId: model.id })
-      get().updatePreferences({
-        defaultModelId: model.id,
-        defaultThinkingId:
-          thinkingId ||
-          model.defaultThinkingId ||
-          model.thinkingOptions[0]?.id ||
-          '',
-      })
+      const defaultThinkingId = model.thinkingOptions.some(({ id }) => id === thinkingId) ? thinkingId : model.defaultThinkingId
+      get().updatePreferences({ defaultModelId: model.id, defaultThinkingId })
+      selectModel(model.id, resolveThinkingForModel(model, get().preferences))
     },
 
     toggleProviderEnabled: (providerId) => {

@@ -12,6 +12,7 @@ import { Workspace } from './components/Workspace'
 
 const SettingsView = lazy(() => import('./components/settings/SettingsView').then((m) => ({ default: m.SettingsView })))
 import { userBubbleTints } from './data/uiConfig'
+import { themePalette } from './data/themePalettes'
 import { getDesktopBridge } from './services/zEngine'
 import { useAppStore } from './store/useAppStore'
 import type { ChatWidth, FontScale, RadiusStyle } from './types'
@@ -95,11 +96,13 @@ export default function App() {
 
   useEffect(() => {
     const root = document.documentElement
+    const palette = themePalette(preferences.themePalette)
     root.dataset.theme = resolvedTheme
+    root.dataset.themePalette = palette.id
     root.dataset.motion = preferences.motionPreference
     document
       .querySelector('meta[name="theme-color"]')
-      ?.setAttribute('content', resolvedTheme === 'light' ? '#FFFFFF' : '#111112')
+      ?.setAttribute('content', palette[resolvedTheme][0])
 
     const accent = /^#[0-9a-f]{6}$/i.test(preferences.accentColor)
       ? preferences.accentColor
@@ -147,6 +150,7 @@ export default function App() {
     preferences.motionPreference,
     preferences.radiusStyle,
     preferences.themeMode,
+    preferences.themePalette,
     preferences.vibrancy,
     resolvedTheme,
   ])

@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from 'framer-motion'
 import { Brain } from 'lucide-react'
 import { cn } from '../../lib/cn'
+import { thinkingLabel } from '../../lib/thinkingOptions'
 import { useAppStore } from '../../store/useAppStore'
 import type { ThinkingOption } from '../../types'
 
@@ -31,7 +32,7 @@ function fluidGradient(ratio: number, isMax: boolean): string {
 }
 
 export function ThinkingSlider({
-  options,
+  options: stops,
   value,
   onChange,
   disabled = false,
@@ -42,13 +43,8 @@ export function ThinkingSlider({
 }: ThinkingSliderProps) {
   const prefersReduced = useReducedMotion()
   const motionPref = useAppStore((state) => state.preferences.motionPreference)
+  const language = useAppStore((state) => state.preferences.language)
   const reducedMotion = Boolean(prefersReduced || motionPref === 'reduced')
-
-  // Exclude synthetic 'default' from continuous scale if real levels exist
-  const stops = useMemo(() => {
-    const real = options.filter((o) => o.id && o.id !== 'default')
-    return real.length >= 2 ? real : options
-  }, [options])
 
   const maxIndex = Math.max(1, stops.length - 1)
   const activeIndex = Math.max(
@@ -57,9 +53,9 @@ export function ThinkingSlider({
   )
   const activeOption = stops[activeIndex] ?? stops[0]
 
-  const trackRef = useRef<HTMLDivElement>(null)
+  const dragRect = useRef<DOMRect | null>(null)
   const [dragging, setDragging] = useState(false)
-  const [liveRatio, setLiveRatio] = useState(() => activeIndex / maxIndex)
+  const [previewIndex, setPreviewIndex] = useState(activeIndex)
 
   const rawProgress = useMotionValue(activeIndex / maxIndex)
   const springProgress = useSpring(
@@ -73,54 +69,56 @@ export function ThinkingSlider({
 
   useEffect(() => {
     if (!dragging) {
-      const next = activeIndex / maxIndex
-      rawProgress.set(next)
-      setLiveRatio(next)
+      rawProgress.set(activeIndex / maxIndex)
+      setPreviewIndex(activeIndex)
     }
   }, [activeIndex, dragging, maxIndex, rawProgress])
 
   const ratioFromClientX = useCallback((clientX: number) => {
-    const rect = trackRef.current?.getBoundingClientRect()
+    const rect = dragRect.current
     if (!rect || rect.width <= 0) return 0
     return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
   }, [])
+  const indexAt = useCallback((ratio: number) => Math.max(0, Math.min(stops.length - 1, Math.round(ratio * maxIndex))), [maxIndex, stops.length])
+  const updatePreview = (clientX: number) => {
+    const ratio = ratioFromClientX(clientX)
+    rawProgress.set(ratio)
+    setPreviewIndex(indexAt(ratio))
+  }
 
   const commitRatio = useCallback(
     (ratio: number) => {
-      const snappedIndex = Math.max(0, Math.min(stops.length - 1, Math.round(ratio * maxIndex)))
-      const snappedRatio = snappedIndex / maxIndex
-      rawProgress.set(snappedRatio)
-      setLiveRatio(snappedRatio)
+      const snappedIndex = indexAt(ratio)
+      rawProgress.set(snappedIndex / maxIndex)
+      setPreviewIndex(snappedIndex)
       const chosen = stops[snappedIndex]
       if (chosen && chosen.id !== value) {
         onChange(chosen.id)
       }
     },
-    [maxIndex, onChange, rawProgress, stops, value],
+    [indexAt, maxIndex, onChange, rawProgress, stops, value],
   )
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (disabled || stops.length < 2) return
+    if (!event.isPrimary || event.button !== 0 || disabled || stops.length < 2) return
     event.preventDefault()
+    event.currentTarget.focus({ preventScroll: true })
     event.currentTarget.setPointerCapture(event.pointerId)
+    dragRect.current = event.currentTarget.getBoundingClientRect()
     setDragging(true)
-    const ratio = ratioFromClientX(event.clientX)
-    rawProgress.set(ratio)
-    setLiveRatio(ratio)
+    updatePreview(event.clientX)
   }
 
   const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging || disabled) return
-    const ratio = ratioFromClientX(event.clientX)
-    rawProgress.set(ratio)
-    setLiveRatio(ratio)
+    if (dragRect.current && event.currentTarget.hasPointerCapture(event.pointerId) && !disabled) updatePreview(event.clientX)
   }
 
   const handlePointerUp = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragging) return
+    if (!dragRect.current || !event.currentTarget.hasPointerCapture(event.pointerId)) return
     const ratio = ratioFromClientX(event.clientX)
+    dragRect.current = null
     setDragging(false)
-    commitRatio(ratio)
+    if (!disabled) commitRatio(ratio)
     try { event.currentTarget.releasePointerCapture(event.pointerId) } catch { /* ignore */ }
   }
 
@@ -143,9 +141,10 @@ export function ThinkingSlider({
     if (chosen) onChange(chosen.id)
   }
 
-  const previewIndex = Math.max(0, Math.min(stops.length - 1, Math.round(liveRatio * maxIndex)))
+  const previewRatio = previewIndex / maxIndex
   const previewOption = stops[previewIndex] ?? activeOption
-  const isMaxLevel = previewIndex === stops.length - 1 && stops.length >= 2
+  const previewLabel = thinkingLabel(previewOption, language)
+  const isMaxLevel = previewOption?.id === 'max'
 
   if (disabled || stops.length < 2) {
     return (
@@ -169,7 +168,7 @@ export function ThinkingSlider({
         compact ? 'h-7' : 'h-9',
         className,
       )}
-      title={label ? `${label}: ${previewOption?.label ?? ''}` : previewOption?.label}
+      title={label ? `${label}: ${previewLabel}` : previewLabel}
     >
       <Brain
         size={compact ? 13 : 14}
@@ -181,18 +180,21 @@ export function ThinkingSlider({
       />
 
       <div
-        ref={trackRef}
         role="slider"
         tabIndex={0}
         aria-label={label ?? 'Thinking intensity'}
         aria-valuemin={0}
         aria-valuemax={stops.length - 1}
-        aria-valuenow={activeIndex}
-        aria-valuetext={previewOption?.label ?? ''}
+        aria-valuenow={previewIndex}
+        aria-valuetext={previewLabel}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onLostPointerCapture={() => {
+          if (!dragRect.current) return
+          dragRect.current = null
+          setDragging(false)
+        }}
         onKeyDown={handleKeyDown}
         className={cn(
           'relative flex cursor-pointer items-center touch-none rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]',
@@ -211,19 +213,20 @@ export function ThinkingSlider({
             className="thinking-fluid-fill h-full rounded-full"
             style={{
               width: fillWidth,
-              backgroundImage: fluidGradient(liveRatio, isMaxLevel),
-              animationDuration: isMaxLevel ? '3.2s' : liveRatio > 0.5 ? '4.5s' : '6s',
+              backgroundImage: fluidGradient(previewRatio, isMaxLevel),
+              animationDuration: isMaxLevel ? '3.2s' : previewRatio > 0.5 ? '4.5s' : '6s',
             }}
           />
         </div>
 
         {/* Subtle Tick Dots */}
-        <div className="pointer-events-none absolute inset-x-1 flex items-center justify-between">
+        <div className="pointer-events-none absolute inset-x-0 top-1/2">
           {stops.map((stop, idx) => (
             <span
               key={stop.id}
+              style={{ left: `${idx / maxIndex * 100}%` }}
               className={cn(
-                'h-[3px] w-[3px] rounded-full transition-opacity',
+                'absolute h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-opacity',
                 idx <= previewIndex ? 'bg-white/40 opacity-80' : 'bg-muted-fg/30 opacity-60',
               )}
             />
@@ -255,7 +258,7 @@ export function ThinkingSlider({
           isMaxLevel ? 'font-medium text-primary' : 'text-secondary',
         )}
       >
-        {previewOption?.label ?? ''}
+        {previewLabel}
       </span>
     </div>
   )

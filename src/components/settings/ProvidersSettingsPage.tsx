@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { LucideIcon } from 'lucide-react'
+import type { ProviderProtocol } from '../../../electron/engine/contracts'
 import {
   CheckCircle2,
   Cloud,
@@ -44,7 +45,7 @@ type PresetId = 'bailian' | 'coding' | 'intl' | 'custom' | 'deepseek'
 interface ProviderConfigRecord {
   name?: string
   hasApiKey?: boolean
-  settings?: { baseURL?: string }
+  settings?: { baseURL?: string; protocol?: ProviderProtocol }
   models?: Record<string, { modelID?: string; name?: string }>
 }
 
@@ -273,6 +274,7 @@ function ProviderEditorModal({
   const refreshModels = useAppStore((state) => state.refreshModels)
   const [name, setName] = useState('')
   const [baseUrl, setBaseUrl] = useState('')
+  const [protocol, setProtocol] = useState<ProviderProtocol>('auto')
   const [apiKey, setApiKey] = useState('')
   const [showApiKey, setShowApiKey] = useState(false)
   const [modelIds, setModelIds] = useState<string[]>([])
@@ -284,6 +286,7 @@ function ProviderEditorModal({
     if (!draft) return
     setName(draft.name)
     setBaseUrl(draft.baseUrl)
+    setProtocol(draft.config?.settings?.protocol ?? 'auto')
     setApiKey('')
     setShowApiKey(false)
     setModelIds(draft.modelIds)
@@ -350,6 +353,7 @@ function ProviderEditorModal({
         model: modelIds[0] ?? (newModelId.trim() || undefined),
         language,
         baseUrl: baseUrl.trim(),
+        protocol,
         apiKey: apiKey.trim() || undefined,
       })
       if (mode === 'fetch') {
@@ -405,7 +409,7 @@ function ProviderEditorModal({
       const normalizedModels = [...new Set([...modelIds, newModelId].map((id) => id.trim()).filter(Boolean))]
       const providerPatch = {
         name: name.trim(),
-        settings: { baseURL: baseUrl.trim().replace(/\/+$/, '') },
+        settings: { baseURL: baseUrl.trim().replace(/\/+$/, ''), protocol },
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
         models: Object.fromEntries(normalizedModels.map((modelID) => [
           modelID, { ...draft.config?.models?.[modelID], modelID, name: draft.config?.models?.[modelID]?.name ?? modelID },
@@ -539,6 +543,18 @@ function ProviderEditorModal({
                         spellCheck={false}
                         className="h-9 w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 font-mono text-[12.5px] text-primary outline-none transition-colors placeholder:text-placeholder focus:border-line-focus"
                       />
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1.5 block text-[12.5px] font-medium text-secondary">
+                        {t('settings.providers.protocol')}
+                      </span>
+                      <select value={protocol} onChange={(event) => setProtocol(event.target.value as ProviderProtocol)}
+                        className="h-9 w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-[13px] text-primary">
+                        <option value="auto">{t('settings.providers.protocolAuto')}</option>
+                        <option value="responses">Responses API</option>
+                        <option value="chat-completions">Chat Completions</option>
+                      </select>
                     </label>
 
                     <label className="block">

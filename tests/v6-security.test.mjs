@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { createRequire } from 'node:module'
+import { promisify } from 'node:util'
 import { redactSecrets, containsSecret } from '../dist-electron/safety/redaction.js'
 import { analyzeUntrustedContent, sanitizeToolOutput } from '../dist-electron/safety/prompt-guard.js'
 import { PermissionEngine } from '../dist-electron/safety/permission-engine.js'
 import { prepareSandbox, sandboxDiagnostics } from '../dist-electron/safety/process-sandbox.js'
 import { CommandLogs } from '../dist-electron/storage/command-logs.js'
 import { complete } from '../dist-electron/core/provider.js'
+import { environmentDescription, systemPrompt } from '../dist-electron/core/system-prompt.js'
 
 const require = createRequire(import.meta.url)
 const { registerEngineIpc } = require('../electron/engine-ipc.cjs')
@@ -179,6 +182,10 @@ test('IPC layer rejects malformed parameters before invoking engine methods', as
     async () => handlers.get('zengine:subagents:updateConfig')({}, ['not-an-object']),
     /Invalid IPC parameter/,
   )
+  const resume = handlers.get('zengine:session:resume')
+  await assert.rejects(async () => resume({}, 'id', 'turn', 'invalid', 'en'), /Invalid IPC parameter: mode/)
+  await assert.rejects(async () => resume({}, 'id', 'turn', 'plan', {}), /Invalid IPC parameter: language/)
+  await assert.rejects(async () => resume({}, 'id', 'bad\0turn', 'plan', 'en-US'), /Invalid IPC parameter: turnId/)
 })
 
 test('CommandLogs redacts secrets split across chunk boundaries before writing to disk', async () => {
@@ -221,7 +228,9 @@ test('PermissionEngine covers all modes, session grants, wildcards, and negative
     // Mode matrix for mutations, shell, network, git/github, subagents
     assert.equal(engine.evaluate({ mode: 'ask', action: 'file:create', resource: 'a.ts' }).decision, 'ask')
     assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'file:write', resource: 'a.ts' }).decision, 'allow')
-    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'npm test', command: 'npm test' }).decision, 'ask')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'git status', command: 'git status' }).decision, 'allow')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'npm test', command: 'npm test' }).decision, 'allow')
+    assert.equal(engine.evaluate({ mode: 'auto-edit', action: 'shell:exec', resource: 'npm install left-pad', command: 'npm install left-pad' }).decision, 'ask')
     assert.equal(engine.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'npm test', command: 'npm test' }).decision, 'allow')
     assert.equal(engine.evaluate({ mode: 'full-access', action: 'github:write', resource: 'POST pulls' }).decision, 'ask')
     assert.equal(engine.evaluate({ mode: 'full-access', action: 'network:request', resource: 'https://example.com' }).decision, 'ask')
@@ -254,6 +263,107 @@ test('PermissionEngine covers all modes, session grants, wildcards, and negative
   }
 })
 
+test('four security levels match the documented matrix', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'zxa-levels-'))
+  const projectRoot = path.join(dir, 'project')
+  try {
+    await mkdir(projectRoot, { recursive: true })
+    const engine = new PermissionEngine(path.join(dir, 'engine'))
+    await engine.initialize()
+    const decide = (mode, action, resource, extra = {}) => engine.evaluate({
+      mode, action, resource, projectRoot, ...extra,
+    }).decision
+
+    // Level 1 — plan: read-only work auto-allowed, everything else blocked.
+    for (const mode of ['plan', 'ask', 'auto-edit', 'full-access']) {
+      for (const action of ['file:read', 'web:search', 'web:fetch']) {
+        assert.equal(decide(mode, action, 'read-resource'), 'allow', `${mode}: ${action}`)
+      }
+      assert.equal(decide(mode, 'github:write', 'POST issues'), mode === 'plan' ? 'deny' : 'ask')
+    }
+    assert.equal(decide('plan', 'file:read', 'outside.ts', { outsideWorkspace: true }), 'deny')
+    assert.equal(decide('plan', 'file:write', 'a.ts'), 'deny')
+    assert.equal(decide('plan', 'shell:exec', 'git status', { command: 'git status' }), 'deny')
+    assert.equal(decide('plan', 'computer:input', 'click', { command: 'click' }), 'deny')
+
+    // Level 2 — ask: reads free, every mutation / command / third party asked.
+    assert.equal(decide('ask', 'file:read', 'a.ts'), 'allow')
+    assert.equal(decide('ask', 'file:write', 'a.ts'), 'ask')
+    assert.equal(decide('ask', 'shell:exec', 'git status', { command: 'git status' }), 'ask')
+    assert.equal(decide('ask', 'shell:exec', 'npm test', { command: 'npm test' }), 'ask')
+    assert.equal(decide('ask', 'mcp:call', 'mcp__demo__ping', { source: 'mcp' }), 'ask')
+    assert.equal(decide('ask', 'computer:input', 'click', { command: 'click' }), 'ask')
+
+    // Level 3 — allowlisted, standalone checks and builds stay sandboxed.
+    assert.equal(decide('auto-edit', 'file:write', 'a.ts'), 'allow')
+    for (const command of ['git status', 'git diff HEAD~1', 'npm test', 'npm run build', 'node --test', 'tsc', 'bun run lint']) {
+      assert.equal(decide('auto-edit', 'shell:exec', command, { command }), 'allow', command)
+    }
+    for (const command of ['npm install left-pad', 'git commit -m wip', 'rm -rf dist', 'echo hi', 'npm test > out.txt']) {
+      assert.equal(decide('auto-edit', 'shell:exec', command, { command }), 'ask', command)
+    }
+    assert.equal(decide('auto-edit', 'file:write', 'outside.ts', { outsideWorkspace: true }), 'ask')
+    assert.equal(decide('auto-edit', 'computer:input', 'click', { command: 'click' }), 'ask')
+
+    // Level 4 — full-access: temp / build cleanup free, destructive stays denied,
+    // escalation and outside-home deletions still confirmed.
+    if (process.platform !== 'win32') {
+      const cleanup = "trap 'rm -rf -- \"$review_tmp\"' EXIT"
+      assert.equal(decide('full-access', 'shell:exec', cleanup, { command: cleanup }), 'allow')
+    }
+    assert.equal(decide('full-access', 'shell:exec', 'rm -rf dist', { command: 'rm -rf dist' }), 'allow')
+    assert.equal(decide('full-access', 'shell:exec', 'rm -rf /tmp/zxa-review-abc', { command: 'rm -rf /tmp/zxa-review-abc' }), 'allow')
+    assert.equal(decide('full-access', 'file:write', path.join(dir, 'outside.txt'), { outsideWorkspace: true }), 'allow')
+    assert.equal(decide('full-access', 'shell:exec', 'rm -rf ~/Desktop/foo', { command: 'rm -rf ~/Desktop/foo' }), 'ask')
+    assert.equal(decide('full-access', 'shell:exec', 'rm -rf /Users/someone/Desktop/foo', { command: 'rm -rf /Users/someone/Desktop/foo' }), 'ask')
+    for (const command of ['sudo ls', 'echo setting >/etc/zxa-test.conf', 'reg delete HKCU\\Software\\Test']) {
+      assert.equal(decide('full-access', 'shell:exec', command, { command }), 'ask', command)
+    }
+    for (const command of ['rm -rf /', 'rm -rf ~', 'rm -rf $HOME', 'diskutil eraseDisk', 'dd of=/dev/disk0', 'shutdown']) {
+      assert.equal(decide('full-access', 'shell:exec', command, { command }), 'deny', command)
+    }
+    const protectedFile = path.join(dir, 'engine', 'config.json')
+    assert.equal(decide('full-access', 'file:read', protectedFile, { outsideWorkspace: true }), 'deny')
+    assert.equal(decide('full-access', 'file:write', protectedFile, { outsideWorkspace: true }), 'deny')
+    await engine.grant({ scope: 'session', sessionId: 'matrix', action: 'shell:exec', resourcePattern: '*' })
+    for (const [command, expected] of [['sudo ls', 'ask'], ['echo setting >/etc/zxa-test.conf', 'ask'], ['rm -rf /', 'deny']]) {
+      assert.equal(decide('full-access', 'shell:exec', command, { command, sessionId: 'matrix' }), expected, command)
+    }
+    assert.equal(decide('full-access', 'mcp:call', 'mcp__demo__ping', { source: 'mcp' }), 'ask')
+    assert.equal(decide('full-access', 'plugin:exec', 'ext:tool', { source: 'plugin' }), 'ask')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('system prompts describe all four security levels without misleading restrictions', () => {
+  const plan = systemPrompt('/tmp/project', environmentDescription('plan'), 'plan', 'concise')
+  assert.match(plan, /Security level 1/)
+  assert.match(plan, /blocked in plan mode/i)
+  assert.doesNotMatch(plan, /no network access/i)
+
+  const askEnv = environmentDescription('ask')
+  assert.match(askEnv, /isolated to the selected project/i)
+  const ask = systemPrompt('/tmp/project', askEnv, 'ask', 'concise')
+  assert.match(ask, /Security level 2/)
+  assert.match(ask, /outside file access.*require approval/i)
+
+  const autoEnv = environmentDescription('auto-edit')
+  assert.match(autoEnv, /development checks, tests and builds run without approval/i)
+  const auto = systemPrompt('/tmp/project', autoEnv, 'auto-edit', 'concise')
+  assert.match(auto, /Security level 3/)
+  assert.match(auto, /npm test/)
+
+  const fullEnv = environmentDescription('full-access')
+  const full = systemPrompt('/tmp/project', fullEnv, 'full-access', 'concise')
+  assert.match(full, /Security level 4/)
+  assert.match(full, /~\/Desktop/)
+  assert.doesNotMatch(full, /no network access/i)
+  assert.doesNotMatch(full, /ask the user to select it/i)
+  assert.match(full, /privilege elevation/i)
+  assert.match(full, /third-party/i)
+})
+
 test('process-sandbox rejects unsupported platforms and overly broad workspace scope', async () => {
   const unsupported = await sandboxDiagnostics('freebsd')
   assert.equal(unsupported.available, false)
@@ -263,6 +373,28 @@ test('process-sandbox rejects unsupported platforms and overly broad workspace s
       prepareSandbox({ command: '/bin/sh', args: ['-c', 'echo hi'], cwd: '/', writable: false }),
       (err) => err.details?.code === 'sandbox-scope',
     )
+  }
+})
+
+test('macOS Electron runs as Node under Seatbelt without exposing app resources', {
+  skip: process.platform !== 'darwin' || !process.versions.electron,
+}, async () => {
+  const executable = await realpath(process.execPath)
+  const resources = path.resolve(executable, '..', '..', 'Resources')
+  const sandbox = await prepareSandbox({ command: executable, args: ['-e', `
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    assert.equal(process.env.ELECTRON_RUN_AS_NODE, '1');
+    assert.throws(() => fs.readdirSync(process.argv[1]), { code: 'EPERM' });
+    process.stdout.write('sandboxed Node ready');
+  `, resources] })
+  try {
+    const { stdout } = await promisify(execFile)(sandbox.executable, sandbox.args, {
+      cwd: sandbox.cwd, env: sandbox.env, timeout: 5000,
+    })
+    assert.equal(stdout, 'sandboxed Node ready')
+  } finally {
+    await sandbox.cleanup()
   }
 })
 

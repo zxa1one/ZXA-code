@@ -36,7 +36,9 @@ export function PermissionPicker() {
   const permissionMode = useAppStore((state) => state.permissionMode)
   const setPermissionMode = useAppStore((state) => state.setPermissionMode)
   const selectedMode =
-    permissionModes.find((mode) => mode.id === permissionMode) ?? permissionModes[0]
+    permissionModes.find((mode) => mode.id === permissionMode)
+    ?? permissionModes.find((mode) => mode.id === 'ask')
+    ?? permissionModes[0]
   const SelectedIcon = modeIcons[selectedMode.id]
 
   useEffect(() => {

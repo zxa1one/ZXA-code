@@ -7,8 +7,6 @@ import {
   ChevronDown,
   Copy,
   Gauge,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Pin,
   PinOff,
@@ -145,13 +143,14 @@ export function Sidebar() {
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
   const sidebarMode = useAppStore((state) => state.sidebarMode)
   const sidebarWidth = useAppStore((state) => state.sidebarWidth)
-  const setSidebarMode = useAppStore((state) => state.setSidebarMode)
   const setSidebarWidth = useAppStore((state) => state.setSidebarWidth)
   const [dragging, setDragging] = useState(false)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const dragStartRef = useRef<{ x: number; width: number } | null>(null)
   const engineStatus = useAppStore((state) => state.engineStatus)
   const engineVersion = useAppStore((state) => state.engineVersion)
+  const engineLabel = t(engineStatus === 'online' ? 'sidebar.engineShortOnline' :
+    engineStatus === 'checking' ? 'sidebar.engineShortChecking' : 'sidebar.engineShortOffline')
   const retryEngine = useAppStore((state) => state.retryEngine)
   const settingsMode = useAppStore((state) => state.settingsMode)
   const activeSessionId = useAppStore((state) => state.activeSessionId)
@@ -394,15 +393,6 @@ export function Sidebar() {
               </MotionButton>
             )}
           </div>
-          <MotionButton
-            type="button"
-            onClick={() => setSidebarMode('expanded')}
-            title={language === 'zh-CN' ? '展开侧边栏' : 'Expand sidebar'}
-            aria-label={language === 'zh-CN' ? '展开侧边栏' : 'Expand sidebar'}
-            className="mt-2 flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-muted-fg transition-colors hover:bg-soft hover:text-primary"
-          >
-            <PanelLeftOpen size={15} strokeWidth={1.75} />
-          </MotionButton>
         </div>
       ) : (
       <div className="flex h-full flex-col" style={{ width: expandedWidth }}>
@@ -424,7 +414,10 @@ export function Sidebar() {
                 <MotionButton
                   type="button"
                   onClick={() => void retryEngine()}
-                  title={`${t('sidebar.engine')} · ${t('sidebar.engineRetryHint')}`}
+                  data-sidebar-engine
+                  data-engine-state={engineStatus}
+                  title={`${engineLabel} · ${t('sidebar.engineRetryHint')}`}
+                  aria-label={`${t('sidebar.engine')} · ${engineLabel} · ${t('sidebar.engineRetryHint')}`}
                   className="flex h-[18px] items-center gap-1.5 rounded-[5px] text-[12.5px] text-muted-fg transition-colors hover:text-primary"
                 >
                   <span
@@ -437,24 +430,9 @@ export function Sidebar() {
                           : 'bg-faint',
                     )}
                   />
-                  <span className="truncate">
-                    {engineStatus === 'online' && engineVersion
-                      ? t('sidebar.zEngineOnline', { version: engineVersion })
-                      : engineStatus === 'checking'
-                        ? t('sidebar.engineShortChecking')
-                        : t('sidebar.engineShortOffline')}
-                  </span>
+                  <span className="truncate">{engineVersion ? `Z Engine v${engineVersion}` : 'Z Engine'}</span>
                 </MotionButton>
               </div>
-              <MotionButton
-                type="button"
-                onClick={() => setSidebarMode('mini')}
-                title={language === 'zh-CN' ? '切换为迷你侧栏' : 'Collapse to mini sidebar'}
-                aria-label={language === 'zh-CN' ? '切换为迷你侧栏' : 'Collapse to mini sidebar'}
-                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px] text-muted-fg transition-colors hover:bg-soft hover:text-primary"
-              >
-                <PanelLeftClose size={13.5} strokeWidth={1.7} />
-              </MotionButton>
             </div>
 
             <div className="space-y-0.5 px-2 pb-1.5 pt-1">

@@ -9,6 +9,7 @@ import { SubAgentRuntime } from '../dist-electron/core/subagents.js'
 import { PermissionEngine } from '../dist-electron/safety/permission-engine.js'
 import { LocalKnowledgeBase } from '../dist-electron/storage/knowledge-base.js'
 import { StorageMigrations } from '../dist-electron/storage/migrations.js'
+import { VERSION } from '../dist-electron/version.js'
 
 const SAMPLE_PLUGIN_DIR = path.resolve('examples/workspace-stats-plugin')
 
@@ -108,11 +109,17 @@ test('ExtensionHost uses verified isolation and a bounded, permission-checked wo
   }
 })
 
-test('Extension manifest rejects incompatible engines', () => {
-  assert.throws(() => validateManifest({
-    id: 'future.ext', name: 'Future', version: '1.0.0', author: 'dev', main: 'index.js',
-    engines: { zEngine: '>=9.0' }, permissions: [],
-  }), /不兼容|incompatible/)
+test('Extension manifest accepts the current engine and rejects a newer requirement', () => {
+  const manifest = {
+    id: 'fixture.compat', name: 'Compatibility test', version: '1.0.0', author: 'dev', main: 'index.js',
+    engines: { zEngine: '>=3.4' }, permissions: [],
+  }
+  assert.equal(validateManifest(manifest).engines.zEngine, '>=3.4')
+  assert.equal(validateManifest({ ...manifest, engines: { zEngine: '>=4.0' } }).engines.zEngine, '>=4.0')
+  const [major, minor] = VERSION.split('.').map(Number)
+  const current = `>=${VERSION}`
+  assert.equal(validateManifest({ ...manifest, engines: { zEngine: current } }).engines.zEngine, current)
+  assert.throws(() => validateManifest({ ...manifest, engines: { zEngine: `>=${major}.${minor + 1}` } }), /不兼容|incompatible/)
 })
 
 test('SubAgentRuntime is disabled by default, blocks infinite recursion, and runs parallel batches', async () => {

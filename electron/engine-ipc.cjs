@@ -1,6 +1,7 @@
 const path = require('node:path')
 const { writeFile } = require('node:fs/promises')
 const { openSourceFile } = require('./editor.cjs')
+const { saveStream } = require('../dist-electron/storage/files.js')
 
 function assertString(value, field, maxLen = 4096) {
   if (typeof value !== 'string' || !value.trim() || value.length > maxLen || value.includes('\0')) {
@@ -33,6 +34,11 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'session:create': (input) => engine.createSession(input),
     'session:get': (id) => engine.getSession(id),
     'session:prompt': (id, input) => engine.prompt(id, input),
+    'session:resume': (id, turnId, mode, language) => {
+      if (!['plan', 'ask', 'auto-edit', 'full-access'].includes(mode)) throw new Error('Invalid IPC parameter: mode')
+      if (!['zh-CN', 'en', 'en-US'].includes(language)) throw new Error('Invalid IPC parameter: language')
+      return engine.resumeTurn(assertString(id, 'sessionId', 100), assertString(turnId, 'turnId', 100), mode, language)
+    },
     'session:abort': (id) => engine.abort(id),
     'session:delete': (id) => engine.deleteSession(id),
     'session:update': (id, patch) => engine.updateSession(id, patch),
@@ -57,6 +63,21 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
       await openSourceFile(shell, file, location, editor)
     },
     'workspace:readPreview': (sessionId, relativePath) => engine.readSessionFilePreview(sessionId, relativePath),
+    'workspace:saveReplyFile': async (sessionId, href, language) => {
+      const chinese = language === 'zh-CN'
+      const file = await engine.openSessionDownload(assertString(sessionId, 'sessionId', 100), assertString(href, 'href'))
+        .catch((error) => { throw new Error(error.details?.[chinese ? 'zh' : 'en'] ??
+          (chinese ? '无法读取项目中的下载文件。请确认文件仍然存在且位于当前项目内。'
+            : 'Could not read the download. Confirm that the file exists in the current project.')) })
+      try {
+        const result = await saveDialog({ title: chinese ? '保存回复中的文件' : 'Save file from reply', defaultPath: file.name })
+        if (result.canceled || !result.filePath) return false
+        await saveStream(result.filePath, file.handle.createReadStream({ autoClose: false }))
+        return true
+      } finally {
+        await file.handle.close()
+      }
+    },
     'workspace:commandLog': (sessionId, turnId, partId) => engine.commandLogs.preview(sessionId, turnId, partId),
     'workspace:openCommandLog': async (sessionId, turnId, partId) => {
       await open(await engine.commandLogs.existingPath(sessionId, turnId, partId))

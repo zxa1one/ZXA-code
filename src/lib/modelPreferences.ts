@@ -4,6 +4,7 @@ export const MODEL_PREFERENCES_KEY = 'zcode.desktop.model-preferences.v1'
 
 export interface ModelPreferences {
   selectedModelId: string
+  selectedThinkingLevel?: string
   /** null means that favorites have never been saved; [] is an intentional empty list. */
   favoriteModelIds: string[] | null
 }
@@ -31,6 +32,7 @@ export function parseModelPreferences(raw: string | null): ModelPreferences {
     const value = parsed as Record<string, unknown>
     return {
       selectedModelId: typeof value.selectedModelId === 'string' ? value.selectedModelId : '',
+      ...(typeof value.selectedThinkingLevel === 'string' ? { selectedThinkingLevel: value.selectedThinkingLevel } : {}),
       favoriteModelIds: modelIDs(value.favoriteModelIds),
     }
   } catch {

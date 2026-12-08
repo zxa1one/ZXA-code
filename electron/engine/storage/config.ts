@@ -28,6 +28,7 @@ interface StoredProvider {
 
 interface Config {
   providers?: Record<string, StoredProvider>
+  webSearch?: { credential: { version: 1; ciphertext: string } }
   preferences?: Record<string, unknown>
   mcp?: unknown
   skills?: unknown
@@ -53,10 +54,11 @@ function sanitize(value: unknown, depth = 0): unknown {
 function redact(data: Config): Record<string, unknown> {
   return {
     preferences: data.preferences, skills: data.skills,
+    webSearch: { hasApiKey: Boolean(data.webSearch?.credential) },
     providers: Object.fromEntries(Object.entries(data.providers ?? {}).map(([id, provider]) => [
       id, {
         name: provider.name,
-        settings: { baseURL: provider.settings?.baseURL, reasoning: provider.settings?.reasoning },
+        settings: { baseURL: provider.settings?.baseURL, reasoning: provider.settings?.reasoning, protocol: provider.settings?.protocol },
         models: provider.models,
         hasApiKey: Boolean(provider.credential || provider.apiKey),
       },
@@ -108,6 +110,15 @@ export class ConfigStore {
     })
   }
 
+  async webSearchKey(): Promise<string | undefined> {
+    const credential = (await this.#read()).webSearch?.credential
+    if (!this.vault || credential?.version !== 1) return
+    try {
+      const [purpose, key] = JSON.parse(await this.vault.open(credential.ciphertext)) as unknown[]
+      if (purpose === 'brave-web-search' && typeof key === 'string' && /^[\x21-\x7e]{6,512}$/.test(key)) return key
+    } catch { /* Unavailable credentials fall back to keyless search. */ }
+  }
+
   async legacyMcp() {
     return (await this.#read()).mcp
   }
@@ -138,7 +149,7 @@ export class ConfigStore {
     return this.#queue(async () => {
       if (!object(input) || JSON.stringify(input).length > 1024 * 1024) throw new Error('Invalid configuration patch.')
       const patch = sanitize(input) as Record<string, unknown>
-      if (Object.keys(patch).some((key) => !['providers', 'preferences'].includes(key))) {
+      if (Object.keys(patch).some((key) => !['providers', 'preferences', 'webSearch'].includes(key))) {
         throw new Error('Unknown Z Engine configuration key.')
       }
       const data = await this.#read()
@@ -152,6 +163,9 @@ export class ConfigStore {
           const old = data.providers[id]
           const settings = { ...old?.settings, ...(object(value.settings) ? value.settings : {}) } as StoredProvider['settings']
           if (typeof settings.baseURL !== 'string') throw new Error('Provider Base URL is required.')
+          if (settings.protocol !== undefined && !['auto', 'chat-completions', 'responses'].includes(settings.protocol)) {
+            throw new Error('Invalid provider transport protocol.')
+          }
           const target = endpoint(settings.baseURL, 'chat/completions')
           const same = old?.settings?.baseURL && endpoint(old.settings.baseURL, 'chat/completions').href === target.href
           const key = typeof value.apiKey === 'string' ? value.apiKey.trim() : undefined
@@ -161,7 +175,7 @@ export class ConfigStore {
           if (value.models !== undefined && !object(value.models)) throw new Error('Invalid model configuration.')
           data.providers[id] = {
             name: typeof value.name === 'string' ? value.name.trim() : old?.name ?? id,
-            settings: { baseURL: settings.baseURL.trim(), reasoning: settings.reasoning },
+            settings: { baseURL: settings.baseURL.trim(), reasoning: settings.reasoning, protocol: settings.protocol },
             models: (value.models as StoredProvider['models']) ?? old?.models,
             credential,
             ...(key === undefined && same && old.apiKey ? { apiKey: old.apiKey } : {}),
@@ -169,6 +183,20 @@ export class ConfigStore {
         }
       }
       if (object(patch.preferences)) data.preferences = { ...data.preferences, ...patch.preferences }
+      if ('webSearch' in patch) {
+        if (patch.webSearch === null) delete data.webSearch
+        else {
+          const key = object(patch.webSearch) && typeof patch.webSearch.apiKey === 'string' ? patch.webSearch.apiKey.trim() : ''
+          if (!/^[\x21-\x7e]{6,512}$/.test(key)) throw new Error('Invalid Brave Search API key.')
+          try {
+            if (!this.vault) throw credentialUnavailable()
+            const material = JSON.stringify(['brave-web-search', key])
+            const ciphertext = await this.vault.seal(material)
+            if (!ciphertext || await this.vault.open(ciphertext) !== material) throw credentialUnavailable()
+            data.webSearch = { credential: { version: 1, ciphertext } }
+          } catch { throw credentialUnavailable() }
+        }
+      }
       await this.#encryptLegacy(data)
       await writeJSON(this.path, data)
       return { path: this.path, data: redact(data) }
@@ -210,7 +238,11 @@ export class ConfigStore {
     try {
       if (provider.credential.version !== 1 || !this.vault) throw credentialUnavailable()
       const [id, target, key] = JSON.parse(await this.vault.open(provider.credential.ciphertext))
-      if (id !== providerId || target !== endpoint(provider.settings.baseURL, 'chat/completions').href ||
+      const base = new URL(provider.settings.baseURL)
+      const canonical = endpoint(base.href, 'chat/completions').href
+      // Previous versions did not recognize bare OpenAI URLs or the Responses suffix.
+      base.pathname = base.pathname.replace(/\/+$/, '').replace(/\/(?:models|chat\/completions)$/i, '') + '/chat/completions'
+      if (id !== providerId || (target !== canonical && target !== base.href) ||
           typeof key !== 'string' || !key) throw credentialUnavailable()
       return { ...provider.settings, apiKey: key }
     } catch {

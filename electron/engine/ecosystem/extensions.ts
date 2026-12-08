@@ -7,6 +7,7 @@ import { readJSON, serialQueue, writeJSON } from '../storage/files.js'
 import { listDir, readFileLines } from '../tools/read.js'
 import { inside, readState, resolveTarget, workspaceRoot } from '../tools/workspace.js'
 import { extensionIsolation } from '../safety/extension-sandbox.js'
+import { VERSION } from '../version.js'
 import { runExtensionHost } from './extension-host.js'
 
 export type ExtensionPermission =
@@ -63,7 +64,7 @@ interface StoredRegistry {
 
 const EXTENSION_ID_RE = /^[a-z0-9][a-z0-9._-]{1,63}$/
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
-const ENGINE_VERSION_NUM = 3.1
+const ENGINE_VERSION_NUM = Number(VERSION)
 
 function parseMinEngineVersion(constraint: string): number | null {
   const match = /^(?:>=|\^|~)?\s*(\d+(?:\.\d+)?)$/.exec(constraint.trim())

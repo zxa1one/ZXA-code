@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import { AlertCircle, Check, Copy, Info, LoaderCircle, Pencil, ShieldCheck, Undo2 } from 'lucide-react'
 import type { FileLocation } from '../../electron/engine/contracts'
@@ -10,6 +10,7 @@ import { formatClock } from '../lib/format'
 import { backspaceKey, enterKey, modKey } from '../lib/platform'
 import { useI18n } from '../i18n/useI18n'
 import { useAppStore } from '../store/useAppStore'
+import { getEngine, engineErrorMessage } from '../services/zEngine'
 import type { ChatMessage, ChatSession, PendingPermission, TimeFormat } from '../types'
 import { answerPlainText, InlineText, MarkdownMessage } from './MarkdownMessage'
 import { DiffPreview, TurnActivity } from './chat/ActivityTimeline'
@@ -97,6 +98,11 @@ const AssistantMessage = memo(function AssistantMessage({
 }) {
   const { language, t } = useI18n()
   const retry = useAppStore((state) => state.retryLastGeneration)
+  const resume = useAppStore((state) => state.resumeTurn)
+  const retryStatus = useAppStore((state) => {
+    const status = state.retryStatuses[sessionId]
+    return status?.turnId === message.id ? status.retry : undefined
+  })
   const revert = useAppStore((state) => state.revertTurn)
   const openSourceFile = useAppStore((state) => state.openSourceFile)
   const [confirmRevert, setConfirmRevert] = useState(false)
@@ -115,7 +121,14 @@ const AssistantMessage = memo(function AssistantMessage({
   const process = liveIds ? rawProcess.filter((part) => !liveIds.has(part.id)) : rawProcess
   const liveAnswer = liveAnswerParts.map(({ text }) => text).join('\n\n')
   const response = answer || liveAnswer || (!streaming && !parts.some((part) => part.type === 'text') ? message.content : '')
-  const openLocation = (location: FileLocation) => void openSourceFile(sessionId, location)
+  const openLocation = useCallback((location: FileLocation) => void openSourceFile(sessionId, location), [openSourceFile, sessionId])
+  const saveReplyFile = useCallback(async (href: string) => {
+    try {
+      await getEngine().workspace.saveReplyFile(sessionId, href, language)
+    } catch (error) {
+      useAppStore.getState().reportError(engineErrorMessage(error))
+    }
+  }, [language, sessionId])
   const metrics = message.metrics
 
   const restore = async () => {
@@ -135,16 +148,24 @@ const AssistantMessage = memo(function AssistantMessage({
 
       {response && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="py-1">
-          <MarkdownMessage content={response} onOpenLocation={openLocation} />
+          <MarkdownMessage content={response} onOpenLocation={openLocation} onSaveReplyFile={saveReplyFile} interactiveCharts streaming={streaming} />
         </motion.div>
       )}
 
+      {streaming && retryStatus && (
+        <p role="status" className="mt-1 flex items-center gap-1.5 px-1.5 text-[12.5px] text-muted-fg">
+          <LoaderCircle size={12} className="shrink-0 motion-safe:animate-spin" />
+          {t('chat.reconnecting', { reason: retryStatus.reason, seconds: (retryStatus.delayMs / 1000).toFixed(1), attempt: retryStatus.attempt, max: retryStatus.maxRetries })}
+        </p>
+      )}
       {notices.map((part) => part.type === 'error' ? (
         <div key={part.id} className="mt-1 flex items-start gap-2 rounded-[var(--radius-control)] border border-warning-border bg-warning-surface px-2.5 py-1.5">
           <AlertCircle size={13} className="mt-0.5 shrink-0 text-warning" />
           <p className="min-w-0 flex-1 text-[12.5px] leading-5 text-secondary">{part.message}</p>
           {latest && !busy && (
-            <MotionButton type="button" onClick={() => void retry()} className={quietButton}>{t('chat.retry')}</MotionButton>
+            <MotionButton type="button" onClick={() => void (message.canResume ? resume(sessionId, message.id) : retry())} className={quietButton}>
+              {t(message.canResume ? 'chat.resumeCheckpoint' : 'chat.retry')}
+            </MotionButton>
           )}
         </div>
       ) : (
@@ -203,7 +224,7 @@ function PermissionCard({
   onReply,
 }: {
   request: PendingPermission
-  onReply: (decision: 'once' | 'reject') => void
+  onReply: (decision: 'once' | 'allow-session' | 'allow-project' | 'allow-directory' | 'reject') => void
 }) {
   const { t } = useI18n()
   return (
@@ -256,6 +277,21 @@ function PermissionCard({
       )}
 
       {request.diff && <div className="mt-2 overflow-hidden rounded-[5px] border border-line"><DiffPreview diff={request.diff} /></div>}
+
+      {request.canRemember && (
+        <details className="mt-2 text-[12.5px] text-secondary">
+          <summary className="cursor-pointer">{t('chat.rememberPermission')}</summary>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            <MotionButton type="button" className={quietButton} onClick={() => onReply('allow-session')}>{t('chat.allowSession')}</MotionButton>
+            <MotionButton type="button" className={quietButton} onClick={() => onReply('allow-project')}>{t('chat.allowProject')}</MotionButton>
+            {request.grantDirectory && (
+              <MotionButton type="button" className={`${quietButton} h-auto shrink whitespace-normal break-all text-left`} onClick={() => onReply('allow-directory')}>
+                {t('chat.allowDirectory', { directory: request.grantDirectory })}
+              </MotionButton>
+            )}
+          </div>
+        </details>
+      )}
 
       <div className="mt-3 flex items-center justify-end gap-1.5 border-t border-line pt-2.5">
         <span className="mr-auto flex items-center gap-1.5 text-[12.5px] text-muted-fg">

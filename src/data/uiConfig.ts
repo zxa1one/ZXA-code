@@ -29,24 +29,24 @@ export const aliyunBaseUrlPresets = {
 
 export const permissionModes: PermissionOption[] = [
   {
+    id: 'plan',
+    name: 'Plan (read-only)',
+    description: '项目内只读、公开网页和 GitHub 查询自动放行；禁止写入、终端和桌面写操作',
+  },
+  {
     id: 'ask',
-    name: 'Ask for approval',
-    description: '每次修改文件和执行命令前均询问确认',
+    name: 'Approval required',
+    description: '编辑、项目外访问、终端、Computer Use 和第三方工具需授权',
   },
   {
     id: 'auto',
-    name: 'Auto-accept edits',
-    description: '自动应用文件编辑，执行命令前询问',
-  },
-  {
-    id: 'plan',
-    name: 'Plan mode',
-    description: '仅制定计划，批准前不修改任何文件',
+    name: 'Auto-edit',
+    description: '项目内读写和沙箱内常规检查、测试及构建自动放行；其他命令与项目外访问需授权',
   },
   {
     id: 'full',
     name: 'Full access',
-    description: '无需询问直接编辑文件与运行命令',
+    description: '按系统用户权限操作普通文件和运行宿主机命令；高危操作和第三方工具仍需确认或拦截',
   },
 ]
 export const userBubbleTints = {

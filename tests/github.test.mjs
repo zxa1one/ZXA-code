@@ -60,6 +60,31 @@ test('GitHub remotes recognize HTTPS, scp-style and SSH URLs and return clean co
   ]) assert.equal(parseGitHubRemote(remote), null)
 })
 
+test('model GitHub availability requires both a selected GitHub repository and local authorization', async (t) => {
+  const directory = await repoFixture(t, { origin: 'git@github.com:fixture/project.git' })
+  const unbound = await repoFixture(t, { origin: 'https://example.test/fixture/project.git' })
+  let connected = false
+  let checks = 0
+  const keychain = memoryKeychain()
+  const github = createGitHub({
+    keychain,
+    run: (command, args, options) => {
+      if (command !== 'gh') return execFile(command, args, options)
+      checks++
+      assert.deepEqual(args, ['auth', 'status', '--hostname', 'github.com', '--active'])
+      return connected ? Promise.resolve({ stdout: '' }) : Promise.reject(new Error('not logged in'))
+    },
+  })
+  const signal = new AbortController().signal
+  assert.equal(await github.isAvailable(directory, signal), false)
+  connected = true
+  assert.equal(await github.isAvailable(directory, signal), true)
+  await keychain.write(classic)
+  assert.equal(await github.isAvailable(directory, signal), true)
+  assert.equal(await github.isAvailable(unbound, signal), false)
+  assert.equal(checks, 2)
+})
+
 test('engine GitHub requests stay in the project repository and an invalid PAT cannot switch accounts', async (t) => {
   const directory = await repoFixture(t, { origin: 'git@github.com:fork/repo.git' })
   let authenticatedRequests = 0

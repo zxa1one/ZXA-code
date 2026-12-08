@@ -56,13 +56,20 @@ test('four UI permission modes map to their tool gates', () => {
   for (const [mode, expected] of Object.entries({
     plan: ['allow', 'deny', 'deny', 'deny'],
     ask: ['allow', 'ask', 'ask', 'ask'],
-    'auto-edit': ['allow', 'allow', 'allow', 'ask'],
+    'auto-edit': ['allow', 'allow', 'allow', 'allow'],
     'full-access': ['allow', 'allow', 'allow', 'allow'],
   })) {
     assert.deepEqual(['read_file', 'edit_file', 'write_file', 'run_command'].map((tool) => permissionFor(mode, tool, 'npm test')), expected)
   }
-  assert.deepEqual(toolDefinitions('plan').map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text'])
-  assert.equal(toolDefinitions('ask').length, 6)
+  // Auto-edit permits allowlisted standalone development commands in the sandbox.
+  for (const command of ['git status', 'git diff HEAD~1', 'npm test', 'npm run lint', 'npm run build', 'node --test', 'bun run typecheck', 'tsc', 'tsc --noEmit', 'pytest -q', 'ls -la']) {
+    assert.equal(permissionFor('auto-edit', 'run_command', command), 'allow', command)
+  }
+  for (const command of ['npm install left-pad', 'npm version patch', 'git stash', 'git commit -m wip', 'git push', 'rm -rf dist', 'echo hi', 'npm test && rm -rf /tmp/x']) {
+    assert.equal(permissionFor('auto-edit', 'run_command', command), 'ask', command)
+  }
+  assert.deepEqual(toolDefinitions('plan').map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text', 'web_fetch', 'web_search'])
+  assert.equal(toolDefinitions('ask').length, 9)
   assert.equal(toolDefinitions('plan', false, true).some(({ function: fn }) => fn.name === 'github_api'), true)
   assert.equal(permissionFor('plan', 'github_api', 'GET'), 'allow')
   assert.equal(permissionFor('plan', 'github_api', 'POST'), 'deny')

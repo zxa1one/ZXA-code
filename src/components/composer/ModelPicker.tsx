@@ -6,6 +6,7 @@ import type { MessageKey } from '../../i18n/translations'
 import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
 import { floatingSpring, rowMotion } from '../../lib/motion'
+import { resolveThinkingForModel, thinkingLabel } from '../../lib/thinkingOptions'
 import { useAppStore } from '../../store/useAppStore'
 import type { ModelOption, ModelProviderId, ThinkingOption } from '../../types'
 import { ProviderIcon } from '../icons/ProviderIcons'
@@ -87,7 +88,7 @@ function ThinkingLevelControl({
   onSelect: (level: string) => void
   openAbove: boolean
 }) {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const [coordinates, setCoordinates] = useState<{
@@ -162,7 +163,7 @@ function ThinkingLevelControl({
             : 'border-line-strong bg-elevated text-secondary hover:bg-hover hover:text-primary',
         )}
       >
-        {selected?.label ?? t('modelPicker.default')}
+        {thinkingLabel(selected, language) || t('modelPicker.default')}
         <ChevronDown size={10} strokeWidth={1.9} className="text-muted-fg" />
       </MotionButton>
 
@@ -205,7 +206,7 @@ function ThinkingLevelControl({
                       }}
                       className="flex h-8 w-full items-center gap-2 rounded-[6px] px-2 text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
                     >
-                      <span className="flex-1 text-left">{level.label}</span>
+                      <span className="flex-1 text-left">{thinkingLabel(level, language)}</span>
                       {level.id === model.defaultThinkingId && (
                         <span className="rounded-[4px] border border-line px-1.5 py-px text-[12.5px] text-muted-fg">
                           {t('modelPicker.default')}
@@ -253,6 +254,7 @@ export function ModelPicker() {
   const modelsLoading = useAppStore((state) => state.modelsLoading)
   const selectedModelId = useAppStore((state) => state.selectedModelId)
   const selectedThinkingLevel = useAppStore((state) => state.selectedThinkingLevel)
+  const preferences = useAppStore((state) => state.preferences)
   const favoriteModelIds = useAppStore((state) => state.favoriteModelIds)
   const setSelectedModel = useAppStore((state) => state.setSelectedModel)
   const setSelectedThinkingLevel = useAppStore(
@@ -483,7 +485,7 @@ export function ModelPicker() {
                 const hovered = hoveredModelId === model.id
                 const favorite = favoriteModelIds.includes(model.id)
                 const openAbove = index >= filteredModels.length - 2
-                const levelId = active ? selectedThinkingLevel : model.defaultThinkingId
+                const levelId = active ? selectedThinkingLevel : resolveThinkingForModel(model, preferences)
                 const level =
                   model.thinkingOptions.find((option) => option.id === levelId) ??
                   model.thinkingOptions[0]
@@ -534,7 +536,7 @@ export function ModelPicker() {
                         />
                       ) : (
                         <span className="text-[13.5px] text-muted-fg">
-                          {level?.label ?? '—'}
+                          {thinkingLabel(level, language) || '—'}
                         </span>
                       )}
 

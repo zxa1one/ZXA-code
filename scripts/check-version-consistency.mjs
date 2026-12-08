@@ -4,11 +4,11 @@ import path from 'node:path'
 const root = process.cwd()
 const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'))
-const engineSrc = await readFile(path.join(root, 'electron/engine/index.ts'), 'utf8')
+const engineSrc = await readFile(path.join(root, 'electron/engine/version.ts'), 'utf8')
 const engineMatch = /export const VERSION = '([^']+)'/.exec(engineSrc)
 
 if (!engineMatch) {
-  console.error('Could not find Z Engine VERSION export in electron/engine/index.ts')
+  console.error('Could not find Z Engine VERSION export in electron/engine/version.ts')
   process.exit(1)
 }
 

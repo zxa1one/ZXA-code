@@ -26,11 +26,9 @@ export function SettingsView() {
   const fallback = <p role="status" className="text-[13px] text-muted-fg">{t('settings.extensions.loading')}</p>
 
   return (
-    <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
-      <div className="workspace-ambient pointer-events-none absolute inset-0" aria-hidden="true" />
-
+    <main data-settings-view className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-canvas">
       <div className="relative z-10 min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[960px] px-8 pb-16 pt-10 lg:px-12">
+        <div className="mx-auto w-full max-w-[820px] px-5 pb-12 pt-7 sm:px-8">
           <motion.div
             key={settingsPage}
             initial={{ opacity: 0.92, y: 4 }}

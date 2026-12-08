@@ -1,13 +1,18 @@
 import { Fragment, isValidElement, useMemo } from 'react'
 import type { ReactNode } from 'react'
-import ReactMarkdown from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
 import type { Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
+import { Download, FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
 import type { FileLocation } from '../../electron/engine/contracts'
+import { chartFence } from '../../electron/engine/core/chart'
+import { replyLinkType } from '../../electron/engine/reply-links'
 import { fileName } from '../lib/composer'
 import { useI18n } from '../i18n/useI18n'
+import { getDesktopBridge } from '../services/zEngine'
+import { useAppStore } from '../store/useAppStore'
 import { CodeBlock } from './CodeBlock'
+import { ChartBlock } from './chat/charts/ChatChartCard'
 
 type OpenLocation = (location: FileLocation) => void
 type InlineCodeKind = 'path' | 'command' | 'code' | 'success' | 'danger'
@@ -161,7 +166,15 @@ export function answerPlainText(content: string) {
     .trim()
 }
 
-export function MarkdownMessage({ content, onOpenLocation }: { content: string; onOpenLocation?: OpenLocation }) {
+export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, interactiveCharts = false, streaming = false }: {
+  content: string
+  onOpenLocation?: OpenLocation
+  onSaveReplyFile?: (href: string) => Promise<void>
+  interactiveCharts?: boolean
+  streaming?: boolean
+}) {
+  const { t } = useI18n()
+  const linkStyle = 'text-[var(--chat-link)] underline decoration-[var(--chat-link)]/40 underline-offset-[3px] transition-colors hover:decoration-[var(--chat-link)]'
   const components = useMemo<Components>(() => ({
     h1: ({ children }) => (
       <h1 className="mt-6 mb-2.5 text-[19px] font-semibold leading-[1.35] tracking-[-0.02em] text-[var(--chat-heading)] first:mt-0">
@@ -197,16 +210,29 @@ export function MarkdownMessage({ content, onOpenLocation }: { content: string; 
     del: ({ children }) => (
       <del className="line-through text-muted-fg">{children}</del>
     ),
-    a: ({ href, children }) => (
-      <a
-        href={href}
-        target="_blank"
-        rel="noreferrer"
-        className="text-[var(--chat-link)] underline decoration-[var(--chat-link)]/40 underline-offset-[3px] transition-colors hover:decoration-[var(--chat-link)]"
-      >
-        {children}
-      </a>
-    ),
+    a: ({ href, children }) => {
+      if (!href) return <span>{children}</span>
+      const kind = replyLinkType(href)
+      if (kind === 'file' && onSaveReplyFile) {
+        return (
+          <button type="button" title={t('markdown.saveFile')} className={linkStyle + ' text-left'}
+            onClick={() => { void onSaveReplyFile(href) }}>
+            <Download aria-hidden="true" size={13} className="mr-1 inline align-[-2px]" />{children}
+          </button>
+        )
+      }
+      return (
+        <a href={href} target="_blank" rel="noreferrer" className={linkStyle}
+          onClick={kind === 'web' ? (event) => {
+            const desktop = getDesktopBridge()
+            if (!desktop) return
+            event.preventDefault()
+            void desktop.openExternal(href).catch(() => useAppStore.getState().reportError(t('markdown.openLinkFailed')))
+          } : undefined}>
+          {children}
+        </a>
+      )
+    },
     ul: ({ children }) => (
       <ul className="mt-2.5 list-disc space-y-2 pl-5 text-[14.5px] leading-[1.75] text-[var(--chat-prose)] marker:text-[var(--chat-bullet)] first:mt-0 [&_ul]:mt-1.5 [&_ul]:list-[circle] [&_ul]:space-y-1.5 [&_ol]:mt-1.5">
         {children}
@@ -249,6 +275,7 @@ export function MarkdownMessage({ content, onOpenLocation }: { content: string; 
       if (isValidElement<{ className?: string; children?: ReactNode }>(child)) {
         const match = /language-([\w-]+)/.exec(child.props.className ?? '')
         const code = nodeText(child.props.children).replace(/\n$/, '')
+        if (interactiveCharts && match?.[1] === chartFence) return <ChartBlock source={code} streaming={streaming} />
         return <CodeBlock language={match?.[1] ?? ''} code={code} />
       }
       return <CodeBlock language="" code={nodeText(children).replace(/\n$/, '')} />
@@ -256,11 +283,12 @@ export function MarkdownMessage({ content, onOpenLocation }: { content: string; 
     code: ({ children }) => (
       <InlineCodeChip code={nodeText(children)} onOpenLocation={onOpenLocation} />
     ),
-  }), [onOpenLocation])
+  }), [interactiveCharts, onOpenLocation, onSaveReplyFile, streaming, t])
 
   return (
     <div data-answer-copy="" className="min-w-0">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={(href, key) =>
+        key === 'href' && onSaveReplyFile && replyLinkType(href) === 'file' ? href : defaultUrlTransform(href)}>
         {content}
       </ReactMarkdown>
     </div>

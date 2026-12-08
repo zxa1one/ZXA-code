@@ -15,6 +15,7 @@ import {
 import type { MessageKey } from '../i18n/translations'
 import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
+import { thinkingLabel } from '../lib/thinkingOptions'
 import { useAppStore } from '../store/useAppStore'
 import type { PermissionModeId } from '../types'
 import { IconButton, SectionLabel } from './ui/Controls'
@@ -27,7 +28,7 @@ const permissionNameKeys: Record<PermissionModeId, MessageKey> = {
 }
 
 export function RightPanel() {
-  const { t } = useI18n()
+  const { language, t } = useI18n()
   const rightPanelOpen = useAppStore((state) => state.rightPanelOpen)
   const activeSessionTitle = useAppStore((state) =>
     state.activeSessionId
@@ -45,12 +46,8 @@ export function RightPanel() {
   )
   const engineStatus = useAppStore((state) => state.engineStatus)
   const engineVersion = useAppStore((state) => state.engineVersion)
-  const selectedThinkingOption = useAppStore((state) => {
-    const model = state.models.find((item) => item.id === state.selectedModelId)
-    return model?.thinkingOptions.find(
-      (option) => option.id === state.selectedThinkingLevel,
-    )?.label
-  })
+  const selectedThinkingLevel = useAppStore((state) => state.selectedThinkingLevel)
+  const selectedThinkingLabel = thinkingLabel(model?.thinkingOptions.find(({ id }) => id === selectedThinkingLevel), language)
   const toggleRightPanel = useAppStore((state) => state.toggleRightPanel)
   const contextFiles = [
     { name: 'src/App.tsx', meta: t('rightPanel.context.app'), type: 'code' as const },
@@ -156,7 +153,7 @@ export function RightPanel() {
                     <Brain size={12.5} strokeWidth={1.7} className="text-muted-fg" />
                     <span className="text-[13px] text-secondary">{t('rightPanel.thinkingLevel')}</span>
                     <span className="ml-auto text-[13px] text-primary">
-                      {selectedThinkingOption ?? t('modelPicker.default')}
+                      {selectedThinkingLabel || t('modelPicker.default')}
                     </span>
                   </div>
                   <div className="flex items-center gap-2 px-3 py-2.5">

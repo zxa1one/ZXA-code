@@ -7,7 +7,6 @@ import { useI18n } from '../../i18n/useI18n'
 import { getEngine } from '../../services/zEngine'
 import { useAppStore } from '../../store/useAppStore'
 import type { PermissionModeId } from '../../types'
-import { Switch } from '../ui/Controls'
 import { MotionButton } from '../ui/MotionButton'
 import {
   SettingsCard,
@@ -24,9 +23,9 @@ const modeIcons: Record<PermissionModeId, LucideIcon> = {
 }
 
 const modeKeys: Record<PermissionModeId, { name: MessageKey; description: MessageKey }> = {
+  plan: { name: 'permission.plan.name', description: 'permission.plan.description' },
   ask: { name: 'permission.ask.name', description: 'permission.ask.description' },
   auto: { name: 'permission.auto.name', description: 'permission.auto.description' },
-  plan: { name: 'permission.plan.name', description: 'permission.plan.description' },
   full: { name: 'permission.full.name', description: 'permission.full.description' },
 }
 
@@ -34,7 +33,6 @@ export function PermissionsSettingsPage() {
   const { language, t } = useI18n()
   const zh = language === 'zh-CN'
   const preferences = useAppStore((state) => state.preferences)
-  const updatePreferences = useAppStore((state) => state.updatePreferences)
   const setDefaultPermissionMode = useAppStore((state) => state.setDefaultPermissionMode)
   const permissionMode = preferences.defaultPermissionMode
   const [sandbox, setSandbox] = useState<SandboxDiagnostics | null>(null)
@@ -109,46 +107,6 @@ export function PermissionsSettingsPage() {
               layoutId="settings-permission-pill"
               className="w-full"
             />
-          </div>
-        </SettingsCard>
-
-        <SettingsCard
-          title={t('settings.permissions.confirmTitle')}
-          description={t('settings.permissions.confirmDescription')}
-        >
-          <div className="divide-y divide-line">
-            <SettingsRow
-              title={t('settings.confirmations.fileChanges')}
-              description={t('settings.confirmations.fileChangesDescription')}
-            >
-              <Switch
-                checked={preferences.confirmFileChanges}
-                onChange={(confirmFileChanges) => updatePreferences({ confirmFileChanges })}
-                label={t('settings.confirmations.fileChangesAria')}
-              />
-            </SettingsRow>
-            <SettingsRow
-              title={t('settings.confirmations.commands')}
-              description={t('settings.confirmations.commandsDescription')}
-            >
-              <Switch
-                checked={preferences.confirmCommands}
-                onChange={(confirmCommands) => updatePreferences({ confirmCommands })}
-                label={t('settings.confirmations.commandsAria')}
-              />
-            </SettingsRow>
-            <SettingsRow
-              title={t('settings.confirmations.destructive')}
-              description={t('settings.confirmations.destructiveDescription')}
-            >
-              <Switch
-                checked={preferences.confirmDestructiveActions}
-                onChange={(confirmDestructiveActions) =>
-                  updatePreferences({ confirmDestructiveActions })
-                }
-                label={t('settings.confirmations.destructiveAria')}
-              />
-            </SettingsRow>
           </div>
         </SettingsCard>
 

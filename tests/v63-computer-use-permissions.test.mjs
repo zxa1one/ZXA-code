@@ -146,6 +146,29 @@ test('real outside-workspace file read/write and host-user command execution wor
     /plan|outside|restrict/i,
   )
 
+  // A one-off approval does not authorize the next call. A directory grant is scoped to reads in that directory.
+  const requests = []
+  let reply = 'allow'
+  const ask = {
+    ...ctxBase,
+    mode: 'ask',
+    onApproval(request) {
+      requests.push(request)
+      assert.equal(ctxBase.approvals.reply(request.sessionID, request.id, reply), true)
+    },
+  }
+  await executeTool('read_file', { path: outsideFile }, ask)
+  reply = 'allow-directory'
+  await executeTool('read_file', { path: outsideFile }, ask)
+  assert.equal(requests.length, 2)
+  assert.equal(requests[1].grantDirectory, outsideDir)
+  await executeTool('read_file', { path: outsideFile }, ask)
+  assert.equal(requests.length, 2)
+  reply = 'reject'
+  await assert.rejects(executeTool('write_file', { path: outsideFile, content: 'not approved' }, ask), /rejected/)
+  assert.equal(requests.length, 3)
+  assert.equal(await readFile(outsideFile, 'utf8'), 'hello-outside\n')
+
   // full-access mode CAN read and write outside workspace
   const readRes = await executeTool('read_file', { path: outsideFile }, { ...ctxBase, mode: 'full-access' })
   assert.match(readRes.output, /hello-outside/)

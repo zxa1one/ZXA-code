@@ -56,6 +56,8 @@ export type PermissionAction =
   | 'file:delete'
   | 'shell:exec'
   | 'network:request'
+  | 'web:search'
+  | 'web:fetch'
   | 'git:write'
   | 'github:write'
   | 'mcp:call'
@@ -180,6 +182,7 @@ export interface BackupInfo {
 }
 
 export type EngineLanguage = 'zh-CN' | 'en' | 'en-US'
+export type ProviderProtocol = 'auto' | 'chat-completions' | 'responses'
 export type ReplyStyle = 'concise' | 'detailed'
 export type PermissionMode = 'plan' | 'ask' | 'auto-edit' | 'full-access'
 export type EditorId = 'vscode' | 'cursor' | 'zed' | 'xcode' | 'system'
@@ -224,7 +227,10 @@ export interface CommandCompletion {
 
 export type ToolActivity =
   | { category: 'explore'; kind: 'read' | 'list' | 'search'; targetPath: string; query?: string }
-  | { category: 'edit'; filePath: string; additions?: number; deletions?: number }
+  | { category: 'web'; kind: 'web_search' | 'web_fetch'; label: string; title?: string; resultCount?: number }
+  | { category: 'edit'; filePath: string; additions?: number; deletions?: number; files?: {
+    filePath: string; additions: number; deletions: number
+  }[] }
   | {
       category: 'command'
       command: string
@@ -268,6 +274,7 @@ export interface ChatMessage {
   skills?: SkillSelection[]
   parts?: ChatMessagePart[]
   modelName?: string
+  canResume?: boolean
   checkpoint?: 'available' | 'reverted'
   metrics?: TurnMetrics
 }
@@ -310,6 +317,8 @@ export interface PendingPermission {
   action: string
   resources: string[]
   plugin?: { server: string; tool: string; arguments: string }
+  canRemember?: boolean
+  grantDirectory?: string
   message?: string
   diff?: string
   createdAt: number
@@ -329,7 +338,7 @@ export interface TurnMetrics {
   usageComplete: boolean
   requests?: { rounds: number; http: number; limit: number; usageReports: number; modelMs: number; toolsMs: number }
   history?: { included: number; total: number }
-  context?: { providerId: string; modelId: string; inputTokens: number; outputTokens: number }
+  context?: { providerId: string; modelId: string; inputTokens: number; outputTokens: number; cacheReadTokens?: number }
 }
 
 export interface TokenSummary {
@@ -350,6 +359,9 @@ export type EngineEvent =
       | { type: 'reasoning-delta'; partId: string; delta: string }
       | { type: 'text-delta'; partId: string; delta: string }
       | { type: 'reasoning-end'; partId: string; reasoningDurationMs: number }
+      | { type: 'attempt-reset'; partIds: string[] }
+      | { type: 'retry-status'; retry?: { attempt: number; maxRetries: number; delayMs: number; reason: string } }
+      | { type: 'turn-resumed'; message: ChatMessage }
       | { type: 'tool-start' | 'tool-end'; category?: ToolCategory; part: ToolMessagePart }
       | { type: 'tool-output'; category: 'command'; partId: string; content: string; stream: 'stdout' | 'stderr' }
       | { type: 'approval-request'; request: PendingPermission }
@@ -371,6 +383,7 @@ export interface PromptInput extends PromptContent {
 }
 
 export interface ProviderProbe {
+  protocol?: ProviderProtocol
   providerId?: string
   baseUrl: string
   apiKey?: string
@@ -403,12 +416,13 @@ export interface EngineBridge {
     create: (input: { projectId: string; directory: string; title: string }) => Promise<SessionInfo>
     get: (id: string) => Promise<{ session: SessionInfo; messages: ChatMessage[]; permissions: PendingPermission[] }>
     prompt: (id: string, input: PromptInput) => Promise<void>
+    resume: (id: string, turnId: string, mode: PermissionMode, language: EngineLanguage) => Promise<void>
     abort: (id: string) => Promise<boolean>
     delete: (id: string) => Promise<void>
     update: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<SessionInfo>
     transcript: (id: string, language: EngineLanguage) => Promise<string>
     export: (id: string, language: EngineLanguage) => Promise<boolean>
-    replyApproval: (id: string, requestId: string, decision: 'allow' | 'allow-session' | 'allow-project' | 'reject') => Promise<boolean>
+    replyApproval: (id: string, requestId: string, decision: 'allow' | 'allow-session' | 'allow-project' | 'allow-directory' | 'reject') => Promise<boolean>
     revertTurn: (id: string, turnId: string, language?: EngineLanguage) => Promise<void>
     draft: (id: string, messageId: string) => Promise<PromptContent>
   }
@@ -416,6 +430,7 @@ export interface EngineBridge {
     searchFiles: (directory: string, query: string) => Promise<string[]>
     openFile: (sessionId: string, location: FileLocation, editor: EditorId) => Promise<void>
     readPreview: (sessionId: string, relativePath: string) => Promise<FilePreview>
+    saveReplyFile: (sessionId: string, href: string, language: EngineLanguage) => Promise<boolean>
     commandLog: (sessionId: string, turnId: string, partId: string) => Promise<{ text: string; truncated: boolean }>
     openCommandLog: (sessionId: string, turnId: string, partId: string) => Promise<void>
   }

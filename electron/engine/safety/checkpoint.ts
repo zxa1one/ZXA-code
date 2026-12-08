@@ -22,8 +22,33 @@ interface Manifest {
   reverted?: boolean
 }
 
+export interface CheckpointChange {
+  file: string
+  before: FileState | null
+  after: Buffer | null
+}
+
 function hash(bytes: Buffer | undefined) {
   return bytes ? createHash('sha256').update(bytes).digest('hex') : null
+}
+
+async function checkState(root: string, file: string, expected: FileState | null) {
+  const relative = path.relative(root, file)
+  if (!relative || await resolveTarget(root, relative, true) !== file) throw new Error(`Patch path changed: ${relative}`)
+  const current = await readState(file)
+  if (current?.mode !== expected?.mode || hash(current?.bytes) !== hash(expected?.bytes)) {
+    throw new Error(`File changed while preparing the patch: ${relative}`)
+  }
+}
+
+async function removeDirectories(root: string, directories: string[]) {
+  for (const directory of [...directories].sort((a, b) => b.length - a.length)) {
+    const target = await resolveTarget(root, directory, true)
+    if (target !== path.join(root, directory)) continue
+    await rmdir(target).catch((error: NodeJS.ErrnoException) => {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error
+    })
+  }
 }
 
 export class Checkpoints {
@@ -95,6 +120,92 @@ export class Checkpoints {
     return true
   }
 
+  async applyBatch(
+    sessionId: string,
+    turnId: string,
+    root: string,
+    changes: CheckpointChange[],
+    signal: AbortSignal,
+    onProtected?: () => void,
+  ) {
+    if (!changes.length) return
+    signal.throwIfAborted()
+    const folder = this.#folder(sessionId, turnId)
+    const manifestFile = path.join(folder, 'manifest.json')
+    const previous = await readJSON<Manifest>(manifestFile)
+    const manifest: Manifest = previous ? structuredClone(previous) : { root, entries: [], directories: [] }
+    if (manifest.root !== root || manifest.reverted) throw new Error('Checkpoint does not match the active workspace.')
+    const newDirectories = new Set<string>()
+    const names = new Set<string>()
+    for (const { file, before, after } of changes) {
+      signal.throwIfAborted()
+      await checkState(root, file, before)
+      const target = path.relative(root, file)
+      if (names.has(target)) throw new Error(`Repeated checkpoint path: ${target}`)
+      names.add(target)
+      const original = hash(before?.bytes)
+      const expected = hash(after ?? undefined)
+      let entry = manifest.entries.find((item) => item.target === target)
+      if (!entry) {
+        const backup = before ? `${manifest.entries.length}.backup` : null
+        if (backup && before) await atomicWrite(path.join(folder, backup), before.bytes)
+        entry = { target, backup, mode: before?.mode, original, expected }
+        manifest.entries.push(entry)
+      } else if (original !== entry.expected && original !== entry.original && original !== entry.previous) {
+        throw new Error(`File changed outside the active turn: ${target}`)
+      }
+      for (const directory of await missingParents(root, file)) newDirectories.add(directory)
+      entry.previous = original
+      entry.expected = expected
+    }
+    manifest.directories = [...new Set([...manifest.directories, ...newDirectories])]
+    await writeJSON(manifestFile, manifest)
+    const applied: { change: CheckpointChange; state?: FileState | null }[] = []
+    try {
+      for (const change of changes) {
+        const { file, before, after } = change
+        const check = async () => {
+          signal.throwIfAborted()
+          await checkState(root, file, before)
+        }
+        await check()
+        if (after) {
+          await createParents(root, file)
+          await atomicWrite(file, after, before?.mode ?? 0o644, check)
+        } else {
+          await unlink(file)
+        }
+        // Use the mode returned by the host after writing (Windows uses different mode bits).
+        const appliedChange: typeof applied[number] = { change }
+        applied.push(appliedChange)
+        const state = appliedChange.state = await readState(file)
+        if (hash(state?.bytes) !== hash(after ?? undefined)) {
+          throw new Error(`File changed immediately after the patch: ${path.relative(root, file)}`)
+        }
+      }
+    } catch (error) {
+      try {
+        for (const { change: { file, before, after }, state } of applied.reverse()) {
+          if (state === undefined || hash(state?.bytes) !== hash(after ?? undefined)) {
+            throw new Error(`Cannot overwrite a concurrent change to ${file}`)
+          }
+          const check = () => checkState(root, file, state)
+          await check()
+          if (before) await atomicWrite(file, before.bytes, before.mode, check)
+          else await unlink(file)
+        }
+        await removeDirectories(root, [...newDirectories])
+        if (previous) await writeJSON(manifestFile, previous)
+        else await unlink(manifestFile)
+      } catch (rollbackError) {
+        onProtected?.()
+        throw new Error('The patch was interrupted and its automatic rollback could not finish. A checkpoint was kept.', { cause: rollbackError })
+      }
+      throw error
+    }
+    onProtected?.()
+  }
+
   async refreshAfterHook(sessionId: string, turnId: string, root: string, file: string) {
     const target = path.relative(root, file)
     const validated = await resolveTarget(root, target, true)
@@ -150,13 +261,7 @@ export class Checkpoints {
         await unlink(file).catch((error: unknown) => { if (!missing(error)) throw error })
       }
     }
-    for (const directory of [...manifest.directories].sort((a, b) => b.length - a.length)) {
-      const target = await resolveTarget(root, directory, true)
-      if (target !== path.join(root, directory)) continue
-      await rmdir(target).catch((error: NodeJS.ErrnoException) => {
-        if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code ?? '')) throw error
-      })
-    }
+    await removeDirectories(root, manifest.directories)
     manifest.reverted = true
     await writeJSON(manifestFile, manifest)
   }

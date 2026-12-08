@@ -39,6 +39,12 @@ export function extractGeneratedFiles(messages: readonly ChatMessage[] | undefin
   for (const message of messages) {
     for (const part of message.parts ?? []) {
       if (part.type !== 'tool' || part.status !== 'completed') continue
+      if (part.category === 'edit' && part.files) {
+        for (const { filePath, additions, deletions } of part.files) {
+          byPath.set(filePath, { path: filePath, additions, deletions, updatedAt: message.createdAt })
+        }
+        continue
+      }
       if (part.name !== 'write_file' && part.name !== 'edit_file') continue
       let target = part.category === 'edit' ? part.filePath : ''
       if (!target) {

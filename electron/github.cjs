@@ -537,7 +537,20 @@ function createGitHub({
     }
   }
 
-  return { getStatus, connectPat, disconnectPat, getRepository, listPullRequests, openRepository, openExternal, apiRequest }
+  async function isAvailable(directory, signal) {
+    try {
+      signal?.throwIfAborted()
+      await getRepository(directory)
+      if (await keychain.read()) return true
+      // A short authentication check avoids advertising an unconfigured tool.
+      await gh(['auth', 'status', '--hostname', GH_HOST, '--active'], { timeout: 1500, signal })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  return { getStatus, connectPat, disconnectPat, getRepository, listPullRequests, openRepository, openExternal, apiRequest, isAvailable }
 }
 
 module.exports = { createGitHub, createKeychain, createCredentialStore, createWindowsCredentialStore, parseGitHubRemote }

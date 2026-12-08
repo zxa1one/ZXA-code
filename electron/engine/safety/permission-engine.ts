@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import type { PermissionAction, PermissionGrant, PermissionMode, PermissionPolicy } from '../contracts.js'
-import { dangerousCommand, highRiskOperation, resolvePermissionPolicy } from '../core/permissions.js'
+import { blockedOperation, highRiskOperation, routineDevelopmentCommand, resolvePermissionPolicy } from '../core/permissions.js'
 import { readJSON, serialQueue, writeJSON } from '../storage/files.js'
 import { inside } from '../tools/workspace.js'
 
@@ -39,6 +39,7 @@ export interface PermissionEvaluationRequest {
   readOnlyHint?: boolean
   outsideWorkspace?: boolean
   targetPath?: string
+  cwd?: string
   ceiling?: PermissionCeiling
 }
 
@@ -73,9 +74,11 @@ function normalizePathKey(location: string): string {
 
 function matchesGrant(grant: PermissionGrant, action: PermissionAction, resource: string, targetPath?: string): boolean {
   if (grant.action !== action) return false
-  if (grant.scope === 'directory' && grant.directory && targetPath) {
-    return inside(normalizePathKey(grant.directory), normalizePathKey(targetPath))
+  if (grant.scope === 'directory') {
+    return Boolean(grant.directory && targetPath && inside(normalizePathKey(grant.directory), normalizePathKey(targetPath)))
   }
+  // Command grants include their working directory and must match byte for byte.
+  if (action === 'shell:exec' && grant.resourcePattern.startsWith('[')) return resource === grant.resourcePattern
   if (grant.resourcePattern === '*') return true
   const normalized = normalizeResource(resource)
   const pattern = normalizeResource(grant.resourcePattern)
@@ -151,22 +154,23 @@ export class PermissionEngine {
       return { decision, reason, policy, highRisk: opts?.highRisk, matchedGrantId: opts?.matchedGrantId }
     }
 
-    // 1. Sensitive credentials are never readable by models, plugins, or subagents.
-    if (request.action === 'credential:read') {
-      return finish('deny', 'Direct credential access is blocked by Security Engine.')
+    const guardOptions = {
+      mode: request.mode,
+      cwd: request.cwd,
+      projectRoot: request.projectRoot,
+      protectedPath: path.dirname(this.filePath),
     }
-
-    // 2. Destructive shell commands are always denied regardless of mode or prior grants.
-    if (request.action === 'shell:exec' && request.command && dangerousCommand(request.command)) {
-      return finish('deny', 'Blocked by destructive system command policy.')
-    }
+    const riskResource = request.action.startsWith('file:') ? request.targetPath ?? request.resource : request.resource
+    const blocked = blockedOperation(request.action, riskResource, request.command, guardOptions)
+    if (blocked) return finish('deny', blocked)
 
     // 3. Enforce delegation ceiling so plugins and subagents cannot escalate privileges.
+    const publicWeb = request.action === 'web:search' || request.action === 'web:fetch'
     if (request.ceiling) {
       if (!request.ceiling.allowedActions.has(request.action)) {
         return finish('deny', `Delegation ceiling denies ${request.action}.`)
       }
-      if (request.action === 'network:request' && !request.ceiling.allowNetwork) {
+      if ((request.action === 'network:request' || publicWeb) && !request.ceiling.allowNetwork) {
         return finish('deny', 'Delegation ceiling denies network access.')
       }
       if (request.action === 'shell:exec' && !request.ceiling.allowShell) {
@@ -175,6 +179,13 @@ export class PermissionEngine {
       if ((request.action === 'file:create' || request.action === 'file:write' || request.action === 'file:delete') && !request.ceiling.allowWrite) {
         return finish('deny', 'Delegation ceiling denies workspace writes.')
       }
+    }
+
+    if (publicWeb) {
+      return (source === 'builtin' || source === 'subagent' && request.ceiling?.allowNetwork === true) &&
+        ['plan', 'ask', 'auto-edit', 'full-access'].includes(request.mode)
+        ? finish('allow', 'Read-only public web access allowed.')
+        : finish('deny', 'Public web actions are reserved for first-party tools with network access.')
     }
 
     // 4. Plan mode: read-only analysis; no state mutations, no shell, no computer control writes.
@@ -188,20 +199,25 @@ export class PermissionEngine {
       if (request.action === 'mcp:call' && request.readOnlyHint) {
         return finish('ask', 'Read-only MCP tool still requires approval in plan mode.')
       }
-      if (COMPUTER_READ_ACTIONS.has(request.action)) {
+      if (COMPUTER_READ_ACTIONS.has(request.action) &&
+          (request.action !== 'computer:window' || request.readOnlyHint === true)) {
         return finish('ask', 'Read-only computer inspection requires approval in plan mode.')
       }
       return finish('deny', `Permission mode plan blocks ${request.action}.`)
     }
 
     // 5. High-risk / irreversible operations ALWAYS require explicit user confirmation (never bypassed by grants or full-access).
-    const highRiskReason = highRiskOperation(request.action, request.resource, request.command)
+    const highRiskReason = highRiskOperation(request.action, riskResource, request.command, guardOptions)
     if (highRiskReason) {
       return finish('ask', highRiskReason, { highRisk: true })
     }
 
-    // 6. Workspace-local read-only inspection is allowed in non-plan modes.
-    if (request.action === 'file:read' && !request.outsideWorkspace) {
+    // Remote mutations always require explicit approval, before saved grants.
+    if (request.action === 'github:write' || request.action === 'git:write' || request.action === 'network:request') {
+      return finish('ask', `${request.action} requires explicit user approval.`, { highRisk: true })
+    }
+
+    if (request.action === 'file:read' && !request.outsideWorkspace && source !== 'mcp' && source !== 'plugin') {
       return finish('allow', 'Workspace file read allowed.')
     }
 
@@ -228,11 +244,6 @@ export class PermissionEngine {
           matchesGrant(grant, request.action, request.resource, targetForDir),
       )
       if (hit) return finish('allow', 'Allowed by project grant.', { matchedGrantId: hit.id })
-    }
-
-    // 8. High-risk external writes always require approval (even in full-access).
-    if (request.action === 'github:write' || request.action === 'git:write' || request.action === 'network:request') {
-      return finish('ask', `${request.action} requires explicit user approval.`)
     }
 
     // 9. Third-party MCP & plugin execution ALWAYS require approval unless an explicit grant matched above.
@@ -262,11 +273,15 @@ export class PermissionEngine {
         : finish('ask', `${request.action} requires user approval in ${request.mode} mode.`)
     }
 
-    // 13. Shell execution follows the resolved approval & sandbox policy.
+    // 13. Auto-approved development commands remain confined to the project sandbox.
     if (request.action === 'shell:exec') {
-      return policy.approval === 'auto-user'
-        ? finish('allow', 'Shell execution allowed in full-access mode (host user permissions).')
-        : finish('ask', `Shell execution requires approval in ${request.mode} mode.`)
+      if (policy.approval === 'auto-user') {
+        return finish('allow', 'Shell execution allowed in full-access mode (host user permissions).')
+      }
+      if (policy.approval === 'auto-workspace' && !request.outsideWorkspace && routineDevelopmentCommand(request.command ?? '', guardOptions)) {
+        return finish('allow', 'Routine sandboxed development command allowed in auto-edit mode.')
+      }
+      return finish('ask', `Shell execution${request.outsideWorkspace ? ' outside workspace' : ''} requires approval in ${request.mode} mode.`)
     }
 
     // 14. File mutations:
@@ -281,6 +296,13 @@ export class PermissionEngine {
         return finish('allow', `${request.action} allowed inside workspace in auto-edit mode.`)
       }
       return finish('ask', `${request.action}${request.outsideWorkspace ? ' outside workspace' : ''} requires approval in ${request.mode} mode.`)
+    }
+
+    // Deletions that survived the high-risk check only target the project or a temp directory.
+    if (request.action === 'file:delete') {
+      return policy.approval === 'auto-user'
+        ? finish('allow', 'File deletion inside the project or a temp directory is allowed in full-access mode.')
+        : finish('ask', `Deleting ${request.resource} requires approval in ${request.mode} mode.`)
     }
 
     return finish('deny', `Unhandled permission action: ${request.action}`)

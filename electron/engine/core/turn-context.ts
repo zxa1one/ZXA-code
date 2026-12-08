@@ -3,6 +3,7 @@ import type { ChatMessage, ToolMessagePart } from '../contracts.js'
 import type { StoredTurn } from '../storage/sessions.js'
 import { defaultContextTokens, estimateTextTokens, headTail } from './context.js'
 import type { ProviderMessage, UserContent } from './provider.js'
+import { isWebTool } from './permissions.js'
 
 export interface TurnHandoff {
   request: string
@@ -28,8 +29,12 @@ export function toolProgress(part: ToolMessagePart) {
   const state = part.status === 'streaming' || part.status === 'running'
     ? 'interrupted, verify current state before retrying'
     : part.status === 'error' ? 'failed' : 'completed'
-  if (part.category === 'edit') return headTail(part.name + ' ' + part.filePath + ' (' + state + ')', 320)
+  if (part.category === 'edit') {
+    const files = part.files?.map(({ filePath }) => filePath).join(', ') || part.filePath
+    return headTail(part.name + ' ' + files + ' (' + state + ')', 320)
+  }
   if (part.category === 'explore') return headTail(part.name + ' ' + part.targetPath + ' (' + state + ')', 320)
+  if (part.category === 'web') return headTail(part.name + ' ' + part.label + ' (' + state + ')', 320)
   if (part.category === 'command' && part.exitCode != null) return 'run_command (exit ' + part.exitCode + ', ' + state + ')'
   return headTail(part.name + ' (' + state + ')', 320)
 }
@@ -143,28 +148,128 @@ export function selectHistory(handoffs: TurnHandoff[], budget: number, query = '
   }
 }
 
-export function selectToolGroups(groups: ProviderMessage[][], budget: number): ProviderMessage[] {
-  const selected: ProviderMessage[][] = []
-  for (let index = groups.length - 1; index >= 0 && budget >= 64; index--) {
-    const group = groups[index]
-    const [request, ...responses] = group
-    if (request?.role !== 'assistant') continue
-    const fixedCost = estimateTextTokens(JSON.stringify({ ...request, reasoning_content: undefined, content: null })) + 16 + responses.length * 16
-    if (fixedCost >= budget) break
-    const space = budget - fixedCost
-    const reasoning = request.reasoning_content
-      ? clipped(request.reasoning_content, Math.min(1024, Math.floor(space * 0.22))) : undefined
-    const content = request.content ? clipped(request.content, Math.floor(space * 0.12)) || null : null
-    const perResult = Math.max(8, Math.floor((space - estimateTextTokens(reasoning ?? '') - estimateTextTokens(content ?? '')) /
-      Math.max(1, responses.length)))
-    const compacted = [
-      { ...request, content, ...(request.reasoning_content !== undefined ? { reasoning_content: reasoning ?? '' } : {}) },
-      ...responses.map((message) => message.role === 'tool' ? { ...message, content: clipped(message.content, Math.min(request.tool_calls?.some((tool) => tool.id === message.tool_call_id && tool.function.name === 'read_skill') ? 9600 : 2400, perResult)) } : message),
-    ]
-    const size = estimateTextTokens(JSON.stringify(compacted))
-    if (size > budget) break
-    selected.unshift(compacted)
-    budget -= size
+/**
+ * Cache-stable compaction of the in-turn tool transcript.
+ *
+ * The transcript is append-only until it crosses the high watermark, so the serialized
+ * request prefix is byte-identical between steps and upstream prompt caches keep hitting.
+ * Crossing the watermark drops the oldest groups in ONE batch (freeing at least
+ * `1 - TOOL_CONTEXT_TARGET` of the budget) instead of sliding one group per step.
+ */
+export const TOOL_CONTEXT_HIGH_WATER = 0.9
+export const TOOL_CONTEXT_TARGET = 0.5
+// Fixed caps keep compaction deterministic: the same groups always render identical bytes,
+// no matter how much budget happens to be left on the current step.
+const ASSISTANT_CONTENT_CAP = 640
+const REASONING_CAP = 1024
+const TOOL_RESULT_CAP = 2400
+const TOOL_RESULT_CAP_LARGE = 9600
+const TOOL_CALL_ARGUMENT_CAP = 2000
+
+function messageTokens(message: ProviderMessage) {
+  return 8 + estimateTextTokens(JSON.stringify(message))
+}
+
+export function toolGroupsTokens(groups: ProviderMessage[][]) {
+  return groups.flat().reduce((sum, message) => sum + messageTokens(message), 0)
+}
+
+function compactGroup(group: ProviderMessage[], factor = 1): ProviderMessage[] {
+  const [request, ...responses] = group
+  if (request?.role !== 'assistant') return group
+  const cap = (limit: number) => Math.max(64, Math.floor(limit * factor))
+  // Responses reasoning is authenticated opaque data. Keep whole items or omit them.
+  const opaque = request.response_reasoning?.filter((item) => estimateTextTokens(item.encrypted_content) <= cap(8000))
+  const compacted: ProviderMessage = {
+    ...request,
+    content: request.content ? clipped(request.content, cap(ASSISTANT_CONTENT_CAP)) || null : null,
+    ...(request.response_reasoning ? { response_reasoning: opaque?.length ? opaque : undefined } : {}),
+    ...(request.reasoning_content !== undefined ? { reasoning_content: clipped(request.reasoning_content, cap(REASONING_CAP)) } : {}),
+    ...(request.tool_calls
+      ? {
+          tool_calls: request.tool_calls.map((call) => ({
+            ...call,
+            function: { ...call.function, arguments: clipped(call.function.arguments, cap(TOOL_CALL_ARGUMENT_CAP)) || '{}' },
+          })),
+        }
+      : {}),
   }
-  return selected.flat()
+  return [
+    compacted,
+    ...responses.map((message) => {
+      if (message.role !== 'tool') return message
+      const name = request.tool_calls?.find((tool) => tool.id === message.tool_call_id)?.function.name ?? ''
+      return { ...message, content: clipped(message.content, cap(name === 'read_skill' || isWebTool(name) ? TOOL_RESULT_CAP_LARGE : TOOL_RESULT_CAP)) }
+    }),
+  ]
+}
+
+// A single oversized group can still exceed the budget after the fixed caps; halve the caps
+// deterministically until it fits, then drop the oldest groups as a last resort.
+function fitToBudget(groups: ProviderMessage[][], budget: number): ProviderMessage[][] {
+  let current = groups
+  let factor = 1
+  while (toolGroupsTokens(current) > budget && factor > 0.0625) {
+    factor /= 2
+    current = groups.map((group) => compactGroup(group, factor))
+  }
+  while (current.length > 1 && toolGroupsTokens(current) > budget) current = current.slice(1)
+  return current
+}
+
+export interface ToolContextPlan {
+  messages: ProviderMessage[]
+  /** Retained groups, so the caller can keep the prefix stable between steps. */
+  groups: ProviderMessage[][]
+  /** Groups kept in the request transcript. */
+  retained: number
+  /** Groups collapsed into the progress summary. */
+  dropped: number
+  /** True only on the step that performed the batch compaction. */
+  compacted: boolean
+  tokens: number
+}
+
+export function planToolContext(groups: ProviderMessage[][], budget: number): ToolContextPlan {
+  if (budget < 64 || !groups.length) {
+    return { messages: [], groups: [], retained: 0, dropped: groups.length, compacted: groups.length > 0, tokens: 0 }
+  }
+  const total = toolGroupsTokens(groups)
+  const highWater = Math.max(1, Math.floor(budget * TOOL_CONTEXT_HIGH_WATER))
+  if (total <= highWater) {
+    return { messages: groups.flat(), groups, retained: groups.length, dropped: 0, compacted: false, tokens: total }
+  }
+  const target = Math.max(1, Math.floor(budget * TOOL_CONTEXT_TARGET))
+  // One batch: drop the oldest groups until the retained transcript fits the target.
+  let cut = 0
+  let retainedTokens = total
+  while (cut < groups.length - 1 && retainedTokens > target) {
+    retainedTokens -= toolGroupsTokens([groups[cut]])
+    cut++
+  }
+  const retained = fitToBudget(groups.slice(cut).map((group) => compactGroup(group)), budget)
+  return {
+    messages: retained.flat(),
+    groups: retained,
+    retained: retained.length,
+    dropped: groups.length - retained.length,
+    compacted: true,
+    tokens: toolGroupsTokens(retained),
+  }
+}
+
+export function selectToolGroups(groups: ProviderMessage[][], budget: number): ProviderMessage[] {
+  return planToolContext(groups, budget).messages
+}
+
+/**
+ * Previous-turn handoffs share a fixed slice of the request budget. Using one coefficient for
+ * every step keeps `previous.messages` byte-identical across the whole turn, which is a
+ * prerequisite for prefix caching.
+ */
+export const HISTORY_SHARE = 0.55
+export const HISTORY_CAP = 12_000
+
+export function previousMessages(handoffs: TurnHandoff[], available: number, query = '') {
+  return selectHistory(handoffs, Math.min(HISTORY_CAP, Math.max(0, Math.floor(available * HISTORY_SHARE))), query)
 }

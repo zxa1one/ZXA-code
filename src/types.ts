@@ -1,4 +1,5 @@
 import type { ChatMessage, EditorId, ReplyStyle } from '../electron/engine/contracts'
+import type { ThemePaletteId } from './data/themePalettes'
 export type { ChatMessage, ChatMessagePart, EditorId, PendingPermission, ReplyStyle } from '../electron/engine/contracts'
 
 export type PermissionModeId = 'ask' | 'auto' | 'plan' | 'full'
@@ -83,6 +84,7 @@ export interface GeneralPreferences {
   confirmCommands: boolean
   confirmDestructiveActions: boolean
   themeMode: ThemeMode
+  themePalette: ThemePaletteId
   accentColor: string
   userBubbleColor: UserBubbleColor
   userBubbleCustomColor: string

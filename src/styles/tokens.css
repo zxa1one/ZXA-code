@@ -211,3 +211,147 @@
   --shadow-knob: 0 1px 2px rgba(17, 17, 19, 0.16), 0 0 0 0.5px rgba(17, 17, 19, 0.08);
   --shadow-card: 0 1px 2px rgba(17, 17, 19, 0.04), 0 10px 30px rgba(17, 17, 19, 0.035);
 }
+
+:root[data-theme-palette='vscode'] {
+  --bg-canvas-rgb: 30, 30, 30;
+  --bg-sidebar-rgb: 37, 37, 38;
+  --bg-surface: #252526;
+  --bg-elevated: #29292b;
+  --bg-hover: #333337;
+  --bg-hover-soft: #2b2b2d;
+  --bg-muted: #222223;
+  --border-color: #36363a;
+  --border-color-strong: #3e3e42;
+  --border-color-muted: #4b4b50;
+  --chat-link: #85bcf0;
+  --syntax-keyword: #c586c0;
+  --syntax-string: #ce9178;
+  --syntax-number: #b5cea8;
+  --syntax-comment: #8bb17e;
+  --syntax-function: #dcdcaa;
+}
+
+:root[data-theme-palette='vscode'][data-theme='light'] {
+  --bg-canvas-rgb: 255, 255, 255;
+  --bg-sidebar-rgb: 243, 243, 243;
+  --bg-surface: #ffffff;
+  --bg-elevated: #fafafa;
+  --bg-hover: #e8ecf1;
+  --bg-hover-soft: #f3f6fa;
+  --bg-muted: #f6f6f6;
+  --border-color: #dedede;
+  --border-color-strong: #d8d8d8;
+  --border-color-muted: #c8cdd3;
+  --chat-link: #005a9e;
+  --syntax-keyword: #8e267d;
+  --syntax-string: #a43124;
+  --syntax-number: #16734d;
+  --syntax-comment: #53744c;
+  --syntax-function: #725727;
+}
+
+:root[data-theme-palette='github'] {
+  --bg-canvas-rgb: 13, 17, 23;
+  --bg-sidebar-rgb: 22, 27, 34;
+  --bg-surface: #161b22;
+  --bg-elevated: #1c2128;
+  --bg-hover: #252c34;
+  --bg-hover-soft: #1d242d;
+  --bg-muted: #11161d;
+  --border-color: #30363d;
+  --border-color-strong: #353e49;
+  --border-color-muted: #414d58;
+  --text-primary: #f0f6fc;
+  --chat-prose: #d2dae4;
+  --chat-link: #58a6ff;
+  --syntax-keyword: #ff7b72;
+  --syntax-string: #a5d6ff;
+  --syntax-function: #d2a8ff;
+}
+
+:root[data-theme-palette='github'][data-theme='light'] {
+  --bg-canvas-rgb: 255, 255, 255;
+  --bg-sidebar-rgb: 246, 248, 250;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f8fafc;
+  --bg-hover: #eaf0f6;
+  --bg-hover-soft: #eff4f9;
+  --bg-muted: #f6f8fa;
+  --border-color: #d8dee4;
+  --border-color-strong: #d0d7de;
+  --border-color-muted: #c5cdd5;
+  --text-primary: #1f2328;
+  --chat-prose: #24292f;
+  --chat-link: #0969da;
+  --syntax-keyword: #a40e26;
+  --syntax-string: #0a547d;
+  --syntax-function: #6639ba;
+}
+
+:root[data-theme-palette='nord'] {
+  --bg-canvas-rgb: 46, 52, 64;
+  --bg-sidebar-rgb: 59, 66, 82;
+  --bg-surface: #383f50;
+  --bg-elevated: #404a5c;
+  --bg-hover: #495469;
+  --bg-hover-soft: #424b5d;
+  --bg-muted: #353c4a;
+  --border-color: #475263;
+  --border-color-strong: #505e74;
+  --border-color-muted: #5b687e;
+  --chat-prose: #e5e9f0;
+  --chat-link: #9ed9e3;
+  --syntax-keyword: #a2c6e0;
+  --syntax-string: #bcd5a7;
+}
+
+:root[data-theme-palette='nord'][data-theme='light'] {
+  --bg-canvas-rgb: 236, 239, 244;
+  --bg-sidebar-rgb: 229, 233, 240;
+  --bg-surface: #f5f7fc;
+  --bg-elevated: #f9fafe;
+  --bg-hover: #dce3ed;
+  --bg-hover-soft: #e7ebf3;
+  --bg-muted: #e7edf5;
+  --border-color: #ccd6e3;
+  --border-color-strong: #c5cfdd;
+  --border-color-muted: #bac6d5;
+  --chat-prose: #2e3440;
+  --chat-link: #315977;
+  --syntax-keyword: #465c8a;
+  --syntax-string: #426637;
+}
+
+:root[data-theme-palette='paper'] {
+  --bg-canvas-rgb: 32, 28, 25;
+  --bg-sidebar-rgb: 42, 36, 32;
+  --bg-surface: #2a2420;
+  --bg-elevated: #302925;
+  --bg-hover: #3d322c;
+  --bg-hover-soft: #322a25;
+  --bg-muted: #28211d;
+  --border-color: #453932;
+  --border-color-strong: #56483e;
+  --border-color-muted: #635146;
+  --chat-prose: #e4d9ca;
+  --chat-link: #ecc194;
+  --syntax-keyword: #e0b7da;
+  --syntax-string: #bad1a6;
+}
+
+:root[data-theme-palette='paper'][data-theme='light'] {
+  --bg-canvas-rgb: 251, 247, 238;
+  --bg-sidebar-rgb: 242, 235, 222;
+  --bg-surface: #fffaf2;
+  --bg-elevated: #fffdf8;
+  --bg-hover: #ede4d5;
+  --bg-hover-soft: #f0e9dc;
+  --bg-muted: #f4eee3;
+  --border-color: #dfd4c3;
+  --border-color-strong: #dacbb8;
+  --border-color-muted: #cabbab;
+  --chat-prose: #372c25;
+  --chat-link: #70431c;
+  --syntax-keyword: #805181;
+  --syntax-string: #475d39;
+}

@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
+import { createWriteStream } from 'node:fs'
 import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import type { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 
 export function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | null)?.code === 'ENOENT'
@@ -54,6 +57,18 @@ export async function atomicWrite(
 
 export function writeJSON(file: string, contents: unknown): Promise<void> {
   return atomicWrite(file, `${JSON.stringify(contents, null, 2)}\n`)
+}
+
+export async function saveStream(file: string, input: Readable) {
+  const temporary = `${file}.zcode-${randomUUID()}.tmp`
+  try {
+    await pipeline(input, createWriteStream(temporary, { mode: 0o600, flags: 'wx', flush: true }))
+    await renameWithRetry(temporary, file)
+  } finally {
+    await unlink(temporary).catch((error: unknown) => {
+      if (!missing(error)) throw error
+    })
+  }
 }
 
 export function serialQueue() {

@@ -26,6 +26,7 @@ const { createCompletionNotifier } = require('./completion-notifications.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
 const { createGitHub, createKeychain, createCredentialStore } = require('./github.cjs')
 const { checkLatestRelease } = require('./update-check.cjs')
+const { openWebLink } = require('./web-link.cjs')
 
 const APP_NAME = 'ZXA code'
 const APP_ID = 'com.zxacode.app'
@@ -189,14 +190,14 @@ function createWindow() {
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+    if (/^https?:\/\//i.test(url)) void openWebLink(shell, url).catch(() => {})
     return { action: 'deny' }
   })
 
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (!isAppUrl(url)) {
       event.preventDefault()
-      if (/^https?:\/\//i.test(url)) void shell.openExternal(url)
+      if (/^https?:\/\//i.test(url)) void openWebLink(shell, url).catch(() => {})
     }
   })
 
@@ -559,7 +560,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('zcode:app:open-external', async (event, url) => {
     assertTrustedSender(event)
-    return github.openExternal(url)
+    return openWebLink(shell, url)
   })
 
   ipcMain.handle('zcode:preferences:set-menu-bar', async (event, enabled) => {
@@ -683,7 +684,10 @@ if (!gotSingleInstanceLock) {
         return false
       },
     }
-    engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, { github, credentialVault, nativePermissions })
+    engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, {
+      github, credentialVault, nativePermissions,
+      web: { resolveSystemProxy: (url) => session.defaultSession.resolveProxy(url) },
+    })
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
     try {
       globalShortcut.register('CommandOrControl+Shift+Escape', () => {

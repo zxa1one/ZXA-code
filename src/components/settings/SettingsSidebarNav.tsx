@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowLeft, Search } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react'
 import { localizeSettingsNavGroups } from '../../data/settingsNavigation'
 import { useI18n } from '../../i18n/useI18n'
 import { cn } from '../../lib/cn'
@@ -10,6 +10,7 @@ import { MotionButton } from '../ui/MotionButton'
 
 export function SettingsSidebarNav() {
   const [query, setQuery] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>()
   const searchRef = useRef<HTMLInputElement>(null)
   const settingsPage = useAppStore((state) => state.settingsPage)
   const setSettingsPage = useAppStore((state) => state.setSettingsPage)
@@ -62,16 +63,17 @@ export function SettingsSidebarNav() {
       transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
       className="flex h-full w-full flex-col"
     >
-      <div className="flex items-center justify-between px-3 pb-2 pt-3">
+      <div className="flex items-center gap-2 px-3 pb-2 pt-3">
         <MotionButton
           type="button"
           onClick={closeSettings}
-          className="flex h-7 items-center gap-1.5 rounded-[6px] px-1.5 text-[13.5px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+          aria-label={t('common.back')}
+          title={t('common.back')}
+          className="grid size-7 place-items-center rounded-md text-secondary hover:bg-hover hover:text-primary"
         >
-          <ArrowLeft size={12.5} strokeWidth={1.8} />
-          {t('common.back')}
+          <ArrowLeft size={15} strokeWidth={1.8} />
         </MotionButton>
-        <span className="font-mono text-[12.5px] uppercase tracking-[0.12em] text-muted-fg">
+        <span className="text-[15px] font-semibold text-primary">
           {t('common.settings')}
         </span>
       </div>
@@ -94,19 +96,30 @@ export function SettingsSidebarNav() {
               className="font-mono text-[12.5px] text-muted-fg hover:text-secondary"
               aria-label={t('settings.clearSearch')}
             >
-              esc
+              <X size={13} />
             </MotionButton>
           )}
         </div>
       </div>
 
-      <nav className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-        {filteredGroups.map((group) => (
-          <div key={group.label} className="mb-3">
-            <div className="px-2 pb-1.5 pt-2 text-[12.5px] font-semibold uppercase tracking-[0.13em] text-muted-fg">
-              {group.label}
-            </div>
-            <div className="space-y-px">
+      <nav aria-label={t('common.settings')} className="mt-2 min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-4">
+        {filteredGroups.map((group) => {
+          const containsActive = group.items.some(({ id }) => id === settingsPage)
+          const filtering = Boolean(query.trim())
+          const expanded = !group.collapsible || filtering || (advancedOpen ?? containsActive)
+          return (
+          <div key={group.label}>
+            {group.collapsible && !filtering ? (
+              <button type="button" aria-expanded={expanded} aria-controls="settings-advanced-pages"
+                onClick={() => setAdvancedOpen(!expanded)}
+                className="flex h-8 w-full items-center gap-1.5 rounded-md px-2.5 text-left text-[12px] font-semibold text-secondary hover:bg-hover">
+                <ChevronRight aria-hidden="true" size={14} className={cn('transition-transform', expanded && 'rotate-90')} />
+                {group.label}
+              </button>
+            ) : (
+              <div className="px-2.5 pb-0.5 pt-1 text-[11.5px] font-semibold text-muted-fg">{group.label}</div>
+            )}
+            <div id={group.collapsible ? 'settings-advanced-pages' : undefined} hidden={!expanded} className="space-y-px">
               {group.items.map((item) => {
                 const Icon = item.icon
                 const active = item.id === settingsPage
@@ -114,11 +127,15 @@ export function SettingsSidebarNav() {
                   <MotionButton
                     key={item.id}
                     type="button"
-                    onClick={() => setSettingsPage(item.id)}
+                    onClick={() => {
+                      if (group.collapsible) setAdvancedOpen(true)
+                      setSettingsPage(item.id)
+                    }}
                     title={item.description}
+                    aria-current={active ? 'page' : undefined}
                     {...rowMotion}
                     className={cn(
-                      'relative flex h-9 w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-left text-[14px] transition-colors',
+                      'relative flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] transition-colors',
                       active
                         ? 'text-primary'
                         : 'text-secondary hover:bg-soft hover:text-primary',
@@ -145,7 +162,8 @@ export function SettingsSidebarNav() {
               })}
             </div>
           </div>
-        ))}
+          )
+        })}
 
         {noResults && (
           <div className="px-2 py-8 text-center text-[12.5px] leading-5 text-muted-fg">
