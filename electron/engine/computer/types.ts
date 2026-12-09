@@ -99,12 +99,12 @@ export interface ComputerPlatformAdapter {
     redactionRegions?: ComputerRedactionRegion[]
     signal: AbortSignal
   }): Promise<ComputerScreenshotResult>
-  click(options: { x: number; y: number; button?: 'left' | 'right' | 'middle'; double?: boolean; signal: AbortSignal }): Promise<string>
+  click(options: { x: number; y: number; button?: 'left' | 'right' | 'middle'; double?: boolean; targetPid?: number; signal: AbortSignal }): Promise<string>
   move(options: { x: number; y: number; signal: AbortSignal }): Promise<string>
   scroll(options: { x?: number; y?: number; deltaX?: number; deltaY: number; signal: AbortSignal }): Promise<string>
   drag(options: { fromX: number; fromY: number; toX: number; toY: number; signal: AbortSignal }): Promise<string>
-  typeText(options: { text: string; signal: AbortSignal }): Promise<string>
-  hotkey(options: { keys: string[]; signal: AbortSignal }): Promise<string>
+  typeText(options: { text: string; targetPid?: number; signal: AbortSignal }): Promise<string>
+  hotkey(options: { keys: string[]; targetPid?: number; signal: AbortSignal }): Promise<string>
   getWindows(options: { app?: string; signal: AbortSignal }): Promise<ComputerWindowInfo[]>
   focusWindow(options: { app: string; title?: string; signal: AbortSignal }): Promise<string>
   launchApp(options: { app: string; args?: string[]; signal: AbortSignal }): Promise<string>

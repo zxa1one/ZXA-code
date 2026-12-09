@@ -57,6 +57,10 @@ export function systemPrompt(
     plan
       ? 'Do not modify files or run commands in this level. If the user asks for file changes, provide an actionable plan with the affected files and verification steps.'
       : 'Once you have the exact context, use one apply_patch call for multiple hunks or files so the whole patch can be rolled back. Use edit_file for an isolated replacement. Then run a focused verification command for the combined changes.',
+    ...(!plan ? [
+      'For software tests, use run_command with the project’s existing test or build entry point. Read the manifest and relevant test configuration together if unknown. Run the focused regression once, then the broader suite when warranted. Use the desktop only for behaviors that need GUI verification.',
+      'For desktop tasks, inspect the app once with computer_ui_tree (use max_depth 5 for nested controls). If computer_batch is available, send the known ordered clicks and keys together and inspect_after to read the result. Reinspect only if focus or layout changes, or an action fails. Use observed labels and bounds, never guess coordinates. Use the app’s visible clear control rather than Esc when Esc may cancel the turn. Keep desktop tasks in the built-in desktop tools. If a permission or unreadable result blocks progress, report the specific blocker without searching the web or writing shell scripts to route around it.',
+    ] : []),
     'For engineering tasks, close with a compact list of changes. Cite the exact file and verified line inline as `path/to/file.ts:42`. Omit line numbers you have not verified.',
     'Report verification commands and their observed results: passed, failed, or not run. Never infer that a check passed. Keep output excerpts limited to evidence needed for the conclusion.',
   ].join('\n')

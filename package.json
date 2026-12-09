@@ -1,8 +1,8 @@
 {
   "name": "zxa-code",
   "private": true,
-  "version": "6.6.1",
-  "description": "ZXA code — local-first desktop coding app powered by Z Engine 5.1",
+  "version": "6.6.2",
+  "description": "ZXA code — local-first desktop coding app powered by Z Engine 5.2",
   "author": "ZXA code",
   "type": "module",
   "main": "electron/main.cjs",

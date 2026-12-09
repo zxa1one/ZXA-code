@@ -3,6 +3,7 @@ import type { ToolSchema } from '../core/provider.js'
 import type { ComputerToolName } from '../core/permissions.js'
 import { computerReadOnlyTools } from '../core/permissions.js'
 import { sanitizeToolOutput } from '../safety/prompt-guard.js'
+import { computerBatchAvailable, computerBatchSchema, runComputerBatch } from './batch.js'
 import type { ComputerUseController } from './controller.js'
 import type { ComputerCapability, ComputerUseConfig } from './types.js'
 
@@ -11,9 +12,10 @@ const int = { type: 'integer' }
 const str = { type: 'string' }
 
 export const computerToolSchemaMap: Record<ComputerToolName, ToolSchema['function']> = {
+  computer_batch: computerBatchSchema,
   computer_screenshot: {
     name: 'computer_screenshot',
-    description: 'Capture an authorized screenshot (optional region). Prefer computer_ui_tree/computer_get_windows first for structured UI control; vision coordinates are supplementary.',
+    description: 'Capture an authorized screenshot (optional region). Use computer_ui_tree to get actionable controls, coordinates and text, especially when the current model cannot see images.',
     parameters: {
       type: 'object',
       properties: {
@@ -121,7 +123,7 @@ export const computerToolSchemaMap: Record<ComputerToolName, ToolSchema['functio
   },
   computer_ui_tree: {
     name: 'computer_ui_tree',
-    description: 'Inspect structured accessibility UI elements (roles, titles, values, bounds) for the frontmost or specified application. Works even for non-vision models.',
+    description: 'Inspect the frontmost or named app for accessibility controls, labels, displayed values and screen bounds. Inspect once, then use computer_batch for known consecutive inputs when available. Works without vision.',
     parameters: {
       type: 'object',
       properties: { app: str, max_depth: int, max_nodes: int },
@@ -160,6 +162,7 @@ export function isComputerTool(name: string): name is ComputerToolName {
 export function computerToolPermissionAction(name: ComputerToolName): PermissionAction {
   switch (name) {
     case 'computer_screenshot': return 'computer:screenshot'
+    case 'computer_batch':
     case 'computer_click':
     case 'computer_move':
     case 'computer_scroll':
@@ -183,6 +186,7 @@ export function computerToolPermissionAction(name: ComputerToolName): Permission
 export function computerToolCapability(name: ComputerToolName): ComputerCapability {
   switch (name) {
     case 'computer_screenshot': return 'screen'
+    case 'computer_batch':
     case 'computer_click':
     case 'computer_move':
     case 'computer_scroll':
@@ -201,12 +205,14 @@ export function computerToolCapability(name: ComputerToolName): ComputerCapabili
   }
 }
 
-export function computerToolSchemas(mode: PermissionMode, config?: ComputerUseConfig): ToolSchema[] {
+export function computerToolSchemas(mode: PermissionMode, config?: ComputerUseConfig, modelSupportsVision = true): ToolSchema[] {
   if (!config?.enabled) return []
   const names = mode === 'plan'
     ? ([...computerReadOnlyTools] as ComputerToolName[])
     : (Object.keys(computerToolSchemaMap) as ComputerToolName[])
   return names
+    .filter((name) => (name !== 'computer_batch' || computerBatchAvailable(mode, config)) &&
+      (name !== 'computer_screenshot' || modelSupportsVision))
     .filter((name) => config.capabilities[computerToolCapability(name)])
     .map((name) => ({ type: 'function', function: computerToolSchemaMap[name] }))
 }
@@ -240,6 +246,9 @@ export async function executeComputerTool(
     { tool: name, capability, summary, sessionId: options.sessionId, signal: options.signal },
     async (adapter, signal) => {
       switch (name) {
+        case 'computer_batch':
+          options.controller.assertCapability('apps')
+          return runComputerBatch(input, adapter, signal)
         case 'computer_screenshot': {
           if (options.modelSupportsVision === false) {
             return JSON.stringify({
@@ -330,8 +339,6 @@ export async function executeComputerTool(
               maxNodes: typeof input.max_nodes === 'number' ? input.max_nodes : 80,
               signal,
             }),
-            null,
-            2,
           )
         case 'computer_browser': {
           const action = input.action

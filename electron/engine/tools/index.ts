@@ -11,6 +11,7 @@ import { sanitizeToolOutput } from '../safety/prompt-guard.js'
 import type { CommandCompletion, ComputerUseConfig, PendingPermission, PermissionMode, ToolActivity } from '../contracts.js'
 import type { ComputerUseController } from '../computer/controller.js'
 import { computerToolPermissionAction, computerToolSchemas, executeComputerTool, isComputerTool } from '../computer/tools.js'
+import { computerBatchAvailable } from '../computer/batch.js'
 import type { Hooks } from '../ecosystem/hooks.js'
 import type { Skills } from '../ecosystem/skills.js'
 import type { SkillSelection } from '../ecosystem/types.js'
@@ -111,6 +112,7 @@ export function toolDefinitions(
   skillsAvailable = false,
   githubAvailable = false,
   computerConfig?: ComputerUseConfig,
+  modelSupportsVision = true,
 ): ToolSchema[] {
   const definitions = mode === 'plan'
     ? [
@@ -123,7 +125,7 @@ export function toolDefinitions(
     ))
   return [
     ...definitions.map((definition) => ({ type: 'function' as const, function: definition })),
-    ...computerToolSchemas(mode, computerConfig),
+    ...computerToolSchemas(mode, computerConfig, modelSupportsVision),
   ].sort(compareToolNames)
 }
 
@@ -341,6 +343,9 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
     throw new Error(`Permission mode plan blocks ${name}.`)
   }
   const source = context.permissionCeiling ? 'subagent' : 'builtin'
+  if (name === 'computer_batch' && (source !== 'builtin' || !computerBatchAvailable(context.mode, context.computer?.config()))) {
+    throw new Error('Batched desktop input requires macOS, Full Access, and the Apps and Accessibility settings.')
+  }
   const policy = resolvePermissionPolicy(context.mode, source)
   const allowOutside = policy.filesystem !== 'workspace-readonly' && !context.permissionCeiling
   // Authorize the canonical target before reading data or asking for approval.

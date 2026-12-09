@@ -347,7 +347,7 @@ export async function runTurn(parameters: LoopInput) {
       content: proseRewrite ? proseRewritePrompt : systemPrompt(session.directory, environment, input.mode, input.replyStyle, githubAvailable) + rollbackContext + skillPrompt,
     }
     const builtinTools = canUseTools
-      ? toolDefinitions(input.mode, available.length > 0, githubAvailable, computer?.config())
+      ? toolDefinitions(input.mode, available.length > 0, githubAvailable, computer?.config(), Boolean(model.capabilities.input?.includes('image')))
       : []
     for (let round = startingStep; httpBudget.remaining > 0; round++) {
       signal.throwIfAborted()

@@ -17,6 +17,7 @@ export const computerReadOnlyTools = [
   'computer_process_list',
 ] as const
 export const computerActionTools = [
+  'computer_batch',
   'computer_click',
   'computer_move',
   'computer_scroll',

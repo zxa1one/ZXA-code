@@ -6,6 +6,7 @@ import test from 'node:test'
 import { ApprovalGate, highRiskOperation, resolvePermissionPolicy } from '../dist-electron/core/permissions.js'
 import { PermissionEngine } from '../dist-electron/safety/permission-engine.js'
 import { ComputerUseController } from '../dist-electron/computer/controller.js'
+import { runComputerBatch } from '../dist-electron/computer/batch.js'
 import { computerToolSchemas, executeComputerTool } from '../dist-electron/computer/tools.js'
 import { Checkpoints } from '../dist-electron/safety/checkpoint.js'
 import { CommandLogs } from '../dist-electron/storage/command-logs.js'
@@ -166,6 +167,65 @@ test('full-access desktop tools execute without approval while other modes retai
   assert.equal(calls.filter(([name]) => name === 'click').length, 1)
 })
 
+test('macOS desktop batch sends ordered input to a single process and reads back the result', async (t) => {
+  const engineDir = await tempDir(t)
+  const calls = []
+  const actions = [
+    { action: 'click', x: 10, y: 20 },
+    { action: 'type', text: '37*19' },
+    { action: 'hotkey', keys: ['return'] },
+  ]
+  const signal = new AbortController().signal
+  const input = { app: 'Calculator', actions, inspect_after: true }
+  const adapter = {
+    platform: 'darwin',
+    async getWindows() {
+      calls.push('windows')
+      return [{ app: 'Calculator', title: 'Calculator', pid: 73, focused: true, bounds: { x: 0, y: 0, width: 100, height: 100 } }]
+    },
+    async click({ targetPid }) { calls.push(['click', targetPid]); return 'clicked' },
+    async typeText({ targetPid, text }) { calls.push(['type', targetPid, text]); return 'typed' },
+    async hotkey({ targetPid, keys }) { calls.push(['hotkey', targetPid, keys]); return 'sent' },
+    async uiTree({ app }) { calls.push(['inspect', app]); return [{ role: 'AXStaticText', value: '703' }] },
+  }
+  const computer = new ComputerUseController(engineDir, { adapter })
+  await computer.updateConfig({ enabled: true, capabilities: { apps: true, accessibility: true } })
+  const context = {
+    root: engineDir, engineDirectory: engineDir, sessionId: 'desktop-batch', signal, computer,
+    permissions: new PermissionEngine(engineDir), approvals: new ApprovalGate(),
+    onApproval() { assert.fail('A full-access batch should not prompt') },
+  }
+  for (const mode of ['plan', 'ask', 'auto-edit']) {
+    await assert.rejects(executeTool('computer_batch', input, { ...context, mode }), /blocks|requires/)
+  }
+  assert.deepEqual(calls, [])
+  const result = process.platform === 'darwin'
+    ? JSON.parse((await executeTool('computer_batch', input, { ...context, mode: 'full-access' })).output)
+    : JSON.parse(await runComputerBatch(input, adapter, signal))
+  assert.equal(result.actionsCompleted, 3)
+  assert.equal(result.ui[0].value, '703')
+  assert.deepEqual(calls.splice(0), ['windows', ['click', 73], ['type', 73, '37*19'], ['hotkey', 73, ['return']],
+    'windows', ['inspect', 'Calculator']])
+
+  await assert.rejects(runComputerBatch({ ...input, actions: [...actions, { action: 'hotkey' }] }, adapter, signal),
+    /position 4.*No input/)
+  assert.deepEqual(calls, [])
+  await assert.rejects(runComputerBatch({ ...input, actions: [{ action: 'click', x: 116, y: 20 }] }, adapter, signal),
+    /0\/1 actions.*outside the target app/)
+  assert.deepEqual(calls.splice(0), ['windows'])
+  await assert.rejects(runComputerBatch(input, {
+    ...adapter,
+    async typeText() { throw new Error('Target app lost focus.') },
+  }, signal), /1\/3 actions.*lost focus/)
+  assert.deepEqual(calls.splice(0), ['windows', ['click', 73]])
+  if (process.platform === 'darwin') {
+    await assert.rejects(executeTool('computer_batch', input, { ...context, mode: 'full-access', permissionCeiling: {} }), /requires/)
+    computer.emergencyStop()
+    await assert.rejects(executeTool('computer_batch', input, { ...context, mode: 'full-access' }), /Emergency Stop/)
+    assert.deepEqual(calls, [])
+  }
+})
+
 test('real outside-workspace file read/write and host-user command execution work in full-access while protecting credentials and engine data', async (t) => {
   const engineDir = await tempDir(t, 'zxa-eng-')
   const workspace = await tempDir(t, 'zxa-proj-')
@@ -266,7 +326,18 @@ test('ComputerUseController gates capabilities, refuses faking vision on non-vis
     capabilities: { files: true, screen: true, accessibility: true, apps: true, browser: true },
     confirmScreenshotUpload: true,
   })
-  assert.equal(computerToolSchemas('full-access', controller.config()).length, 13)
+  const fullTools = computerToolSchemas('full-access', controller.config())
+  assert.equal(fullTools.length, process.platform === 'darwin' ? 14 : 13)
+  assert.equal(fullTools.some(({ function: tool }) => tool.name === 'computer_batch'), process.platform === 'darwin')
+  for (const mode of ['plan', 'ask', 'auto-edit']) {
+    assert.equal(computerToolSchemas(mode, controller.config()).some(({ function: tool }) => tool.name === 'computer_batch'), false)
+  }
+  const withoutVision = toolDefinitions('full-access', false, false, controller.config(), false)
+  assert.equal(withoutVision.some(({ function: tool }) => tool.name === 'computer_screenshot'), false)
+  assert.equal(withoutVision.some(({ function: tool }) => tool.name === 'computer_ui_tree'), true)
+  assert.equal(computerToolSchemas('full-access', {
+    ...controller.config(), capabilities: { ...controller.config().capabilities, apps: false },
+  }).some(({ function: tool }) => tool.name === 'computer_batch'), false)
   assert.equal(computerToolSchemas('plan', controller.config()).length, 4)
 
   // Non-vision model MUST NOT fabricate visual ability

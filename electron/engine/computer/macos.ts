@@ -83,6 +83,12 @@ function normalizeMacKey(raw: string): { modifier?: string; key?: string; keyCod
   return { key: k.slice(0, 1) }
 }
 
+const checkInputTarget = `
+    if targetPID is not 0 then
+      set activePID to unix id of (first application process whose frontmost is true)
+      if activePID is not targetPID then error "The target app lost focus. No keyboard input was sent."
+    end if`
+
 export const macosComputerAdapter: ComputerPlatformAdapter = {
   platform: 'darwin',
 
@@ -158,14 +164,33 @@ export const macosComputerAdapter: ComputerPlatformAdapter = {
     }
   },
 
-  async click({ x, y, button = 'left', double = false, signal }) {
+  async click({ x, y, button = 'left', double = false, targetPid, signal }) {
     const script = `
 ObjC.import('ApplicationServices');
+ObjC.import('AppKit');
 function run(argv) {
   const x = Number(argv[0]);
   const y = Number(argv[1]);
   const btn = argv[2];
   const dbl = argv[3] === '1';
+  const targetPid = Number(argv[4]);
+  if (targetPid) {
+    const app = $.NSWorkspace.sharedWorkspace.frontmostApplication;
+    if (app.isNil() || app.processIdentifier !== targetPid) {
+      throw new Error('The target app lost focus. No click was sent.');
+    }
+    const windows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(
+      $.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, $.kCGNullWindowID
+    ));
+    const top = windows.find((w) => {
+      const b = w.kCGWindowBounds;
+      return w.kCGWindowLayer === 0 && b && x >= b.X && y >= b.Y &&
+        x < b.X + b.Width && y < b.Y + b.Height;
+    });
+    if (!top || top.kCGWindowOwnerPID !== targetPid) {
+      throw new Error('The click point is no longer over the target app. No click was sent.');
+    }
+  }
   const pt = $.CGPointMake(x, y);
   const downType = btn === 'right' ? $.kCGEventRightMouseDown : btn === 'middle' ? $.kCGEventOtherMouseDown : $.kCGEventLeftMouseDown;
   const upType = btn === 'right' ? $.kCGEventRightMouseUp : btn === 'middle' ? $.kCGEventOtherMouseUp : $.kCGEventLeftMouseUp;
@@ -183,7 +208,8 @@ function run(argv) {
   return 'ok';
 }
 `
-    await runNative('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, String(x), String(y), button, double ? '1' : '0'], signal, 8000)
+    await runNative('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, String(x), String(y), button,
+      double ? '1' : '0', String(targetPid ?? 0)], signal, 8000)
     return `${double ? 'Double-clicked' : 'Clicked'} ${button} at (${x}, ${y}).`
   },
 
@@ -243,18 +269,21 @@ function run(argv) {
     return `Dragged from (${fromX}, ${fromY}) to (${toX}, ${toY}).`
   },
 
-  async typeText({ text, signal }) {
+  async typeText({ text, targetPid, signal }) {
     const script = `
 on run argv
   set txt to item 1 of argv
-  tell application "System Events" to keystroke txt
+  set targetPID to (item 2 of argv) as integer
+  tell application "System Events"${checkInputTarget}
+    keystroke txt
+  end tell
 end run
 `
-    await runNative('/usr/bin/osascript', ['-e', script, text], signal, 10_000)
+    await runNative('/usr/bin/osascript', ['-e', script, text, String(targetPid ?? 0)], signal, 10_000)
     return `Typed ${text.length} character(s).`
   },
 
-  async hotkey({ keys, signal }) {
+  async hotkey({ keys, targetPid, signal }) {
     const parsed = keys.map(normalizeMacKey)
     const modifiers = parsed.map((p) => p.modifier).filter((m): m is string => Boolean(m))
     const main = parsed.find((p) => p.key !== undefined || p.keyCode !== undefined)
@@ -263,7 +292,15 @@ end run
     const action = main.keyCode !== undefined
       ? `key code ${main.keyCode}${usingClause}`
       : `keystroke ${JSON.stringify(main.key)}${usingClause}`
-    await runNative('/usr/bin/osascript', ['-e', `tell application "System Events" to ${action}`], signal, 8000)
+    const script = `
+on run argv
+  set targetPID to (item 1 of argv) as integer
+  tell application "System Events"${checkInputTarget}
+    ${action}
+  end tell
+end run
+`
+    await runNative('/usr/bin/osascript', ['-e', script, String(targetPid ?? 0)], signal, 8000)
     return `Sent hotkey: ${keys.join('+')}.`
   },
 
@@ -339,13 +376,30 @@ function run(argv) {
     ? se.applicationProcesses.byName(targetApp)
     : se.applicationProcesses.whose({ frontmost: true })[0];
   let count = 0;
+  function attribute(el, name) {
+    try {
+      const v = el.attributes.byName(name).value();
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') return String(v);
+    } catch {}
+    return '';
+  }
   function walk(el, depth) {
     if (count >= maxNodes || depth > maxDepth) return null;
     count++;
     const node = { role: 'unknown' };
     try { node.role = String(el.role() || 'unknown'); } catch {}
-    try { const t = el.title() || el.name() || el.description(); if (t) node.title = String(t).slice(0, 120); } catch {}
-    try { const v = el.value(); if (v !== null && v !== undefined && v !== '') node.value = String(v).slice(0, 120); } catch {}
+    const control = /^(AXButton|AXStaticText|AXTextField|AXMenuItem|AXCheckBox|AXRadioButton|AXPopUpButton)$/.test(node.role);
+    let title = control ? attribute(el, 'AXDescription') : '';
+    try { if (!title) title = el.title() || el.name() || el.description() || ''; } catch {}
+    if (title) node.title = String(title).slice(0, 120);
+    let value = attribute(el, 'AXValue');
+    try {
+      if (!value) {
+        const v = el.value();
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') value = String(v);
+      }
+    } catch {}
+    if (value) node.value = value.slice(0, 120);
     try {
       const pos = el.position();
       const sz = el.size();
