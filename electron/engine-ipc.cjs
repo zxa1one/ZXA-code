@@ -34,10 +34,14 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'session:create': (input) => engine.createSession(input),
     'session:get': (id) => engine.getSession(id),
     'session:prompt': (id, input) => engine.prompt(id, input),
-    'session:resume': (id, turnId, mode, language) => {
+    'session:resume': (id, turnId, mode, language, model) => {
       if (!['plan', 'ask', 'auto-edit', 'full-access'].includes(mode)) throw new Error('Invalid IPC parameter: mode')
       if (!['zh-CN', 'en', 'en-US'].includes(language)) throw new Error('Invalid IPC parameter: language')
-      return engine.resumeTurn(assertString(id, 'sessionId', 100), assertString(turnId, 'turnId', 100), mode, language)
+      const selected = model === undefined ? undefined : {
+        providerID: assertString(model?.providerID, 'providerID', 512),
+        id: assertString(model?.id, 'modelId', 512),
+      }
+      return engine.resumeTurn(assertString(id, 'sessionId', 100), assertString(turnId, 'turnId', 100), mode, language, selected)
     },
     'session:abort': (id) => engine.abort(id),
     'session:delete': (id) => engine.deleteSession(id),

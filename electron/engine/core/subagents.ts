@@ -9,6 +9,7 @@ import type { HttpRequestBudget } from './request-budget.js'
 import { complete } from './provider.js'
 import type { ProviderConnection, ProviderMessage, ProviderUsage } from './provider.js'
 import { listDir, readFileLines, searchText } from '../tools/read.js'
+import { projectRules } from '../tools/project-workflow.js'
 import { resolveTarget } from '../tools/workspace.js'
 import path from 'node:path'
 
@@ -30,11 +31,18 @@ export const DEFAULT_SUBAGENT_CONFIG: SubAgentConfig = {
 }
 
 export type SubAgentTaskStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
+export type SubAgentRole = 'explore' | 'review' | 'test-plan'
+const roleInstructions: Record<SubAgentRole, string> = {
+  explore: 'Locate relevant code and explain how it works with file and line evidence.',
+  review: 'Look for concrete regressions, missing edge cases, and incorrect behavior. Report findings first.',
+  'test-plan': 'Identify existing tests, exact proposed commands, and gaps. State that you did not run tests.',
+}
 
 export interface SubAgentTaskRecord {
   id: string
   parentSessionId?: string
   title: string
+  role?: SubAgentRole
   prompt: string
   directory: string
   modelId: string
@@ -51,6 +59,7 @@ export interface SubAgentTaskRecord {
 
 export interface SubAgentRunInput {
   title: string
+  role?: SubAgentRole
   prompt: string
   directory: string
   parentSessionId?: string
@@ -203,6 +212,7 @@ export class SubAgentRuntime {
       id,
       parentSessionId: input.parentSessionId,
       title: input.title.trim().slice(0, 120) || 'Sub-agent task',
+      role: input.role ?? 'explore',
       prompt: input.prompt,
       directory: normalizedDir,
       modelId: input.modelId,
@@ -232,6 +242,8 @@ export class SubAgentRuntime {
       acquired = true
       record.status = 'running'
       record.startedAt = Date.now()
+      const knownRules = new Set<string>()
+      const guidance = await projectRules(normalizedDir, '.', knownRules, combined, input.connection.apiKey)
       const messages: ProviderMessage[] = [
         {
           role: 'system',
@@ -239,8 +251,10 @@ export class SubAgentRuntime {
             'You are a sandboxed read-only Z Engine Sub-Agent.',
             `Workspace: ${JSON.stringify(input.directory)}.`,
             'You may only inspect workspace files using list_dir, read_file, and search_text. You cannot modify files, execute commands, spawn sub-agents, or access credentials.',
+            roleInstructions[input.role ?? 'explore'],
             'Return a concise, evidence-backed summary for the parent agent.',
-          ].join('\n'),
+            guidance,
+          ].filter(Boolean).join('\n'),
         },
         { role: 'user', content: input.prompt },
       ]
@@ -333,6 +347,10 @@ export class SubAgentRuntime {
             } else {
               throw new Error(`Tool ${call.function.name} is not permitted for sub-agents.`)
             }
+            const queriedPath = typeof args.path === 'string' ? args.path : '.'
+            const scope = call.function.name === 'read_file' ? path.dirname(queriedPath) : queriedPath
+            const scoped = await projectRules(normalizedDir, scope, knownRules, combined, input.connection.apiKey)
+            if (scoped) toolOut = scoped + '\n\n' + toolOut
           } catch (error) {
             toolOut = `Error: ${error instanceof Error ? error.message : String(error)}`
           }

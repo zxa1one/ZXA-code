@@ -4,6 +4,7 @@ import type { StoredTurn } from '../storage/sessions.js'
 import { defaultContextTokens, estimateTextTokens, headTail } from './context.js'
 import type { ProviderMessage, UserContent } from './provider.js'
 import { isWebTool } from './permissions.js'
+import { redactSecrets } from '../safety/redaction.js'
 
 export interface TurnHandoff {
   request: string
@@ -35,7 +36,10 @@ export function toolProgress(part: ToolMessagePart) {
   }
   if (part.category === 'explore') return headTail(part.name + ' ' + part.targetPath + ' (' + state + ')', 320)
   if (part.category === 'web') return headTail(part.name + ' ' + part.label + ' (' + state + ')', 320)
-  if (part.category === 'command' && part.exitCode != null) return 'run_command (exit ' + part.exitCode + ', ' + state + ')'
+  if (part.category === 'command' && part.exitCode != null) {
+    const command = headTail(redactSecrets(part.command ?? 'run_command'), 240)
+    return `${command} (exit ${part.exitCode}, ${part.outcome ?? state})`
+  }
   return headTail(part.name + ' (' + state + ')', 320)
 }
 

@@ -20,6 +20,11 @@ import { atomicWrite, serialQueue } from '../storage/files.js'
 import type { CommandLogs } from '../storage/command-logs.js'
 import { diffStatistics, editText, unifiedDiff } from './edit_file.js'
 import { parsePatch, patchText } from './apply_patch.js'
+import { createDocument, MAX_DOCUMENT_CONTENT } from './create-document.js'
+import type { PdfRenderer } from './create-document.js'
+import { documentFormat, MAX_DOCUMENT_BYTES, readDocumentText } from './document-text.js'
+import { gitChanges } from './project-workflow.js'
+import { typescriptSymbols } from './typescript-symbols.js'
 import { listDir, readFileLines, searchText } from './read.js'
 import { runCommand } from './run_command.js'
 import { WebTools, webActivity } from './web.js'
@@ -52,8 +57,19 @@ const schemas: Record<CoreToolName, ToolSchema['function']> = {
     parameters: { type: 'object', properties: { path: filePath, depth: integer }, additionalProperties: false },
   },
   read_file: {
-    name: 'read_file', description: 'Read up to 400 numbered lines of a UTF-8 file. Line numbers are inclusive and start at 1.',
-    parameters: { type: 'object', properties: { path: filePath, start_line: integer, end_line: integer }, required: ['path'], additionalProperties: false },
+    name: 'read_file', description: 'Read up to 400 numbered lines of a UTF-8 file or a PDF or Word .docx excerpt. For long PDFs select a range using start_page and end_page.',
+    parameters: { type: 'object', properties: { path: filePath, start_line: integer, end_line: integer, start_page: integer, end_page: integer }, required: ['path'], additionalProperties: false },
+  },
+  git_changes: {
+    name: 'git_changes', description: 'Review scoped staged and unstaged Git changes and list untracked files. Read-only.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  typescript_symbols: {
+    name: 'typescript_symbols', description: 'Find a TypeScript or JavaScript symbol definition, references, or file diagnostics. Use 1-based line and column.',
+    parameters: { type: 'object', properties: {
+      path: filePath, action: { type: 'string', enum: ['definition', 'references', 'diagnostics'] },
+      line: integer, column: integer,
+    }, required: ['path', 'action'], additionalProperties: false },
   },
   search_text: {
     name: 'search_text', description: 'Search UTF-8 text in the project for a literal string or JavaScript regular expression.',
@@ -75,6 +91,13 @@ const schemas: Record<CoreToolName, ToolSchema['function']> = {
     name: 'apply_patch',
     description: 'Apply one transactional patch to workspace files. Wrap it in *** Begin Patch / *** End Patch. Use *** Add File: path with + lines, *** Delete File: path with no body, or *** Update File: path with @@ hunks (space context, - old, + new). Include unique exact context. The whole patch is undoable.',
     parameters: { type: 'object', properties: { patch: text }, required: ['patch'], additionalProperties: false },
+  },
+  create_document: {
+    name: 'create_document',
+    description: 'Create a real PDF or editable Word .docx in the workspace and return its download link. Use # headings and plain text. Existing files are protected.',
+    parameters: { type: 'object', properties: {
+      path: filePath, title: text, content: { type: 'string', maxLength: MAX_DOCUMENT_CONTENT },
+    }, required: ['path', 'content'], additionalProperties: false },
   },
   run_command: {
     name: 'run_command', description: 'Run a shell command. Defaults to a 60-second timeout. Optional cwd overrides the working directory when permitted.',
@@ -148,6 +171,7 @@ export function toolActivity(name: string, input: Record<string, unknown>, root:
     case 'read_file': return { category: 'explore', kind: 'read', targetPath: relative }
     case 'search_text': return { category: 'explore', kind: 'search', targetPath: relative, query: typeof input.query === 'string' ? input.query : undefined }
     case 'edit_file':
+    case 'create_document':
     case 'write_file': return { category: 'edit', filePath: relative }
     case 'apply_patch': return { category: 'edit', filePath: 'apply_patch' }
     case 'run_command': return { category: 'command', command: typeof input.command === 'string' ? input.command : '', cwd: root }
@@ -173,8 +197,10 @@ interface ToolContext {
   skills: Skills
   github?: GitHubBridge
   web?: WebTools
+  renderPdf?: PdfRenderer
   webSecrets?: string[]
   selectedSkills?: SkillSelection[]
+  beforeWrite?: (files: string[]) => Promise<void>
   onApproval: (request: PendingPermission) => void
   onOutput: (stream: 'stdout' | 'stderr', chunk: string) => void
   onCheckpoint: () => void
@@ -217,11 +243,14 @@ function mapToolToPermissionAction(name: ToolName, command: string): PermissionA
   switch (name) {
     case 'list_dir':
     case 'read_file':
+    case 'git_changes':
+    case 'typescript_symbols':
     case 'search_text':
     case 'read_skill':
       return 'file:read'
     case 'web_search': return 'web:search'
     case 'web_fetch': return 'web:fetch'
+    case 'create_document':
     case 'write_file':
       return 'file:create'
     case 'edit_file':
@@ -260,6 +289,7 @@ async function applyWorkspacePatch(patch: string, context: ToolContext): Promise
     if (decision.decision === 'deny') throw new Error(decision.reason)
     targets.push({ change, file, relative: path.relative(root, file), decision, evaluate })
   }
+  await context.beforeWrite?.(targets.map(({ file }) => file))
   let preparedBytes = 0
   const changes: (typeof targets[number] & CheckpointChange & { original: string | null; diff: string })[] = []
   for (const target of targets) {
@@ -331,8 +361,9 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
         ? JSON.stringify(input)
         : ''
   const action = mapToolToPermissionAction(name, command)
-  const writing = name === 'write_file' || name === 'edit_file'
-  const rawPath = writing || name === 'read_file' ? string(input, 'path')
+  const creating = name === 'write_file' || name === 'create_document'
+  const writing = creating || name === 'edit_file'
+  const rawPath = writing || name === 'read_file' || name === 'typescript_symbols' ? string(input, 'path')
     : name === 'list_dir' || name === 'search_text' ? string(input, 'path', '.')
       : name === 'run_command' ? string(input, 'cwd', '.').trim() || '.' : undefined
   if (name === 'run_command' && (!command.trim() || command.length > 24_000)) {
@@ -347,11 +378,11 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
     throw new Error('Batched desktop input requires macOS, Full Access, and the Apps and Accessibility settings.')
   }
   const policy = resolvePermissionPolicy(context.mode, source)
-  const allowOutside = policy.filesystem !== 'workspace-readonly' && !context.permissionCeiling
+  const allowOutside = name !== 'create_document' && policy.filesystem !== 'workspace-readonly' && !context.permissionCeiling
   // Authorize the canonical target before reading data or asking for approval.
   // Strict workspace resolution still rejects links from the project to outside it.
   const target = rawPath === undefined ? undefined : await resolvePathWithScope(root, rawPath, {
-    allowOutside, allowMissing: name === 'write_file',
+    allowOutside, allowMissing: creating,
   })
   const outsideWorkspace = target?.outsideWorkspace ?? false
   if (writing && target) assertEditableTarget(context.engineDirectory, target.file)
@@ -375,7 +406,7 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
   if (evaluation.decision === 'deny') throw new Error(evaluation.reason)
   const checkTarget = async () => {
     if (!target || rawPath === undefined) throw new Error(`Missing target for ${name}.`)
-    const current = await resolvePathWithScope(root, rawPath, { allowOutside, allowMissing: name === 'write_file' })
+    const current = await resolvePathWithScope(root, rawPath, { allowOutside, allowMissing: creating })
     if (current.file !== target.file) throw new Error('Target path changed after permission evaluation. Try again with the resolved path.')
     return target
   }
@@ -430,6 +461,25 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
   }
 
   switch (name) {
+    case 'typescript_symbols': {
+      const action = input.action
+      if (action !== 'definition' && action !== 'references' && action !== 'diagnostics') throw new Error('Choose a TypeScript analysis action.')
+      if (action !== 'diagnostics' && (!Number.isSafeInteger(input.line) || !Number.isSafeInteger(input.column))) {
+        throw new Error('Provide the 1-based line and column of the symbol.')
+      }
+      const line = boundedInteger(input.line, 1, 1, 1_000_000)
+      const column = boundedInteger(input.column, 1, 1, 1_000_000)
+      await approve([resource])
+      const { file, outsideWorkspace } = await checkTarget()
+      if (outsideWorkspace) throw new Error('TypeScript analysis is limited to the active workspace.')
+      const raw = await typescriptSymbols({ root, file, action, line, column }, signal)
+      return { output: sanitizeToolOutput('workspace-file', name, raw).content }
+    }
+    case 'git_changes': {
+      await approve([root])
+      const raw = await gitChanges(root, signal)
+      return { output: sanitizeToolOutput('workspace-file', 'Git diff', raw).content }
+    }
     case 'web_search': return (context.web ?? defaultWeb).search(input, signal, context.webSecrets)
     case 'web_fetch': return (context.web ?? defaultWeb).fetch(input, signal, context.webSecrets)
     case 'list_dir': {
@@ -443,7 +493,20 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       await approve([resource])
       const { file, outsideWorkspace: isOutside } = await checkTarget()
       const targetPath = isOutside ? file : path.relative(root, file)
-      const raw = await readFileLines(root, targetPath, start, end, signal, false, isOutside)
+      const format = documentFormat(file)
+      let raw: string
+      if (format) {
+        const state = await readState(file, MAX_DOCUMENT_BYTES)
+        if (!state) throw new Error('Document not found.')
+        const startPage = boundedInteger(input.start_page, 1, 1, Number.MAX_SAFE_INTEGER - 100)
+        const endPage = boundedInteger(input.end_page, startPage + 99, startPage, startPage + 99)
+        const excerpt = await readDocumentText(state.bytes, format, path.basename(file), 32_000, signal,
+          format === 'pdf' ? { start: startPage, end: endPage } : undefined)
+        raw = excerpt.split('\n').slice(start - 1, end).map((line, index) => `${start + index}\t${line}`).join('\n') ||
+          `No text at line ${start} in the extracted document excerpt.`
+      } else {
+        raw = await readFileLines(root, targetPath, start, end, signal, false, isOutside)
+      }
       const { content } = sanitizeToolOutput('workspace-file', targetPath, raw)
       return {
         output: content,
@@ -505,11 +568,40 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
         context.onCommandComplete(completion ? { ...completion, logAvailable } : undefined)
       }
     }
+    case 'create_document': {
+      const { file } = await checkTarget()
+      await context.beforeWrite?.([file])
+      const relative = path.relative(root, file)
+      const format = path.extname(file).slice(1).toLowerCase()
+      if (format !== 'pdf' && format !== 'docx') throw new Error('Choose a .pdf or .docx filename.')
+      const title = string(input, 'title', '').trim()
+      const body = string(input, 'content')
+      if (!body.trim() || body.length > MAX_DOCUMENT_CONTENT || title.length > 240 ||
+          (title + body).includes('\0')) throw new Error('Provide a non-empty document within the title and content limits.')
+      if (await readState(file)) throw new Error('Destination already exists. Choose a new document filename.')
+      await approve([relative])
+      const bytes = await createDocument(format, title, body, signal, context.renderPdf)
+      if (!bytes.length || bytes.length > MAX_EDIT_BYTES) throw new Error('Generated document exceeds the 4 MiB workspace write limit.')
+      await mutateWorkspace(async () => {
+        await checkTarget()
+        if (await readState(file)) throw new Error('Destination already exists. Choose a new document filename.')
+        await context.checkpoints.write(
+          context.sessionId, context.turnId, root, file, null, bytes, signal, context.onCheckpoint,
+        )
+        const post = await context.hooks.run('post_edit', { ...context, file })
+        if (post.ran) await context.checkpoints.refreshAfterHook(context.sessionId, context.turnId, root, file)
+      })
+      const href = './' + relative.split(path.sep).map((part) =>
+        encodeURIComponent(part).replace(/[()]/g, (char) => char === '(' ? '%28' : '%29')).join('/')
+      const label = path.basename(file).replace(/[\[\]\\]/g, '\\$&')
+      return { output: `Created ${relative}. [${label}](${href})`, activity: { category: 'edit', filePath: relative } }
+    }
     case 'write_file':
     case 'edit_file': {
       // A diff for an out-of-scope file can itself reveal its contents.
       if (outsideWorkspace && evaluation.decision === 'ask') await approve([resource])
       const { file, outsideWorkspace: isOutside } = await checkTarget()
+      if (!isOutside) await context.beforeWrite?.([file])
       const relative = isOutside ? file : path.relative(root, file)
       const before = await readState(file)
       const original = before ? decodeText(before.bytes) : null

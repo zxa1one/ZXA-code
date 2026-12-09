@@ -284,6 +284,7 @@ export interface SessionInfo {
   projectId: string
   directory: string
   title: string
+  worktree?: { branch: string; source: string }
   updatedAt: number
   pinned?: boolean
   busy: boolean
@@ -413,10 +414,10 @@ export interface EngineBridge {
   onEvent: (callback: (event: EngineEvent) => void) => () => void
   session: {
     list: () => Promise<SessionInfo[]>
-    create: (input: { projectId: string; directory: string; title: string }) => Promise<SessionInfo>
+    create: (input: { projectId: string; directory: string; title: string; isolate?: boolean }) => Promise<SessionInfo>
     get: (id: string) => Promise<{ session: SessionInfo; messages: ChatMessage[]; permissions: PendingPermission[] }>
     prompt: (id: string, input: PromptInput) => Promise<void>
-    resume: (id: string, turnId: string, mode: PermissionMode, language: EngineLanguage) => Promise<void>
+    resume: (id: string, turnId: string, mode: PermissionMode, language: EngineLanguage, model?: ModelRef) => Promise<void>
     abort: (id: string) => Promise<boolean>
     delete: (id: string) => Promise<void>
     update: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<SessionInfo>

@@ -348,7 +348,7 @@ export function Composer() {
           <div className="flex min-w-0 items-center gap-0.5">
             <input
               ref={fileInput} type="file" multiple className="hidden"
-              accept="image/*,.pdf,.txt,.md,.ts,.tsx,.js,.jsx,.json,.css,.html,.py,.go,.rs,.java,.sh"
+              accept="image/*,.pdf,.docx,.doc,.txt,.md,.ts,.tsx,.js,.jsx,.json,.csv,.css,.html,.py,.go,.rs,.java,.sh"
               onChange={(event) => { void addFiles(event.target.files); event.currentTarget.value = '' }}
             />
             <MotionButton type="button" onClick={() => fileInput.current?.click()} aria-label={t('composer.addAttachment')}

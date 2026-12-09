@@ -111,6 +111,7 @@ export interface ChatSession {
   title: string
   updatedAt: number
   directory: string
+  worktree?: { branch: string; source: string }
   messages: ChatMessage[]
   messagesLoaded: boolean
   pinned?: boolean

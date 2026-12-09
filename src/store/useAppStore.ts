@@ -379,6 +379,7 @@ function normaliseSessions(
         title: session.title?.trim() || old?.title || 'New chat',
         updatedAt: session.updatedAt,
         directory,
+        worktree: session.worktree,
         pinned: session.pinned,
         messages: old?.messages ?? [],
         messagesLoaded: old?.messagesLoaded ?? false,
@@ -448,6 +449,7 @@ interface AppState {
   refreshSessions: () => Promise<void>
   dismissError: () => void
   newChat: () => void
+  newWorktreeChat: (project: Project, title: string) => Promise<void>
   addProjectDirectory: (directory: string, name?: string) => void
   chooseProjectDirectory: () => Promise<void>
   createProject: (name: string, parentDirectory: string) => Promise<void>
@@ -1124,6 +1126,22 @@ export const useAppStore = create<AppState>((set, get) => {
       navigateToSession(sessionId, true)
     },
 
+    newWorktreeChat: async (project, title) => {
+      if (get().creationKey) return
+      set({ creationKey: 'worktree:' + project.id, lastError: null })
+      try {
+        const created = await getEngine().session.create({ projectId: project.id, directory: project.path, title, isolate: true })
+        sessionListRevision++
+        set((state) => ({ sessions: [{ ...created, messages: [], messagesLoaded: true },
+          ...state.sessions.filter(({ id }) => id !== created.id)] }))
+        navigateToSession(created.id, true)
+      } catch (error) {
+        set({ lastError: formatEngineError(error) })
+      } finally {
+        set({ creationKey: null })
+      }
+    },
+
     goBack: () => {
       const { historyIndex, sessionHistory } = get()
       if (historyIndex <= 0) return
@@ -1276,7 +1294,9 @@ export const useAppStore = create<AppState>((set, get) => {
       if (!session || session.busy || dispatching.has(sessionId) || deleting.has(sessionId) || !latest?.canResume || latest.id !== turnId) return
       dispatching.add(sessionId)
       try {
-        await getEngine().session.resume(sessionId, turnId, engineModes[state.permissionMode], state.preferences.language)
+        const selected = state.models.find(({ id }) => id === state.selectedModelId)
+        await getEngine().session.resume(sessionId, turnId, engineModes[state.permissionMode], state.preferences.language,
+          selected ? { providerID: selected.providerID, id: selected.modelID } : undefined)
       } catch (error) {
         set({ lastError: formatEngineError(error) })
       } finally {

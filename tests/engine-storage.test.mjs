@@ -282,7 +282,7 @@ test('HTTP compatibility retries spend the turn budget before any tool can run',
   assert.equal(events.some(({ type }) => type === 'tool-start'), false)
 })
 
-test('a network-exhausted turn resumes from disk without re-running completed tool steps', async (t) => {
+async function verifyCheckpointResume(t, switchModel) {
   const data = await temporary(t)
   const directory = await temporary(t)
   await writeFile(path.join(directory, 'checkpoint.txt'), 'checkpoint evidence')
@@ -306,7 +306,7 @@ test('a network-exhausted turn resumes from disk without re-running completed to
   const engine = new ZEngine(data, (event) => events.push(event), { credentialVault })
   t.after(() => engine.dispose())
   await engine.config.update({ providers: { mock: {
-    settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` }, models: { assistant: {} },
+    settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1` }, models: { assistant: {}, replacement: {} },
   } } })
   const { id } = await engine.createSession({ projectId: 'project', directory, title: 'Checkpoint recovery' })
   await engine.prompt(id, { text: 'Read the file', messageId: 'request', turnId: 'reply',
@@ -326,21 +326,31 @@ test('a network-exhausted turn resumes from disk without re-running completed to
   const reopened = new ZEngine(data, (event) => resumedEvents.push(event), { credentialVault })
   t.after(() => reopened.dispose())
   assert.equal((await reopened.getSession(id)).messages.at(-1).canResume, true)
-  await reopened.resumeTurn(id, 'reply', 'full-access', 'en-US')
+  await reopened.resumeTurn(id, 'reply', 'full-access', 'en-US', switchModel ? { providerID: 'mock', id: 'replacement' } : undefined)
   const finished = await waiter(resumedEvents, ({ type }) => type === 'turn-finish' || type === 'turn-error')
   assert.equal(finished.type, 'turn-finish')
   assert.equal(finished.message.content, 'Recovered.')
   assert.equal(resumedEvents.some(({ type }) => type === 'tool-start'), false)
   const sent = requests.at(-1)
   assert.match(sent.messages[0].content, /Plan mode/)
-  assert.equal(sent.messages.at(-1).tool_call_id, 'checkpoint_call')
-  assert.match(sent.messages.at(-1).content, /checkpoint evidence/)
+  assert.equal(sent.model, switchModel ? 'replacement' : 'assistant')
+  if (switchModel) {
+    assert.match(sent.messages[0].content, /read_file checkpoint\.txt \(completed\)/)
+    assert.ok(sent.messages.every(({ role }) => role !== 'tool'))
+    assert.equal(finished.message.modelName, 'replacement')
+  } else {
+    assert.equal(sent.messages.at(-1).tool_call_id, 'checkpoint_call')
+    assert.match(sent.messages.at(-1).content, /checkpoint evidence/)
+  }
   const saved = await reopened.sessions.get(id)
   assert.equal(saved.messages.length, 2)
   assert.equal(saved.turns.length, 1)
   assert.equal(saved.turns[0].completedSteps, 2)
   assert.equal(saved.resume, undefined)
-})
+}
+
+test('a network-exhausted turn resumes from disk without re-running completed tool steps', (t) => verifyCheckpointResume(t, false))
+test('a restarted turn can resume with a new model and portable evidence', (t) => verifyCheckpointResume(t, true))
 
 test('engine probes without a project, runs an approved turn, reverts snapshots, aborts HTTP, and deletes sessions', async (t) => {
   const data = await temporary(t)
@@ -470,7 +480,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   await waiter(events, (event) => event.type === 'text-delta' && event.turnId === 'turn-2')
   assert.match(requests.at(-1).messages[0].content, /Reply style: detailed/)
   assert.match(requests.at(-1).messages[0].content, /Do not narrate, announce, or comment on tool calls/)
-  assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text', 'web_fetch', 'web_search'])
+  assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['git_changes', 'list_dir', 'read_file', 'search_text', 'typescript_symbols', 'web_fetch', 'web_search'])
   assert.equal(await engine.abort(id), true)
   await disconnected
   const stopped = events.find((event) => event.type === 'turn-aborted')

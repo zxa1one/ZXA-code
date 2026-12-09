@@ -7,9 +7,9 @@ import type { PendingPermission, PermissionAction, PermissionMode, PermissionPol
 import { aborted } from './errors.js'
 
 export const webTools = ['web_search', 'web_fetch'] as const
-export const readOnlyTools = ['list_dir', 'read_file', 'search_text', ...webTools] as const
+export const readOnlyTools = ['git_changes', 'list_dir', 'read_file', 'search_text', 'typescript_symbols', ...webTools] as const
 export const isWebTool = (name: string): name is typeof webTools[number] => name === 'web_search' || name === 'web_fetch'
-export const mutationTools = ['write_file', 'edit_file', 'apply_patch', 'run_command'] as const
+export const mutationTools = ['write_file', 'edit_file', 'apply_patch', 'create_document', 'run_command'] as const
 export const computerReadOnlyTools = [
   'computer_screenshot',
   'computer_get_windows',

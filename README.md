@@ -2,6 +2,15 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.6.3 · Z Engine 5.3 · 2026-12-09
+
+- **PDF 和 Word**。上传 PDF 或 `.docx` 后在本地提取正文，可供仅支持文本的模型阅读。支持生成 PDF 和可编辑的 Word 文档，回复中的链接可另存为。
+- **项目规则和验证**。自动读取项目与子目录的 `AGENTS.md`。`/test` 运行项目测试并报告实际结果，`/review` 只读检查 Git 改动。
+- **隔离对话与续跑**。从最近一次 Git 提交开启独立工作树。只读子智能体可协助排查。断点保留任务与工具证据，重启后可选择其他模型继续。
+- **TypeScript 导航**。支持在项目中查定义、查引用和检查诊断。
+
+[完整更新日志](docs/v6.6.3/CHANGELOG.md) · [公开安装包](https://github.com/zxa1one/ZXA-code-release/releases/tag/v6.6.3)
+
 ## v6.6.2 · Z Engine 5.2 · 2026-12-09
 
 - **macOS 批量桌面操作**。「完全访问」下，已开启应用控制和辅助功能时，可以在同一个前台应用内连续点击、输入、按键，并读回界面结果。焦点变化时停止后续输入。
@@ -173,7 +182,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.6.2-arm64.dmg`
+- `release/ZXA.code-6.6.3-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -185,8 +194,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.6.2-x64-setup.exe`
-- `release/ZXA.code-6.6.2-arm64-setup.exe`
+- `release/ZXA.code-6.6.3-x64-setup.exe`
+- `release/ZXA.code-6.6.3-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

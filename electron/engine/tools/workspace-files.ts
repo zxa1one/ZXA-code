@@ -2,6 +2,8 @@ import { opendir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { headTail } from '../core/context.js'
 import { EngineError } from '../core/errors.js'
+import { sanitizeToolOutput } from '../safety/prompt-guard.js'
+import { documentFormat, MAX_DOCUMENT_BYTES, readDocumentText } from './document-text.js'
 import { decodeText, ignored, protectedWorkspaceEntry, readState, resolveTarget, workspaceRoot } from './workspace.js'
 
 const INDEX_TTL = 3000
@@ -99,11 +101,18 @@ export async function referenceContext(root: string, references: string[], signa
     // resolve the path again with its normal workspace tools.
     try {
       const file = await resolveWorkspaceFile(root, selected)
-      const contents = await readState(file)
+      const format = documentFormat(selected)
+      const contents = await readState(file, format ? MAX_DOCUMENT_BYTES : undefined)
       if (!contents) throw new Error('Missing file')
-      context.push(`${label}\n${headTail(decodeText(contents.bytes), limit)}`)
-    } catch {
-      context.push(`${label}\n[No readable text excerpt.]`)
+      const excerpt = format
+        ? sanitizeToolOutput('workspace-file', label, await readDocumentText(contents.bytes, format, selected, limit, signal)).content
+        : headTail(decodeText(contents.bytes), limit)
+      context.push(`${label}\n${excerpt}`)
+    } catch (error) {
+      signal.throwIfAborted()
+      const detail = error instanceof EngineError && error.details.code.startsWith('attachment-')
+        ? error.details.en : 'No readable text excerpt.'
+      context.push(`${label}\n[${detail}]`)
     }
   }
   signal.throwIfAborted()

@@ -16,6 +16,9 @@ import type { CommandLogs } from '../storage/command-logs.js'
 import type { StoredSession, StoredTurn, TurnResume } from '../storage/sessions.js'
 import { compareToolNames, executeTool, toolActivity, toolDefinitions } from '../tools/index.js'
 import type { GitHubBridge } from '../tools/index.js'
+import type { PdfRenderer } from '../tools/create-document.js'
+import { projectRules, projectShortcut, testCommandHint } from '../tools/project-workflow.js'
+import path from 'node:path'
 import { complete, isRecoverableProviderFailure, redactProviderError } from './provider.js'
 import type { ProviderConnection, ProviderMessage, ProviderUsage, ToolSchema, UserContent } from './provider.js'
 import { isWebTool, readOnlyTools } from './permissions.js'
@@ -62,6 +65,7 @@ interface LoopInput {
   hooks: Hooks
   github?: GitHubBridge
   web?: WebTools
+  renderPdf?: PdfRenderer
   save: () => Promise<void>
   emit: (event: TurnEvent) => void
   usage: (usage: ProviderUsage) => Promise<void>
@@ -80,7 +84,7 @@ function argumentsObject(value: string): Record<string, unknown> {
 export async function runTurn(parameters: LoopInput) {
   const {
     session, input, assistant, userContent, resume, model, connection, maxRounds, signal, checkpoints, commandLogs, approvals,
-    permissions, computer, extensions, subagents, engineDirectory, mcp, skills, hooks, github, web, emit, save, usage,
+    permissions, computer, extensions, subagents, engineDirectory, mcp, skills, hooks, github, web, renderPdf, emit, save, usage,
   } = parameters
   const parts = assistant.parts ??= []
   const startingStep = resume?.completedSteps ?? 0
@@ -119,6 +123,7 @@ export async function runTurn(parameters: LoopInput) {
   let carried = { included: 0, total: handoffs.length }
   let softLimit = resume?.softLimit ?? Math.min(maxRounds, 12)
   let stalledRounds = resume?.stalledRounds ?? 0
+  const scopedRules = new Set(resume?.projectRules ?? [])
   const observations = new Set(resume?.observations)
   let usageReports = 0
   let context: NonNullable<ChatMessage['metrics']>['context']
@@ -155,6 +160,7 @@ export async function runTurn(parameters: LoopInput) {
       state, input: { model, messageId, turnId, mode, thinking, replyStyle, language },
       history: [user, ...toolGroups.flat()], completedSteps, partCount: durablePartCount,
       groupProgress: [...groupProgress], observations: [...observations], workspaceDenials, stalledRounds, softLimit,
+      projectRules: [...scopedRules],
       ...(prefix ? { partialText: prefix } : {}),
     }
     refreshAssistant()
@@ -296,16 +302,20 @@ export async function runTurn(parameters: LoopInput) {
     function: {
       name: 'delegate_read',
       description: 'Delegate a bounded, read-only investigation in the current workspace. Uses this turn’s request budget.',
-      parameters: { type: 'object', properties: { title: { type: 'string' }, prompt: { type: 'string' } },
+      parameters: { type: 'object', properties: { title: { type: 'string' }, prompt: { type: 'string' },
+        role: { type: 'string', enum: ['explore', 'review', 'test-plan'] },
+      },
         required: ['title', 'prompt'], additionalProperties: false },
     },
   }
 
   async function executeDelegation(args: Record<string, unknown>) {
     if (!subagents?.getConfig().enabled || !permissions || input.mode === 'plan') throw new Error('Delegation is disabled.')
-    const { title, prompt } = args
+    const { title, prompt, role = 'explore' } = args
     if (typeof title !== 'string' || !title.trim() || title.length > 120 ||
-        typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000 || Object.keys(args).length !== 2) {
+        typeof prompt !== 'string' || !prompt.trim() || prompt.length > 4000 ||
+        (role !== 'explore' && role !== 'review' && role !== 'test-plan') ||
+        Object.keys(args).some((key) => !['title', 'prompt', 'role'].includes(key))) {
       throw new Error('Provide a short title and a focused investigation prompt.')
     }
     if (httpBudget.remaining < 2) throw new Error('The turn has no request budget left for a sub-agent.')
@@ -322,7 +332,7 @@ export async function runTurn(parameters: LoopInput) {
       if (reply === 'reject') throw new Error('The user declined this delegation.')
       approved = true
     }
-    const result = await subagents.runTask({ title, prompt, parentMode: input.mode,
+    const result = await subagents.runTask({ title, prompt, role, parentMode: input.mode,
       parentSessionId: session.id, directory: session.directory, modelId: model.modelID, connection,
       parentBudget: httpBudget, signal, approved, onUsage: recordUsage })
     return { output: result.summary || 'Sub-agent returned no summary.', error: undefined }
@@ -341,10 +351,26 @@ export async function runTurn(parameters: LoopInput) {
       : ''
     const proseRewrite = isProseRewrite(input)
     const canUseTools = model.capabilities.tools && !proseRewrite
+    const shortcut = projectShortcut(input.text)
+    // Root rules are stable in the system prefix. Scoped rules travel in the
+    // tool exchange where they were discovered, including saved checkpoints.
+    const rootRules = canUseTools ? await projectRules(session.directory, '.', new Set(), signal, connection.apiKey) : ''
+    scopedRules.add('AGENTS.md')
+    const testHint = shortcut?.name === 'test' ? await testCommandHint(session.directory) : ''
+    const workflow = shortcut?.name === 'test'
+      ? '\nThe user ran /test. Run the relevant existing tests with run_command under the current permissions. Report observed passes and failures, including failing file paths and line numbers when the output identifies them. Do not edit code unless separately requested.' +
+        (testHint ? ` Detected project command: ${testHint}.` : ' Inspect the project test configuration to identify the command.')
+      : shortcut?.name === 'review'
+        ? '\nThe user ran /review. Start with git_changes, then inspect relevant files and report actionable findings with file and line. Stay read-only and state which tests were not run.'
+        : ''
+    const settled = resume ? parts.filter((part): part is ToolMessagePart => part.type === 'tool' && part.status !== 'running') : []
+    const resumeEvidence = settled.length ? '\nResumed turn. Check these settled outcomes against the current workspace, then take the next unfinished step toward the original request. Avoid replaying completed writes or passing tests without a reason:\n' +
+      summarizeToolProgress([settled.map(toolProgress)], 1, 480).map(({ content }) => content).join('\n') : ''
     const githubAvailable = Boolean(canUseTools && await github?.isAvailable?.(session.directory, signal))
     const system: ProviderMessage = {
       role: 'system',
-      content: proseRewrite ? proseRewritePrompt : systemPrompt(session.directory, environment, input.mode, input.replyStyle, githubAvailable) + rollbackContext + skillPrompt,
+      content: proseRewrite ? proseRewritePrompt : [systemPrompt(session.directory, environment, input.mode, input.replyStyle, githubAvailable),
+        rollbackContext + skillPrompt, rootRules, workflow, resumeEvidence].filter(Boolean).join('\n'),
     }
     const builtinTools = canUseTools
       ? toolDefinitions(input.mode, available.length > 0, githubAvailable, computer?.config(), Boolean(model.capabilities.input?.includes('image')))
@@ -552,10 +578,22 @@ export async function runTurn(parameters: LoopInput) {
       }]
       await archiveStep('running-tools')
       toolsStarted = performance.now()
+      const rulesAlreadySent = new Set(scopedRules)
+      async function discoverWriteRules(files: string[]) {
+        const inspected = new Set(rulesAlreadySent)
+        const guidance: string[] = []
+        for (const directory of new Set(files.map((file) => path.dirname(file)))) {
+          const rules = await projectRules(session.directory, directory, inspected, signal, connection.apiKey)
+          if (rules) guidance.push(rules)
+        }
+        for (const rule of inspected) scopedRules.add(rule)
+        return guidance.join('\n')
+      }
       const execute = async (call: typeof result.toolCalls[number], index: number) => {
         signal.throwIfAborted()
         let args: Record<string, unknown> = {}
         let argumentError: unknown
+        let writeRules = ''
         try {
           args = argumentsObject(call.function.arguments)
         } catch (error) {
@@ -588,7 +626,11 @@ export async function runTurn(parameters: LoopInput) {
                   root: session.directory, engineDirectory, sessionId: session.id, turnId: assistant.id, partId: part.id,
                   signal, checkpoints, commandLogs, approvals, permissions, computer,
                   modelSupportsVision: Boolean(model.capabilities.input?.includes('image')),
-                  hooks, skills, github, web, webSecrets: [connection.apiKey ?? ''], selectedSkills: input.skills, mode: input.mode,
+                  hooks, skills, github, web, renderPdf, webSecrets: [connection.apiKey ?? ''], selectedSkills: input.skills, mode: input.mode,
+                  beforeWrite: async (files) => {
+                    writeRules = await discoverWriteRules(files)
+                    if (writeRules) throw new Error('Review the newly discovered project rules, then retry the edit. No files were written.')
+                  },
                   onApproval: (request) => emit({ type: 'approval-request', request }),
                   onOutput: (stream, content) => emit({ type: 'tool-output', category: 'command', partId: part.id, content, stream }),
                   onCommandComplete: (result) => { if (result && part.category === 'command') Object.assign(part, result) },
@@ -613,7 +655,10 @@ export async function runTurn(parameters: LoopInput) {
         if (part.error) part.error = redactProviderError(part.error, connection.apiKey)
         if (part.category === 'command' && !part.outcome) part.outcome = 'not-run'
         emit({ type: 'tool-end', category: part.category, part: { ...part } })
-        const output = [part.error, part.content].filter(Boolean).join('\n')
+        const scoped = !part.error && typeof args.path === 'string' && ['read_file', 'list_dir', 'search_text', 'typescript_symbols'].includes(part.name)
+          ? await projectRules(session.directory, ['read_file', 'typescript_symbols'].includes(part.name) ? path.dirname(args.path) : args.path, scopedRules, signal)
+          : ''
+        const output = [part.error, part.content, scoped, writeRules].filter(Boolean).join('\n')
         const source = pluginTools.has(part.name) ? 'mcp-result'
           : extTools.has(part.name) || part.name === delegate.function.name ? 'plugin-result'
           : isComputerTool(part.name) ? 'computer-output'

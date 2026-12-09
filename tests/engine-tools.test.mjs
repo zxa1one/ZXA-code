@@ -68,8 +68,11 @@ test('four UI permission modes map to their tool gates', () => {
   for (const command of ['npm install left-pad', 'npm version patch', 'git stash', 'git commit -m wip', 'git push', 'rm -rf dist', 'echo hi', 'npm test && rm -rf /tmp/x']) {
     assert.equal(permissionFor('auto-edit', 'run_command', command), 'ask', command)
   }
-  assert.deepEqual(toolDefinitions('plan').map(({ function: tool }) => tool.name), ['list_dir', 'read_file', 'search_text', 'web_fetch', 'web_search'])
-  assert.equal(toolDefinitions('ask').length, 9)
+  assert.deepEqual(toolDefinitions('plan').map(({ function: tool }) => tool.name), ['git_changes', 'list_dir', 'read_file', 'search_text', 'typescript_symbols', 'web_fetch', 'web_search'])
+  assert.equal(toolDefinitions('ask').length, 12)
+  assert.ok(toolDefinitions('ask').some(({ function: tool }) => tool.name === 'create_document'))
+  assert.equal(permissionFor('ask', 'create_document'), 'ask')
+  assert.equal(permissionFor('auto-edit', 'create_document'), 'allow')
   assert.equal(toolDefinitions('plan', false, true).some(({ function: fn }) => fn.name === 'github_api'), true)
   assert.equal(permissionFor('plan', 'github_api', 'GET'), 'allow')
   assert.equal(permissionFor('plan', 'github_api', 'POST'), 'deny')

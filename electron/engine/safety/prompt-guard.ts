@@ -3,6 +3,7 @@ import { detectSecretPatterns, redactSecrets } from './redaction.js'
 export type DataOrigin =
   | 'user'
   | 'workspace-file'
+  | 'attachment'
   | 'command-output'
   | 'mcp-result'
   | 'plugin-result'

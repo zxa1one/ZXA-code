@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { smokeChatCharts } from './smoke-chat-charts.mjs'
+import { smokeChatDocuments } from './smoke-chat-documents.mjs'
 
 const require = createRequire(import.meta.url)
 const binary = process.env.ZXA_ELECTRON_BINARY || require('electron')
@@ -134,6 +135,7 @@ try {
     }
   }
   const charts = await smokeChatCharts({ evaluate, wait, workspace })
+  const documents = await smokeChatDocuments({ evaluate, wait, workspace })
   const visible = await wait(() => evaluate(`[...document.querySelectorAll('button[aria-label]')].some(
     (button) => /(?:settings|设置)/i.test(button.getAttribute('aria-label')))`), 'settings button')
   assert.equal(visible, true)
@@ -161,7 +163,7 @@ try {
   const navigation = await evaluate('performance.getEntriesByType("navigation")[0]?.domInteractive')
   console.log(JSON.stringify({ platform: process.platform, architecture: process.arch,
     app: info.version, engine: info.engineVersion, readyMs, settingsMs: Math.round(performance.now() - settingsStarted),
-    documentInteractiveMs: navigation, histories, charts, themePalettes: colors.size }))
+    documentInteractiveMs: navigation, histories, charts, documents, themePalettes: colors.size }))
 } finally {
   socket?.close()
   if (desktop.exitCode === null && desktop.signalCode === null) {

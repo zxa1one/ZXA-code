@@ -29,6 +29,7 @@ export interface TurnResume {
   partCount: number
   state: 'waiting-model' | 'running-tools' | 'failed'
   partialText?: string
+  projectRules?: string[]
 }
 
 export interface StoredSession extends Omit<SessionInfo, 'busy'> {
@@ -48,8 +49,8 @@ export function resumableTurn(session: StoredSession, turnId: string) {
 }
 
 export function sessionInfo(session: StoredSession, busy = false): SessionInfo {
-  const { id, projectId, directory, title, updatedAt, pinned } = session
-  return { id, projectId, directory, title, updatedAt, ...(pinned ? { pinned } : {}), busy }
+  const { id, projectId, directory, title, updatedAt, pinned, worktree } = session
+  return { id, projectId, directory, title, updatedAt, ...(pinned ? { pinned } : {}), ...(worktree ? { worktree } : {}), busy }
 }
 
 export class Sessions {
@@ -76,13 +77,14 @@ export class Sessions {
     }
   }
 
-  async create(input: { projectId: string; directory: string; title: string }) {
+  async create(input: Pick<SessionInfo, 'projectId' | 'directory' | 'title' | 'worktree'>) {
     const session: StoredSession = {
       schemaVersion: 1,
       id: randomUUID(),
       projectId: input.projectId,
       directory: input.directory,
       title: input.title,
+      ...(input.worktree ? { worktree: input.worktree } : {}),
       updatedAt: Date.now(),
       messages: [],
       turns: [],

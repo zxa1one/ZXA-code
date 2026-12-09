@@ -17,6 +17,7 @@ import {
   Trash2,
   FolderGit2,
   FolderPlus,
+  GitBranch,
   GitPullRequest,
   MessageSquare,
   Plus,
@@ -172,6 +173,8 @@ export function Sidebar() {
   const openPullRequest = useAppStore((state) => state.openPullRequest)
   const pullRequestIssue = !selectedProjectPath ? 'project-required' : pullRequestsMatchProject ? pullRequestsError : null
   const newChat = useAppStore((state) => state.newChat)
+  const newWorktreeChat = useAppStore((state) => state.newWorktreeChat)
+  const creatingChat = useAppStore((state) => Boolean(state.creationKey))
   const openSession = useAppStore((state) => state.openSession)
   const openSearch = useAppStore((state) => state.openSearch)
   const openSettings = useAppStore((state) => state.openSettings)
@@ -778,6 +781,16 @@ export function Sidebar() {
                               </MotionButton>
                               <MotionButton
                                 type="button"
+                                disabled={creatingChat}
+                                onClick={() => void newWorktreeChat(group.project!, t('sidebar.newWorktreeChat'))}
+                                aria-label={t('sidebar.newWorktreeChat')}
+                                title={t('sidebar.worktreeFromHead')}
+                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
+                              >
+                                <GitBranch size={12} strokeWidth={1.8} />
+                              </MotionButton>
+                              <MotionButton
+                                type="button"
                                 onClick={() => confirmRemoveProject(group.project!)}
                                 aria-label={t('sidebar.removeProject', {
                                   project: group.project.name,
@@ -856,7 +869,7 @@ export function Sidebar() {
                                             active ? 'text-primary' : 'text-muted-fg',
                                           )}
                                         />
-                                        <span className="truncate">{session.title}</span>
+                                        <span className="truncate" title={session.worktree?.branch}>{session.title}</span>
                                         {session.pinned && <Pin size={12} className="ml-auto shrink-0 text-muted-fg" aria-label={t('sidebar.pinned')} />}
                                         {running && (
                                           <span className="ml-auto h-[5px] w-[5px] shrink-0 animate-soft-pulse rounded-full bg-accent" />

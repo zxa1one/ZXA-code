@@ -160,6 +160,13 @@ const runtimeCandidates = [
   path.join(homedir(), '.local', 'bin'), path.dirname(process.execPath),
 ]
 
+function macNodePackageRuntime() {
+  const localBin = path.join(homedir(), '.local', 'tools', 'node', 'bin')
+  const bins = process.versions.electron ? [localBin] : [localBin, path.dirname(process.execPath)]
+  // npm's launcher in bin resolves into its own package beside bin.
+  return bins.flatMap((bin) => [bin, path.resolve(bin, '..', 'lib', 'node_modules', 'npm')])
+}
+
 async function macElectronRuntime() {
   if (!process.versions.electron) return
   const executable = await realpath(process.execPath)
@@ -235,7 +242,7 @@ export async function prepareSandbox(options: {
     if (root && (root === path.parse(root).root || (protectedPath && (sandboxContains(root, protectedPath) || sandboxContains(protectedPath, root))))) {
       throw new EngineError('sandbox-scope', '沙箱工作目录过宽或包含引擎凭据。请选择具体项目。', 'The sandbox workspace is too broad or contains engine credentials. Select a specific project.')
     }
-    const runtime = await existing(runtimeCandidates)
+    const runtime = await existing(backend === 'seatbelt' ? [...runtimeCandidates, ...macNodePackageRuntime()] : runtimeCandidates)
     const literals = await existing(options.readableFiles ?? [])
     const allowedFiles: string[] = []
     for (const file of literals) {

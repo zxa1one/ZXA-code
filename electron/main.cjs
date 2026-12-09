@@ -23,6 +23,7 @@ const { electronCredentialVault, keychainCredentialVault } = require('../dist-el
 const { ZEngine } = require('../dist-electron/index.js')
 const { registerEngineIpc } = require('./engine-ipc.cjs')
 const { createCompletionNotifier } = require('./completion-notifications.cjs')
+const { createPdfRenderer } = require('./document-renderer.cjs')
 const { createTrayImage } = require('./trayIcon.cjs')
 const { createGitHub, createKeychain, createCredentialStore } = require('./github.cjs')
 const { checkLatestRelease } = require('./update-check.cjs')
@@ -686,6 +687,7 @@ if (!gotSingleInstanceLock) {
     }
     engine = new ZEngine(path.join(dataHome, '.zcode'), handleEngineEvent, {
       github, credentialVault, nativePermissions,
+      renderPdf: createPdfRenderer(BrowserWindow),
       web: { resolveSystemProxy: (url) => session.defaultSession.resolveProxy(url) },
     })
     void engine.initialize().catch((error) => console.error('[zcode] Z Engine storage:', error.message))
