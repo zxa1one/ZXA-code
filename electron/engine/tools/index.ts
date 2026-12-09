@@ -413,7 +413,7 @@ export async function executeTool(tool: string, input: Record<string, unknown>, 
       sessionId: context.sessionId,
       signal,
       modelSupportsVision: context.modelSupportsVision,
-      confirmUpload: async (summary) => {
+      confirmUpload: evaluation.policy.approval === 'auto-user' ? undefined : async (summary) => {
         const reply = await context.approvals.waitDecision({
           sessionID: context.sessionId,
           action: 'computer_screenshot',

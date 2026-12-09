@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { ZEngine } from '../dist-electron/index.js'
+import { VERSION, ZEngine } from '../dist-electron/index.js'
 import { recentHistory } from '../dist-electron/core/loop.js'
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { isProseRewrite } from '../dist-electron/core/rewrite.js'
@@ -401,7 +401,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   t.after(() => { server.closeAllConnections(); server.close() })
   const baseUrl = `http://127.0.0.1:${server.address().port}/v1`
   await engine.initialize()
-  assert.deepEqual(engine.status(), { status: 'connected', version: '5.0' })
+  assert.deepEqual(engine.status(), { status: 'connected', version: VERSION })
   assert.deepEqual(await engine.listSessions(), [])
   assert.deepEqual((await engine.probe({ mode: 'models', baseUrl, apiKey: 'test-key', language: 'en-US' })).models, ['mock'])
   assert.equal((await engine.probe({ mode: 'test', baseUrl, model: 'mock', apiKey: 'test-key', language: 'zh-CN' })).ok, true)

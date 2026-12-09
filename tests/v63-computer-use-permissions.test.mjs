@@ -98,15 +98,72 @@ test('PermissionEngine enforces four-mode matrix, outside-workspace approval, di
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'plugin:exec', resource: 'ext:tool', source: 'plugin' }).decision, 'ask')
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'mcp:call', resource: 'mcp__s__t', source: 'mcp' }).decision, 'ask')
 
-  // High-risk / irreversible operations MUST require confirmation even in full-access
+  // High-risk file and shell operations retain their approval rules.
   assert.ok(highRiskOperation('file:delete', outsideFile))
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'file:delete', resource: outsideFile }).decision, 'ask')
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'rm -rf tmpdir', command: 'rm -rf tmpdir' }).decision, 'ask')
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'sudo ls', command: 'sudo ls' }).decision, 'ask')
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'defaults write com.apple.finder foo 1', command: 'defaults write com.apple.finder foo 1' }).decision, 'ask')
-  assert.equal(perms.evaluate({ mode: 'full-access', action: 'computer:input', resource: 'click confirm payment', command: 'pay order' }).decision, 'ask')
   // Destructive system commands stay hard-denied
   assert.equal(perms.evaluate({ mode: 'full-access', action: 'shell:exec', resource: 'rm -rf /', command: 'rm -rf /' }).decision, 'deny')
+})
+
+test('full-access desktop tools execute without approval while other modes retain their gates', async (t) => {
+  const engineDir = await tempDir(t, 'zxa-cu-policy-')
+  const root = await tempDir(t, 'zxa-cu-project-')
+  const permissions = new PermissionEngine(engineDir)
+  const calls = []
+  const computer = new ComputerUseController(engineDir, {
+    adapter: {
+      async click({ x, y }) { calls.push(['click', x, y]); return 'clicked' },
+      async hotkey({ keys }) { calls.push(['hotkey', keys]); return 'key sent' },
+      async screenshot({ outputPath }) {
+        calls.push(['screenshot'])
+        return { filePath: outputPath, mimeType: 'image/png', width: 8, height: 8, redactedCount: 0 }
+      },
+    },
+  })
+  await computer.updateConfig({
+    enabled: true,
+    capabilities: { screen: true, accessibility: true },
+    confirmScreenshotUpload: true,
+  })
+  const approvals = new ApprovalGate()
+  const prompted = []
+  const context = {
+    root, engineDirectory: engineDir, mode: 'full-access', sessionId: 'computer-policy-test',
+    signal: new AbortController().signal, permissions, approvals, computer, modelSupportsVision: true,
+    onApproval(request) {
+      prompted.push(request.action)
+      approvals.reply(request.sessionID, request.id, 'allow')
+    },
+  }
+
+  await executeTool('computer_click', { x: 212, y: 589 }, context)
+  await executeTool('computer_hotkey', { keys: ['7'] }, context)
+  await executeTool('computer_screenshot', {}, context)
+  assert.deepEqual(calls, [['click', 212, 589], ['hotkey', ['7']], ['screenshot']])
+  assert.deepEqual(prompted, [])
+
+  const delegated = {
+    mode: 'full-access', source: 'subagent', action: 'computer:input', resource: 'computer_click:{"x":212,"y":589}',
+  }
+  assert.equal(permissions.evaluate(delegated).decision, 'ask')
+  assert.equal(permissions.evaluate({
+    ...delegated, ceiling: { allowedActions: new Set(), allowNetwork: false, allowShell: false, allowWrite: false },
+  }).decision, 'deny')
+  await assert.rejects(executeTool('computer_click', { x: 212, y: 589 }, { ...context, mode: 'plan' }), /plan blocks/)
+  assert.deepEqual(prompted, [])
+
+  for (const mode of ['ask', 'auto-edit']) {
+    await executeTool('computer_hotkey', { keys: ['7'] }, { ...context, mode })
+  }
+  await executeTool('computer_screenshot', {}, { ...context, mode: 'ask' })
+  assert.deepEqual(prompted, ['computer_hotkey', 'computer_hotkey', 'computer_screenshot', 'computer_screenshot'])
+
+  computer.emergencyStop()
+  await assert.rejects(executeTool('computer_click', { x: 212, y: 589 }, context), /Emergency Stop/i)
+  assert.equal(calls.filter(([name]) => name === 'click').length, 1)
 })
 
 test('real outside-workspace file read/write and host-user command execution work in full-access while protecting credentials and engine data', async (t) => {

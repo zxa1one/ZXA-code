@@ -46,7 +46,7 @@ export const permissionModes: PermissionOption[] = [
   {
     id: 'full',
     name: 'Full access',
-    description: '按系统用户权限操作普通文件和运行宿主机命令；高危操作和第三方工具仍需确认或拦截',
+    description: '内置电脑控制直接运行。文件和终端使用系统用户权限，系统级高风险命令及第三方工具仍受权限规则约束',
   },
 ]
 export const userBubbleTints = {

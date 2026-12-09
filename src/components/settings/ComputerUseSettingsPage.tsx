@@ -340,12 +340,12 @@ export function ComputerUseSettingsPage() {
         <div className="flex items-center justify-between gap-4">
           <div>
             <div className="text-[13px] font-medium text-primary">
-              {zh ? '截图发送外部模型前需确认' : 'Confirm before uploading screenshots'}
+              {zh ? '其他权限模式下，截图外发前需确认' : 'Confirm screenshot uploads in other permission modes'}
             </div>
             <p className="mt-0.5 text-[12px] text-secondary">
               {zh
-                ? '不支持视觉输入的模型不会伪造视觉能力，将自动引导使用结构化控件树（computer_ui_tree）。'
-                : 'Non-vision models never fake visual perception and are guided to use structured UI trees.'}
+                ? '完全访问下，内置电脑控制直接运行，包括截图。仅支持文字的模型可使用结构化控件树。'
+                : 'In Full access, built-in computer controls run without approval, including screenshots. Text-only models can use the structured UI tree.'}
             </p>
           </div>
           <input

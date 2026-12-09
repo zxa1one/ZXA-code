@@ -183,8 +183,8 @@ function shellPathOperands(command: string, cwd?: string) {
 }
 
 /**
- * Identify high-risk / irreversible operations that ALWAYS require explicit user
- * confirmation even when full-access mode is enabled.
+ * Identify high-risk operations for the approval policy. The permission engine
+ * handles the first-party Computer Use policy before applying this check.
  *
  * Full-access deliberately auto-approves cleanup of temp directories and build
  * artefacts inside the project; deleting anything else under the user's home

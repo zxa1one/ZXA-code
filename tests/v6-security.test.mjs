@@ -361,6 +361,7 @@ test('system prompts describe all four security levels without misleading restri
   assert.doesNotMatch(full, /no network access/i)
   assert.doesNotMatch(full, /ask the user to select it/i)
   assert.match(full, /privilege elevation/i)
+  assert.match(full, /Computer Use tools.*without app approval/)
   assert.match(full, /third-party/i)
 })
 

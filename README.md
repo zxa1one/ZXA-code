@@ -2,6 +2,13 @@
 
 面向 macOS 与 Windows 的本地 AI 编程客户端。Z Engine 内置于 Electron 主进程，负责模型调用、流式对话、工具执行、权限审批和文件快照。配置、会话和用量留在本机，模型请求由主进程直达用户配置的端点。
 
+## v6.6.1 · Z Engine 5.1 · 2026-12-09
+
+- **减少电脑控制审批**：「完全访问」下，已开启的内置桌面工具可连续点击、输入、切换窗口和截图。系统授权和紧急停止仍生效。
+- **核对执行结果**：模型在操作前确认目标窗口，操作后核对界面结果。其他权限档位沿用原有审批规则。
+
+[完整更新日志](docs/v6.6.1/CHANGELOG.md) · [公开安装包](https://github.com/zxa1one/ZXA-code-release/releases/tag/v6.6.1)
+
 ## v6.6.0 · Z Engine 5.0 · 2026-12-09
 
 - **界面**：侧栏用状态灯表示连接情况，折叠统一由顶栏控制。「外观」新增 VS Code、GitHub、Nord 和 Paper，原配色命名为 ZXA。设置将扩展、权限、备份等归入可展开的「高级设置」。
@@ -158,7 +165,7 @@ npm run dist:mac
 产物：
 
 - `release/mac-arm64/ZXA code.app`
-- `release/ZXA.code-6.6.0-arm64.dmg`
+- `release/ZXA.code-6.6.1-arm64.dmg`
 
 默认构建使用 ad-hoc 签名。通过 Developer ID 签名和 Apple 公证的发行包可由 Gatekeeper 验证。
 
@@ -170,8 +177,8 @@ npm run dist:win
 
 产物：
 
-- `release/ZXA.code-6.6.0-x64-setup.exe`
-- `release/ZXA.code-6.6.0-arm64-setup.exe`
+- `release/ZXA.code-6.6.1-x64-setup.exe`
+- `release/ZXA.code-6.6.1-arm64-setup.exe`
 - `release/win-unpacked/ZXA code.exe`
 
 在 Windows 主机上构建会通过 rcedit 写入 exe 图标和版本信息；在 macOS 上交叉构建（需要 wine）会跳过该步骤。未签名的安装包首次运行会触发 SmartScreen 提示，签名需要配置 `CSC_LINK` / `CSC_KEY_PASSWORD`。

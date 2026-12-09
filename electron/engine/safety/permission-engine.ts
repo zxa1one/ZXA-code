@@ -145,6 +145,7 @@ export class PermissionEngine {
   evaluate(request: PermissionEvaluationRequest): PermissionEvaluationResult {
     const source = request.source ?? 'builtin'
     const policy = resolvePermissionPolicy(request.mode, source)
+    const computerAction = COMPUTER_READ_ACTIONS.has(request.action) || COMPUTER_MUTATION_ACTIONS.has(request.action)
     const finish = (
       decision: PermissionDecision,
       reason: string,
@@ -206,7 +207,13 @@ export class PermissionEngine {
       return finish('deny', `Permission mode plan blocks ${request.action}.`)
     }
 
-    // 5. High-risk / irreversible operations ALWAYS require explicit user confirmation (never bypassed by grants or full-access).
+    // Full access authorizes the first-party computer controls for the turn.
+    // The controller still checks its capability switches and stops on revocation.
+    if (computerAction && policy.approval === 'auto-user') {
+      return finish('allow', `${request.action} allowed in full-access mode (first-party).`)
+    }
+
+    // 5. Require confirmation for the remaining high-risk operations before consulting saved grants.
     const highRiskReason = highRiskOperation(request.action, riskResource, request.command, guardOptions)
     if (highRiskReason) {
       return finish('ask', highRiskReason, { highRisk: true })
@@ -265,12 +272,9 @@ export class PermissionEngine {
         : finish('ask', `Outside-workspace file read requires approval in ${request.mode} mode.`)
     }
 
-    // 12. Computer Use actions: full-access allows non-high-risk first-party actions (subject to ComputerUseController toggles & OS permissions);
-    //     ask & auto-edit require explicit user approval.
-    if (COMPUTER_READ_ACTIONS.has(request.action) || COMPUTER_MUTATION_ACTIONS.has(request.action)) {
-      return policy.approval === 'auto-user'
-        ? finish('allow', `${request.action} allowed in full-access mode (first-party).`)
-        : finish('ask', `${request.action} requires user approval in ${request.mode} mode.`)
+    // 12. Ask and auto-edit require explicit authorization for Computer Use.
+    if (computerAction) {
+      return finish('ask', `${request.action} requires user approval in ${request.mode} mode.`)
     }
 
     // 13. Auto-approved development commands remain confined to the project sandbox.
