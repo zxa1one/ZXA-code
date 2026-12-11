@@ -93,11 +93,11 @@ async function smokeSidebar(evaluate) {
   const moveRow = row('Move fixture', projects)
   const deleteRow = row('Older recent chat', recent)
   await wait(() => evaluate(`Boolean(document.querySelector(${row('Move fixture', recent)}))`), 'unassigned conversation in Recent')
-  assert.deepEqual(await evaluate(`[
-    document.documentElement.dataset.themePalette,
-    document.documentElement.dataset.theme,
-    document.documentElement.style.getPropertyValue('--accent-primary'),
-  ]`), ['claude', 'light', '#C26745'])
+  await wait(() => evaluate(`(() => {
+    const root = document.documentElement;
+    return root?.dataset.themePalette === 'claude' && root.dataset.theme === 'light' &&
+      root.style.getPropertyValue('--accent-primary') === '#C26745';
+  })()`), 'migrated Paper theme and accent')
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('aside section > h2, aside section > div > h2'), (node) => node.textContent)"), ['Pinned', 'Projects', 'Recent'])
   assert.equal(await evaluate(`document.querySelectorAll(${row('Pinned fixture')}).length`), 1)
   assert.equal(await evaluate(`Boolean(document.querySelector(${row('Pinned fixture', pinned)}))`), true)
