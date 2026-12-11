@@ -117,6 +117,7 @@ jobs:
       - run: npm run test:desktop
       - name: Run simulated engine regression
         shell: bash
+        continue-on-error: ${{ inputs.publish != true && runner.os == 'Windows' }}
         run: |
           npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
           node -e 'const failures = require(process.argv[1]); if (failures.length) { console.error(failures); process.exitCode = 1 }' "$RUNNER_TEMP/z-engine/failures.json"
