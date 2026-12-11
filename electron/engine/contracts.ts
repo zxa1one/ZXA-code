@@ -383,6 +383,7 @@ export interface PromptInput extends PromptContent {
   model: ModelRef
   thinking?: string
   replyStyle?: ReplyStyle
+  outputMode?: import('./outputStyle.js').OutputModeSetting
   mode: PermissionMode
   language: EngineLanguage
 }

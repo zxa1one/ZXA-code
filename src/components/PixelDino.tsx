@@ -6,17 +6,19 @@ import { useAppStore } from '../store/useAppStore'
 
 interface PixelDinoProps {
   className?: string
+  height?: number
   blinking?: boolean
   tailWag?: boolean
 }
 
-export function PixelDino({ className, blinking = false, tailWag = false }: PixelDinoProps) {
+export function PixelDino({ className, height, blinking = false, tailWag = false }: PixelDinoProps) {
   return (
     <svg
       viewBox={`0 0 ${dino.width} ${dino.height}`}
       fill="none"
       aria-hidden="true"
       shapeRendering="crispEdges"
+      style={height === undefined ? undefined : { height, width: height * dino.width / dino.height }}
       className={cn('h-4 w-4 text-[var(--dino-ink)]', className)}
     >
       {dino.rows.flatMap((row, y) =>
@@ -102,11 +104,11 @@ export function PixelDinoSettingsButton({
       whileTap={reducedMotion ? { scale: 0.98 } : { scale: 0.94, y: 1, rotate: 0 }}
       transition={{ type: 'spring', stiffness: 460, damping: 26, mass: 0.7 }}
       className={cn(
-        'group relative flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-[10px] transition-colors duration-150 hover:bg-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-sidebar)]',
+        'group relative flex size-10 shrink-0 items-center justify-center rounded-[10px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--bg-sidebar)]',
         className,
       )}
     >
-      <PixelDino className="h-[30px] w-auto shrink-0" blinking={blinking} tailWag={tailWag} />
+      <PixelDino className="shrink-0" height={36} blinking={blinking} tailWag={tailWag} />
     </motion.button>
   )
 }

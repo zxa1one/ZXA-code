@@ -9,7 +9,7 @@ import { useI18n } from '../i18n/useI18n'
 import { cn } from '../lib/cn'
 import { composerKey, emptyDraft, hasDraftContent } from '../lib/composer'
 import { pressSpring } from '../lib/motion'
-import { modelSupportsThinking, useAppStore } from '../store/useAppStore'
+import { useAppStore } from '../store/useAppStore'
 import { PromptPills } from './chat/PromptPills'
 import { FileSuggestions, useFileSuggestions } from './composer/FileSuggestions'
 import { MessageQueue } from './composer/MessageQueue'
@@ -18,7 +18,6 @@ import { PermissionPicker } from './composer/PermissionPicker'
 import { SkillSuggestions, useSkillSuggestions } from './composer/SkillSuggestions'
 import { PixelDino } from './PixelDino'
 import { MotionButton } from './ui/MotionButton'
-import { ThinkingSlider } from './ui/ThinkingSlider'
 
 const MAX_FILES = 4
 const MAX_FILE_BYTES = 10 * 1024 * 1024
@@ -33,11 +32,7 @@ function readAttachment(file: File) {
 }
 
 export function Composer() {
-  const selectedModel = useAppStore((state) => state.models.find((item) => item.id === state.selectedModelId))
-  const selectedThinkingLevel = useAppStore((state) => state.selectedThinkingLevel)
-  const setSelectedThinkingLevel = useAppStore((state) => state.setSelectedThinkingLevel)
-  const thinkingSupported = modelSupportsThinking(selectedModel)
-  const { language, t } = useI18n()
+  const { t } = useI18n()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const composing = useRef(false)
@@ -212,10 +207,10 @@ export function Composer() {
           <motion.div
             initial={{ opacity: 0, y: 7 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 9 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="absolute bottom-full right-7 z-20 mb-[-1px] origin-bottom"
+            className="absolute bottom-full right-7 z-20 mb-[-3px] origin-bottom"
           >
             <motion.div whileHover={{ y: -4 }} transition={pressSpring} className="cursor-default">
-              <PixelDino className="h-10 w-auto" />
+              <PixelDino height={64} />
             </motion.div>
           </motion.div>
         )}
@@ -345,7 +340,7 @@ export function Composer() {
         />
 
         <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5">
-          <div className="flex min-w-0 items-center gap-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-0.5 gap-y-1">
             <input
               ref={fileInput} type="file" multiple className="hidden"
               accept="image/*,.pdf,.docx,.doc,.txt,.md,.ts,.tsx,.js,.jsx,.json,.csv,.css,.html,.py,.go,.rs,.java,.sh"
@@ -358,26 +353,14 @@ export function Composer() {
               <Paperclip size={14} strokeWidth={1.7} />
             </MotionButton>
             <span className="mx-1.5 h-3.5 w-px bg-line" />
-            <ModelPicker />
-            {selectedModel && thinkingSupported && (
-              <>
-                <span className="mx-1.5 h-3.5 w-px bg-line" />
-                <ThinkingSlider
-                  compact
-                  options={selectedModel.thinkingOptions}
-                  value={selectedThinkingLevel}
-                  onChange={setSelectedThinkingLevel}
-                  label={language === 'zh-CN' ? '思考强度（仅当前对话）' : 'Thinking intensity (this chat)'}
-                />
-              </>
-            )}
             <PermissionPicker />
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <ModelPicker />
             <AnimatePresence mode="popLayout" initial={false}>
               {(!streaming || canSubmit) && (
-                <motion.div key="send" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }}
+                <motion.div key="send" className="shrink-0" initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }}
                   exit={{ opacity: 0, scale: 0.85 }} transition={pressSpring}>
                   <MotionButton type="submit" disabled={!canSubmit} title={submitLabel} aria-label={submitLabel}
                     className={cn('flex h-[30px] w-[30px] items-center justify-center rounded-[var(--radius-control)] transition-colors',
@@ -388,7 +371,7 @@ export function Composer() {
                 </motion.div>
               )}
               {streaming && (
-                <motion.div key="stop" initial={{ opacity: 0, scale: 0.7, rotate: -12 }} animate={{ opacity: 1, scale: 1, rotate: 0 }}
+                <motion.div key="stop" className="shrink-0" initial={{ opacity: 0, scale: 0.7, rotate: -12 }} animate={{ opacity: 1, scale: 1, rotate: 0 }}
                   exit={{ opacity: 0, scale: 0.7, rotate: 12 }} transition={pressSpring}>
                   <MotionButton type="button" onClick={() => void abort()}
                     title={t('composer.stopGenerating')} aria-label={t('composer.stopGenerating')}

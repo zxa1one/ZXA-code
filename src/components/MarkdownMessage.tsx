@@ -7,6 +7,7 @@ import { Download, FileCode2, FileJson, FileText, Terminal } from 'lucide-react'
 import type { FileLocation } from '../../electron/engine/contracts'
 import { chartFence } from '../../electron/engine/core/chart'
 import { replyLinkType } from '../../electron/engine/reply-links'
+import { cn } from '../lib/cn'
 import { fileName } from '../lib/composer'
 import { useI18n } from '../i18n/useI18n'
 import { getDesktopBridge } from '../services/zEngine'
@@ -90,6 +91,7 @@ function InlineCodeChip({ code, onOpenLocation }: { code: string; onOpenLocation
         onClick={() => onOpenLocation?.(location)}
         title={t('markdown.openLocation', { location: code })}
         aria-label={t('markdown.openLocation', { location: code })}
+        data-inline-code
         className="mx-[1px] inline-flex max-w-full items-center gap-1 rounded-[5px] border border-[var(--chat-inline-path-border)] bg-[var(--chat-inline-path-bg)] px-1.5 py-[1px] align-baseline font-mono text-[0.84em] leading-[1.45] text-[var(--chat-inline-path)] transition-colors hover:border-line-focus hover:bg-hover"
       >
         <Icon size={11.5} className="shrink-0 opacity-85" aria-hidden="true" />
@@ -166,10 +168,11 @@ export function answerPlainText(content: string) {
     .trim()
 }
 
-export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, interactiveCharts = false, streaming = false }: {
+export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, assistantProse = false, interactiveCharts = false, streaming = false }: {
   content: string
   onOpenLocation?: OpenLocation
   onSaveReplyFile?: (href: string) => Promise<void>
+  assistantProse?: boolean
   interactiveCharts?: boolean
   streaming?: boolean
 }) {
@@ -177,33 +180,37 @@ export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, inte
   const linkStyle = 'text-[var(--chat-link)] underline decoration-[var(--chat-link)]/40 underline-offset-[3px] transition-colors hover:decoration-[var(--chat-link)]'
   const components = useMemo<Components>(() => ({
     h1: ({ children }) => (
-      <h1 className="mt-6 mb-2.5 text-[19px] font-semibold leading-[1.35] tracking-[-0.02em] text-[var(--chat-heading)] first:mt-0">
+      <h1 className="mb-3 mt-7 text-[1.45em] font-bold leading-[1.35] text-[var(--chat-heading)] first:mt-0">
         {children}
       </h1>
     ),
     h2: ({ children }) => (
-      <h2 className="mt-5 mb-2 text-[16.5px] font-semibold leading-[1.4] tracking-[-0.015em] text-[var(--chat-heading)] first:mt-0">
+      <h2 className="mb-2.5 mt-6 text-[1.28em] font-bold leading-[1.4] text-[var(--chat-heading)] first:mt-0">
         {children}
       </h2>
     ),
     h3: ({ children }) => (
-      <h3 className="mt-[18px] mb-1.5 text-[15px] font-semibold leading-[1.45] tracking-[-0.01em] text-[var(--chat-heading)] first:mt-0">
+      <h3 className="mb-2 mt-5 text-[1.16em] font-bold leading-[1.45] text-[var(--chat-heading)] first:mt-0">
         {children}
       </h3>
     ),
     h4: ({ children }) => (
-      <h4 className="mt-3.5 mb-1 text-[14.5px] font-semibold leading-[1.5] text-[var(--chat-heading)] first:mt-0">
+      <h4 className="mb-1.5 mt-4 text-[1.08em] font-bold leading-[1.5] text-[var(--chat-heading)] first:mt-0">
         {children}
       </h4>
     ),
-    p: ({ children }) => (
-      <p className="mt-3 whitespace-pre-wrap break-words text-[14.5px] leading-[1.78] text-[var(--chat-prose)] first:mt-0">
-        {children}
-      </p>
-    ),
-    strong: ({ children }) => (
-      <strong className="font-semibold text-[var(--chat-strong)]">{children}</strong>
-    ),
+    p: ({ children, node }) => {
+      const content = node?.children.filter((child) => child.type !== 'text' || child.value.trim())
+      const wholeParagraphBold = content?.length === 1 && content[0].type === 'element' &&
+        (content[0].tagName === 'strong' || content[0].tagName === 'b')
+      return (
+        <p className={cn('whitespace-pre-wrap break-words text-[14.5px] text-[var(--chat-prose)] first:mt-0',
+          assistantProse ? 'leading-[1.75]' : 'leading-[1.78]',
+          wholeParagraphBold ? 'markdown-bold-paragraph mt-5' : assistantProse ? 'mt-4' : 'mt-3')}>
+          {children}
+        </p>
+      )
+    },
     em: ({ children }) => (
       <em className="italic text-[var(--chat-prose)]">{children}</em>
     ),
@@ -239,7 +246,7 @@ export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, inte
       </ul>
     ),
     ol: ({ children }) => (
-      <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-[14.5px] leading-[1.75] text-[var(--chat-prose)] marker:font-mono marker:text-[13px] marker:text-muted-fg first:mt-0 [&_ul]:mt-1.5 [&_ol]:mt-1.5 [&_ol]:space-y-1.5">
+      <ol className="mt-2.5 list-decimal space-y-2 pl-5 text-[14.5px] leading-[1.75] text-[var(--chat-prose)] marker:text-[13px] marker:text-muted-fg first:mt-0 [&_ul]:mt-1.5 [&_ol]:mt-1.5 [&_ol]:space-y-1.5">
         {children}
       </ol>
     ),
@@ -283,10 +290,10 @@ export function MarkdownMessage({ content, onOpenLocation, onSaveReplyFile, inte
     code: ({ children }) => (
       <InlineCodeChip code={nodeText(children)} onOpenLocation={onOpenLocation} />
     ),
-  }), [interactiveCharts, onOpenLocation, onSaveReplyFile, streaming, t])
+  }), [assistantProse, interactiveCharts, onOpenLocation, onSaveReplyFile, streaming, t])
 
   return (
-    <div data-answer-copy="" className="min-w-0">
+    <div data-answer-copy="" className="min-w-0 text-[14.5px]">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components} urlTransform={(href, key) =>
         key === 'href' && onSaveReplyFile && replyLinkType(href) === 'file' ? href : defaultUrlTransform(href)}>
         {content}

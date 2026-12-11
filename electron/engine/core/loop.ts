@@ -9,6 +9,7 @@ import { mcpPermission } from '../ecosystem/mcp.js'
 import type { McpManager, McpTool } from '../ecosystem/mcp.js'
 import type { Skills } from '../ecosystem/skills.js'
 import { partitionReply } from '../reply.js'
+import { appendTurnStyleTag, DEFAULT_OUTPUT_MODE, STATIC_OUTPUT_STYLE_PROMPT } from '../outputStyle.js'
 import type { Checkpoints } from '../safety/checkpoint.js'
 import type { PermissionEngine } from '../safety/permission-engine.js'
 import { sanitizeToolOutput } from '../safety/prompt-guard.js'
@@ -99,8 +100,10 @@ export async function runTurn(parameters: LoopInput) {
     : ''
   const contextBudget = requestInputBudget(contextWindow(model.limit?.context))
   const handoffs = historyHandoffs(session.turns.filter(({ turnId }) => turnId !== assistant.id), session.messages, assistant.id)
-  const inputTokens = userTokens(userContent)
   const user: ProviderMessage = { role: 'user', content: userContent }
+  const outputMode = resume?.outputMode ?? input.outputMode ?? DEFAULT_OUTPUT_MODE
+  const requestUser: ProviderMessage = { role: 'user', content: appendTurnStyleTag(user.content, outputMode) }
+  const inputTokens = userTokens(requestUser.content)
   const history: ProviderMessage[] = resume ? [...resume.history] : [user]
   const toolGroups: ProviderMessage[][] = []
   for (const message of history.slice(1)) {
@@ -157,7 +160,7 @@ export async function runTurn(parameters: LoopInput) {
   function archiveStep(state: TurnResume['state'], prefix?: string) {
     const { model, messageId, turnId, mode, thinking, replyStyle, language } = input
     session.resume = {
-      state, input: { model, messageId, turnId, mode, thinking, replyStyle, language },
+      state, input: { model, messageId, turnId, mode, thinking, replyStyle, language }, outputMode,
       history: [user, ...toolGroups.flat()], completedSteps, partCount: durablePartCount,
       groupProgress: [...groupProgress], observations: [...observations], workspaceDenials, stalledRounds, softLimit,
       projectRules: [...scopedRules],
@@ -369,8 +372,11 @@ export async function runTurn(parameters: LoopInput) {
     const githubAvailable = Boolean(canUseTools && await github?.isAvailable?.(session.directory, signal))
     const system: ProviderMessage = {
       role: 'system',
-      content: proseRewrite ? proseRewritePrompt : [systemPrompt(session.directory, environment, input.mode, input.replyStyle, githubAvailable),
-        rollbackContext + skillPrompt, rootRules, workflow, resumeEvidence].filter(Boolean).join('\n'),
+      content: [
+        proseRewrite ? proseRewritePrompt : systemPrompt(session.directory, environment, input.mode, input.replyStyle, githubAvailable),
+        ...(proseRewrite ? [] : [rollbackContext + skillPrompt, rootRules, workflow, resumeEvidence]),
+        STATIC_OUTPUT_STYLE_PROMPT,
+      ].filter(Boolean).join('\n'),
     }
     const builtinTools = canUseTools
       ? toolDefinitions(input.mode, available.length > 0, githubAvailable, computer?.config(), Boolean(model.capabilities.input?.includes('image')))
@@ -478,7 +484,7 @@ export async function runTurn(parameters: LoopInput) {
           return await complete({
             connection,
             model: model.modelID,
-            messages: [instruction, ...previous.messages, user, ...compressedProgress, ...scopedHistory],
+            messages: [instruction, ...previous.messages, requestUser, ...compressedProgress, ...scopedHistory],
             tools,
             thinking: input.thinking,
             signal,

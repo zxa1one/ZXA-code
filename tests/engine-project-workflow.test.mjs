@@ -45,6 +45,7 @@ test('isolated chats and review diffs keep source edits and protected paths sepa
   const { temporary, root } = await fixture(t)
   const git = (...args) => run('git', ['-C', root, ...args])
   await git('init')
+  await git('config', '--local', 'core.autocrlf', 'false')
   await writeFile(path.join(root, 'src/example.ts'), 'export const value = 1\n')
   await writeFile(path.join(root, '.env'), 'REGRESSION_SECRET=test-only\n')
   await git('add', '--force', 'src/example.ts', '.env')

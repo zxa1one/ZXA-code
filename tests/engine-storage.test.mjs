@@ -379,7 +379,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
     const input = JSON.parse(raw)
     requests.push(input)
     const last = input.messages.at(-1)
-    if (last.content === 'stop now') {
+    if (last.content === 'stop now\n\n<turn_style>code</turn_style>') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream' })
       response.on('close', disconnect)
       response.write(`data: ${JSON.stringify({ choices: [], usage })}\n\n`)
@@ -443,7 +443,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal(engine.approvals.reply(id, shellApproval.request.id, 'allow'), true)
   const finish = await waiter(events, (event) => event.type === 'turn-finish')
   assert.match(requests[1].messages[0].content, /Omit greetings/)
-  assert.match(requests[1].messages[0].content, /Reply style: concise/)
+  assert.match(requests[1].messages[0].content, /Reply detail preference: concise/)
   assert.match(requests[1].messages[0].content, /Do not narrate, announce, or comment on tool calls/)
   assert.deepEqual(finish.message.parts.filter(({ type }) => type === 'text').map(({ phase, text }) => [phase, text]), [
     ['process', 'Fixture tool narration.'],
@@ -478,7 +478,7 @@ test('engine probes without a project, runs an approved turn, reverts snapshots,
   assert.equal((await engine.getSession(id)).messages[1].checkpoint, 'reverted')
   await engine.prompt(id, { ...template, messageId: 'user-2', turnId: 'turn-2', text: 'stop now', mode: 'plan', replyStyle: 'detailed' })
   await waiter(events, (event) => event.type === 'text-delta' && event.turnId === 'turn-2')
-  assert.match(requests.at(-1).messages[0].content, /Reply style: detailed/)
+  assert.match(requests.at(-1).messages[0].content, /Reply detail preference: detailed/)
   assert.match(requests.at(-1).messages[0].content, /Do not narrate, announce, or comment on tool calls/)
   assert.deepEqual(requests.at(-1).tools.map(({ function: tool }) => tool.name), ['git_changes', 'list_dir', 'read_file', 'search_text', 'typescript_symbols', 'web_fetch', 'web_search'])
   assert.equal(await engine.abort(id), true)

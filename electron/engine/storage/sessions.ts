@@ -4,6 +4,7 @@ import path from 'node:path'
 import type { ChatMessage, PromptInput, SessionInfo } from '../contracts.js'
 import type { ProviderMessage } from '../core/provider.js'
 import type { TurnHandoff } from '../core/turn-context.js'
+import type { OutputModeSetting } from '../outputStyle.js'
 import { EngineError } from '../core/errors.js'
 import { identifier, missing, readJSON, writeJSON } from './files.js'
 
@@ -18,6 +19,7 @@ export interface StoredTurn {
 // Only settled model/tool exchanges belong here. Never replay a tool batch with
 // an unknown outcome (including a process crash while the batch is in flight).
 export interface TurnResume {
+  outputMode?: OutputModeSetting
   input: Pick<PromptInput, 'model' | 'messageId' | 'turnId' | 'mode' | 'thinking' | 'replyStyle' | 'language'>
   history: ProviderMessage[]
   completedSteps: number

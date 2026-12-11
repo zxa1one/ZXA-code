@@ -8,6 +8,7 @@ import { composerKey, draftPreview, emptyDraft, emptyQueue, hasDraftContent, nor
 import type { ComposerDraft, DraftEdit, QueuedMessage } from '../lib/composer'
 import { translate } from '../i18n/translations'
 import { MAX_PROMPT_LENGTH } from '../../electron/engine/composer'
+import { DEFAULT_OUTPUT_MODE } from '../../electron/engine/outputStyle'
 import { engineErrorMessage as formatEngineError, getDesktopBridge, getEngine, localConfigApi } from '../services/zEngine'
 import { githubIssue, githubIssueKey } from '../services/github'
 import type { EngineEvent, EngineModelInfo, EngineProviderInfo, EngineSessionInfo } from '../services/zEngine'
@@ -97,6 +98,7 @@ const defaultPreferences: GeneralPreferences = {
   timeFormat: '24h',
   language: 'zh-CN',
   replyStyle: 'concise',
+  outputMode: DEFAULT_OUTPUT_MODE,
   defaultPermissionMode: 'ask',
   defaultModelId: '',
   defaultThinkingId: '',
@@ -147,6 +149,7 @@ function loadPreferences(): GeneralPreferences {
       ...restoreTheme(parsed.themePalette, parsed.accentColor),
       language: parsed.language === 'en' ? 'en' : 'zh-CN',
       replyStyle: parsed.replyStyle === 'detailed' ? 'detailed' : 'concise',
+      outputMode: parsed.outputMode === 'chat' || parsed.outputMode === 'code' ? parsed.outputMode : DEFAULT_OUTPUT_MODE,
       themeMode:
         parsed.themeMode === 'system' ||
         parsed.themeMode === 'light' ||
@@ -568,6 +571,7 @@ export const useAppStore = create<AppState>((set, get) => {
         mode: engineModes[state.permissionMode],
         language: state.preferences.language,
         replyStyle: state.preferences.replyStyle,
+        outputMode: state.preferences.outputMode,
       },
     }
   }

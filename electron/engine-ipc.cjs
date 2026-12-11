@@ -33,7 +33,14 @@ function registerEngineIpc(ipcMain, shell, engine, assertTrustedSender, saveDial
     'session:list': () => engine.listSessions(),
     'session:create': (input) => engine.createSession(input),
     'session:get': (id) => engine.getSession(id),
-    'session:prompt': (id, input) => engine.prompt(id, input),
+    'session:prompt': (id, input) => {
+      const prompt = assertPlainObject(input, 'prompt')
+      const { outputMode } = prompt
+      if (outputMode !== undefined && outputMode !== 'code' && outputMode !== 'chat') {
+        throw new Error('Invalid IPC parameter: outputMode')
+      }
+      return engine.prompt(id, prompt)
+    },
     'session:resume': (id, turnId, mode, language, model) => {
       if (!['plan', 'ask', 'auto-edit', 'full-access'].includes(mode)) throw new Error('Invalid IPC parameter: mode')
       if (!['zh-CN', 'en', 'en-US'].includes(language)) throw new Error('Invalid IPC parameter: language')

@@ -312,11 +312,15 @@ test('four security levels match the documented matrix', async () => {
       assert.equal(decide('full-access', 'shell:exec', cleanup, { command: cleanup }), 'allow')
     }
     assert.equal(decide('full-access', 'shell:exec', 'rm -rf dist', { command: 'rm -rf dist' }), 'allow')
-    assert.equal(decide('full-access', 'shell:exec', 'rm -rf /tmp/zxa-review-abc', { command: 'rm -rf /tmp/zxa-review-abc' }), 'allow')
+    const tempCleanup = 'rm -rf /tmp/zxa-review-abc'
+    assert.equal(decide('full-access', 'shell:exec', tempCleanup, { command: tempCleanup }), process.platform === 'win32' ? 'ask' : 'allow')
     assert.equal(decide('full-access', 'file:write', path.join(dir, 'outside.txt'), { outsideWorkspace: true }), 'allow')
     assert.equal(decide('full-access', 'shell:exec', 'rm -rf ~/Desktop/foo', { command: 'rm -rf ~/Desktop/foo' }), 'ask')
     assert.equal(decide('full-access', 'shell:exec', 'rm -rf /Users/someone/Desktop/foo', { command: 'rm -rf /Users/someone/Desktop/foo' }), 'ask')
-    for (const command of ['sudo ls', 'echo setting >/etc/zxa-test.conf', 'reg delete HKCU\\Software\\Test']) {
+    const systemWrite = process.platform === 'win32'
+      ? 'echo setting >C:/Windows/zxa-test.conf'
+      : 'echo setting >/etc/zxa-test.conf'
+    for (const command of ['sudo ls', systemWrite, 'reg delete HKCU\\Software\\Test']) {
       assert.equal(decide('full-access', 'shell:exec', command, { command }), 'ask', command)
     }
     for (const command of ['rm -rf /', 'rm -rf ~', 'rm -rf $HOME', 'diskutil eraseDisk', 'dd of=/dev/disk0', 'shutdown']) {
@@ -326,7 +330,7 @@ test('four security levels match the documented matrix', async () => {
     assert.equal(decide('full-access', 'file:read', protectedFile, { outsideWorkspace: true }), 'deny')
     assert.equal(decide('full-access', 'file:write', protectedFile, { outsideWorkspace: true }), 'deny')
     await engine.grant({ scope: 'session', sessionId: 'matrix', action: 'shell:exec', resourcePattern: '*' })
-    for (const [command, expected] of [['sudo ls', 'ask'], ['echo setting >/etc/zxa-test.conf', 'ask'], ['rm -rf /', 'deny']]) {
+    for (const [command, expected] of [['sudo ls', 'ask'], [systemWrite, 'ask'], ['rm -rf /', 'deny']]) {
       assert.equal(decide('full-access', 'shell:exec', command, { command, sessionId: 'matrix' }), expected, command)
     }
     assert.equal(decide('full-access', 'mcp:call', 'mcp__demo__ping', { source: 'mcp' }), 'ask')

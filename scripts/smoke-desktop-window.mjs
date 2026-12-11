@@ -56,8 +56,12 @@ async function wait(check, description) {
   while (Date.now() < deadline) {
     if (failure) throw failure
     if (desktop.exitCode !== null) throw new Error(`Electron exited with ${desktop.exitCode}\n${diagnostic}`)
-    const value = await check()
-    if (value) return value
+    try {
+      const value = await check()
+      if (value) return value
+    } catch (error) {
+      if (!/Inspected target navigated or closed|Cannot find context with specified id|Execution context was destroyed/.test(error.message)) throw error
+    }
     await delay(60)
   }
   throw new Error(`Desktop smoke timed out: ${description}\n${diagnostic}`)
@@ -284,7 +288,7 @@ try {
         getComputedStyle(document.body).fontFamily,
         getComputedStyle(document.querySelector('[data-codeblock-kind] pre')).fontFamily,
       ]`)
-      assert.equal(body.includes('Songti SC'), palette === 'claude')
+      assert.match(body, /Songti SC/)
       assert.match(code, /monospace/)
     }
   }

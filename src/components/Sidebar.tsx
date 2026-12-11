@@ -165,6 +165,9 @@ export function Sidebar() {
   const { language, t } = useI18n()
   const sidebarOpen = useAppStore((state) => state.sidebarOpen)
   const sidebarMode = useAppStore((state) => state.sidebarMode)
+  const outputMode = useAppStore((state) => state.preferences.outputMode)
+  const updatePreferences = useAppStore((state) => state.updatePreferences)
+  const isChatMode = outputMode === 'chat'
   const sidebarWidth = useAppStore((state) => state.sidebarWidth)
   const setSidebarWidth = useAppStore((state) => state.setSidebarWidth)
   const [dragging, setDragging] = useState(false)
@@ -496,7 +499,7 @@ export function Sidebar() {
             onClick={() => openSettings()}
             tooltip={dinoTooltip}
             ariaLabel={t('sidebar.openSettings')}
-            className="no-drag h-[34px] w-[34px]"
+            className="no-drag size-10"
           />
           <div className="my-2 h-px w-6 bg-line" />
           <div className="flex flex-1 flex-col items-center gap-1.5 overflow-y-auto">
@@ -545,9 +548,14 @@ export function Sidebar() {
                 onClick={() => openSettings()}
                 tooltip={dinoTooltip}
                 ariaLabel={t('sidebar.openSettings')}
-                className="no-drag size-8 bg-[var(--sidebar-selection)] [&_svg]:h-6"
+                className="no-drag size-10"
               />
-              <span className="truncate text-[16px] font-semibold tracking-[-0.018em] text-primary">ZXA code</span>
+              <MotionButton type="button" aria-pressed={isChatMode} title={t('sidebar.switchOutputMode')}
+                onClick={() => updatePreferences({ outputMode: isChatMode ? 'code' : 'chat' })}
+                className="no-drag -ml-1 flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[16px] font-bold text-primary hover:bg-hover">
+                <span className="truncate">{isChatMode ? 'ZXA chat' : 'ZXA code'}</span>
+                <ChevronDown size={12} aria-hidden="true" className="shrink-0 text-muted-fg" />
+              </MotionButton>
             </div>
 
             <div className="flex shrink-0 gap-1 px-2.5 pb-2 pt-0.5">

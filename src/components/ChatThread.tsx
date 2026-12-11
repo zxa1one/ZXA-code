@@ -148,7 +148,7 @@ const AssistantMessage = memo(function AssistantMessage({
 
       {response && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.15 }} className="py-1">
-          <MarkdownMessage content={response} onOpenLocation={openLocation} onSaveReplyFile={saveReplyFile} interactiveCharts streaming={streaming} />
+          <MarkdownMessage content={response} onOpenLocation={openLocation} onSaveReplyFile={saveReplyFile} assistantProse interactiveCharts streaming={streaming} />
         </motion.div>
       )}
 

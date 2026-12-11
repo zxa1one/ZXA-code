@@ -211,8 +211,7 @@ export function AppearanceSettingsPage({ resolvedTheme }: { resolvedTheme: 'ligh
                       <div className="w-1/3" style={{ background: colors[1] }} />
                       <span className="m-2 h-1.5 w-5 rounded-full" style={{ background: palette.accent }} />
                     </div>
-                    <span className="mt-1.5 block truncate text-[13px] font-medium text-primary"
-                      style={palette.id === 'claude' ? { fontFamily: 'var(--font-song)' } : { fontFamily: 'var(--font-sans)' }}>
+                    <span className="mt-1.5 block truncate text-[13px] font-medium text-primary">
                       {palette.name}
                     </span>
                   </MotionButton>

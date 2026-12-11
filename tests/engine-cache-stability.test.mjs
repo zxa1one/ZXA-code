@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile, realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, realpath, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -182,9 +182,10 @@ test('full-access reads and writes ~ paths without approval while risky targets 
   assert.equal(decide('sudo ls'), 'ask')
   assert.equal(decide('rm -rf /'), 'deny')
   assert.equal(decide('rm -rf ~'), 'deny')
+  const systemFile = process.platform === 'win32' ? 'C:/Windows/zxa-test.conf' : '/etc/zxa-test.conf'
   assert.equal(permissions.evaluate({
-    mode: 'full-access', action: 'file:write', resource: '/etc/zxa-test.conf',
-    targetPath: '/etc/zxa-test.conf', outsideWorkspace: true,
+    mode: 'full-access', action: 'file:write', resource: systemFile,
+    targetPath: systemFile, outsideWorkspace: true,
   }).decision, 'ask')
   assert.equal(permissions.evaluate({
     mode: 'full-access', action: 'file:delete', resource: path.join(home, 'notes.txt'),
@@ -205,7 +206,18 @@ test('third-party MCP and plugin calls still require approval in full-access', a
   assert.equal(permissions.evaluate({ mode: 'full-access', action: 'file:read', resource: '/tmp/x', outsideWorkspace: true }).decision, 'allow')
 })
 
-test('a stripped PATH still finds the host toolchain', () => {
+test('a stripped PATH still finds the host toolchain', async (t) => {
+  if (process.platform === 'win32') {
+    const appData = await tempDir(t, 'zxa-appdata-')
+    const npmBin = path.join(appData, 'npm')
+    await mkdir(npmBin)
+    const nodeBin = path.dirname(process.execPath)
+    const entries = executableEnvironment({ Path: nodeBin, APPDATA: appData }).PATH.split(path.delimiter)
+    assert.equal(entries[0], nodeBin)
+    assert.ok(entries.includes(npmBin))
+    assert.equal(new Set(entries).size, entries.length, 'PATH entries stay unique')
+    return
+  }
   const previousPath = process.env.PATH
   process.env.PATH = '/usr/bin:/bin'
   try {

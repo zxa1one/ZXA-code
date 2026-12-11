@@ -122,7 +122,7 @@ export async function smokeChatCharts({ evaluate, wait, workspace }) {
       assert.match(JSON.stringify(body), /fenced zxa-chart block/)
       assert.ok(!body.tools?.length)
     }
-    assert.equal(requests[1].body.messages.findLast(({ role }) => role === 'user').content, scoreRequest)
+    assert.equal(requests[1].body.messages.findLast(({ role }) => role === 'user').content, scoreRequest + '\n\n<turn_style>code</turn_style>')
 
     await evaluate('window.chartSmokeBeforeReload = true; setTimeout(() => location.reload(), 0); true')
     await wait(() => evaluate('!window.chartSmokeBeforeReload'), 'chart session reload')

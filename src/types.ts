@@ -1,4 +1,5 @@
 import type { ChatMessage, EditorId, ReplyStyle } from '../electron/engine/contracts'
+import type { OutputModeSetting } from '../electron/engine/outputStyle'
 import type { ThemePaletteId } from './data/themePalettes'
 export type { ChatMessage, ChatMessagePart, EditorId, PendingPermission, ReplyStyle } from '../electron/engine/contracts'
 
@@ -67,6 +68,7 @@ export interface GeneralPreferences {
   timeFormat: TimeFormat
   language: Language
   replyStyle: ReplyStyle
+  outputMode: OutputModeSetting
   defaultPermissionMode: PermissionModeId
   defaultModelId: string
   defaultThinkingId: string

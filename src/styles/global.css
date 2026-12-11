@@ -165,6 +165,183 @@
   }
 }
 
+.font-mono:not(:where(pre, pre *, code, code *, [data-inline-code], [data-inline-code] *)) {
+  font-family: var(--font-ui);
+}
+
+pre,
+code,
+[data-inline-code] {
+  font-family: var(--font-mono);
+}
+
+[data-answer-copy] :is(strong, b) {
+  color: var(--chat-strong);
+  font-weight: 700;
+}
+
+[data-answer-copy] .markdown-bold-paragraph > :is(strong, b) {
+  color: var(--chat-heading);
+  font-size: 1.08em;
+  line-height: 1.5;
+}
+
+.model-thinking-trigger {
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-color: var(--border-color-strong);
+  --thinking-accent: #edbe78;
+}
+
+.model-thinking-trigger:hover,
+.model-thinking-trigger[aria-expanded='true'] {
+  background: var(--bg-hover);
+}
+
+html[data-theme='light'] .model-thinking-trigger {
+  --thinking-accent: #8c531e;
+}
+
+.model-thinking-panel {
+  --bg-elevated: #30261f;
+  --bg-surface: #2b221c;
+  --bg-hover: #46372c;
+  --bg-hover-soft: #392d25;
+  --border-color: #493a30;
+  --border-color-strong: #59483a;
+  --text-primary: #fcf2e6;
+  --text-secondary: #e2d3c1;
+  --text-muted: #b7a492;
+  --text-placeholder: #b09c8b;
+  --accent: #dda45f;
+  --accent-soft: #503b2b;
+  --focus-ring: #ecc286;
+  --thinking-accent: #f4c786;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border-color: var(--border-color-strong);
+  border-radius: 16px;
+  box-shadow: 0 10px 28px #1c120e70;
+  color-scheme: dark;
+  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1), height 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.model-picker-view {
+  --picker-enter: -10px;
+  animation: model-picker-enter 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.model-picker-view[data-picker-view='models'] {
+  --picker-enter: 12px;
+}
+
+@keyframes model-picker-enter {
+  from { opacity: 0; transform: translateX(var(--picker-enter)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.model-thinking-accent {
+  color: var(--thinking-accent);
+}
+
+.model-thinking-row:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.model-thinking-slider {
+  position: relative;
+  height: 28px;
+  flex: none;
+  --thinking-thumb-size: 28px;
+  --thinking-thumb-center: calc(14px + (100% - var(--thinking-thumb-size)) * var(--thinking-progress));
+  border-radius: 999px;
+}
+
+.model-thinking-track {
+  position: absolute;
+  inset: 2px 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #49392d;
+  box-shadow: inset 0 0 0 1px #ffffff13;
+}
+
+.model-thinking-slider:focus-within {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.model-thinking-track::before {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, #9d5c35, #d58b49 54%, #efbd78);
+  clip-path: inset(0 calc(100% - var(--thinking-thumb-center)) 0 0);
+  transition: clip-path 90ms ease-out;
+  content: '';
+}
+
+.model-thinking-ticks {
+  position: absolute;
+  inset: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.model-thinking-ticks span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #fff1d97a;
+}
+
+.model-thinking-thumb {
+  position: absolute;
+  top: 50%;
+  left: var(--thinking-thumb-center);
+  width: var(--thinking-thumb-size);
+  height: var(--thinking-thumb-size);
+  transform: translate(-50%, -50%);
+  border: 1px solid #fff4df;
+  border-radius: 50%;
+  background: #f9edda;
+  box-shadow: 0 1px 5px #25140775;
+  transition: left 90ms ease-out;
+}
+
+.model-thinking-slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  opacity: 0;
+  cursor: pointer;
+  outline: none;
+}
+
+.model-thinking-slider input::-webkit-slider-thumb {
+  width: var(--thinking-thumb-size);
+  height: var(--thinking-thumb-size);
+  appearance: none;
+}
+
+:root[data-motion='reduced'] :is(.model-thinking-panel, .model-picker-view, .model-thinking-thumb),
+:root[data-motion='reduced'] .model-thinking-track::before {
+  transition: none;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.model-thinking-panel, .model-picker-view, .model-thinking-thumb),
+  .model-thinking-track::before {
+    transition: none;
+    animation: none;
+  }
+}
+
 :root[data-motion='reduced'] .typing-dot,
 :root[data-motion='reduced'] .animate-soft-pulse,
 :root[data-motion='reduced'] .thinking-fluid-fill {

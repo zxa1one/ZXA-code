@@ -39,7 +39,9 @@ export async function smokeChatDocuments({ evaluate, wait, workspace }) {
           })
         } else {
           assert.equal(round, 3)
-          const attachments = body.messages.findLast(({ role }) => role === 'user').content.slice(1)
+          const content = body.messages.findLast(({ role }) => role === 'user').content
+          assert.deepEqual(content.at(-1), { type: 'text', text: '<turn_style>code</turn_style>' })
+          const attachments = content.slice(1, -1)
           assert.equal(attachments.length, 2)
           attachments.forEach((part, index) => {
             assert.equal(part.type, 'text')

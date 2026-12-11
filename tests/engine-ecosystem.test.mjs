@@ -346,7 +346,7 @@ test('Z Engine advertises permission-filtered MCP tools and routes approval and 
   const { engine, id, events, requests, prompt, event } = await engineFixture(t, ({ messages }) => {
     const last = messages.at(-1)
     if (last.role === 'tool') return last.content
-    const name = last.content === 'Read fixture' ? 'inspect' : 'update'
+    const name = last.content === 'Read fixture\n\n<turn_style>code</turn_style>' ? 'inspect' : 'update'
     return [call(`mcp__test__${name}`, { value: 'sample' })]
   })
   if (process.platform === 'win32') {
@@ -432,7 +432,7 @@ test('Z Engine runs hooks at turn boundaries, blocks the original command, and r
   const { engine, id, project, events, prompt, event } = await engineFixture(t, ({ messages }) => {
     const last = messages.at(-1)
     if (last.role === 'tool') return 'Done.'
-    if (last.content === 'Pause') return null
+    if (last.content === 'Pause\n\n<turn_style>code</turn_style>') return null
     return [
       call('edit_file', { path: 'sample.txt', old_text: 'old', new_text: 'updated' }),
       call('run_command', { command: 'printf unauthorized > sentinel' }),

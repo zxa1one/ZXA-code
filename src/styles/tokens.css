@@ -113,10 +113,7 @@
   --preview-dark-line: #2a2a2d;
 
   /* ── Typography & shape ───────────────────────────────────────────────── */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC',
-      'Segoe UI Variable Text', 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', sans-serif;
-  --font-song: Georgia, 'Songti SC', STSong, SimSun, NSimSun, 'Noto Serif CJK SC', 'Noto Serif SC', serif;
-  --font-ui: var(--font-sans);
+  --font-ui: 'Songti SC', 'STSong', 'Noto Serif SC', 'SimSun', serif;
   --font-mono: 'SFMono-Regular', 'SF Mono', Menlo, Monaco, 'Cascadia Code', monospace;
   --radius-card: 12px;
   --radius-control: 12px;
@@ -254,7 +251,6 @@
 }
 
 :root[data-theme-palette='claude'] {
-  --font-ui: var(--font-song);
   --composer-surface: #352d20;
   --composer-focus: #3c3120;
   --sidebar-selection: #463820;
