@@ -79,7 +79,7 @@ export function Composer() {
     const field = textarea.current
     if (!field) return
     field.style.height = '0px'
-    field.style.height = `${Math.min(Math.max(field.scrollHeight, 52), 180)}px`
+    field.style.height = `${Math.min(field.scrollHeight, 180)}px`
     if (caretAfterUpdate.current !== undefined) {
       field.focus()
       field.setSelectionRange(caretAfterUpdate.current, caretAfterUpdate.current)
@@ -215,13 +215,13 @@ export function Composer() {
             className="absolute bottom-full right-7 z-20 mb-[-1px] origin-bottom"
           >
             <motion.div whileHover={{ y: -4 }} transition={pressSpring} className="cursor-default">
-              <PixelDino className="h-[52px] w-auto" />
+              <PixelDino className="h-10 w-auto" />
             </motion.div>
           </motion.div>
         )}
       </AnimatePresence>
 
-      <div className="composer-inset relative rounded-[var(--radius-composer)] border border-line-strong bg-surface transition-colors duration-200 focus-within:border-line-focus">
+      <div className="relative rounded-[var(--radius-composer)] bg-[var(--composer-surface)] transition-colors duration-200 focus-within:bg-[var(--composer-focus)]">
         <AnimatePresence>
           {mention?.type === 'file' && (
             <FileSuggestions key="files" id={listId} {...fileSuggestions} hasProject={Boolean(directory)} selected={selection}
@@ -267,7 +267,7 @@ export function Composer() {
           onRemoveAttachment={(index) => updateDraft(key, (current) => ({ ...current, files: current.files.filter((_, i) => index !== i) }))}
         />
         <textarea
-          ref={textarea} value={draft.text} rows={2}
+          ref={textarea} value={draft.text} rows={1}
           placeholder={t('composer.placeholder')} aria-label={t('composer.describeAria')}
           aria-autocomplete="list" aria-controls={mention ? listId : undefined}
           aria-activedescendant={mention && options.length ? `${listId}-${selection}` : undefined}
@@ -341,10 +341,10 @@ export function Composer() {
               submit()
             }
           }}
-          className="block max-h-[180px] min-h-[52px] w-full resize-none bg-transparent px-3.5 pb-1 pt-2.5 text-[14px] leading-6 text-primary outline-none placeholder:text-placeholder"
+          className="block max-h-[180px] min-h-9 w-full resize-none bg-transparent px-3.5 pb-0.5 pt-2 text-[14px] leading-6 text-primary outline-none placeholder:text-placeholder"
         />
 
-        <div className="flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-0.5">
+        <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5">
           <div className="flex min-w-0 items-center gap-0.5">
             <input
               ref={fileInput} type="file" multiple className="hidden"

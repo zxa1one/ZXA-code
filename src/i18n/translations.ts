@@ -2,7 +2,9 @@ import type { Language } from '../types'
 
 const zhCN = {
   'sidebar.conversationActions': "对话操作",
-  'sidebar.conversationActionsFor': '对话操作：{title}',
+  'sidebar.projectConversation': '{count} 个对话',
+  'sidebar.projectConversations': '{count} 个对话',
+  'sidebar.projectSettings': '项目设置',
   'sidebar.moveToProject': '移到项目',
   'sidebar.moveToProjectHelp': '选择侧栏中的目标项目。会话继续使用原来的工作目录。',
   'sidebar.moveToProjectConfirm': '移动',
@@ -941,7 +943,9 @@ export type MessageKey = keyof typeof zhCN
 
 const en: Record<MessageKey, string> = {
   'sidebar.conversationActions': "Conversation actions",
-  'sidebar.conversationActionsFor': 'Conversation actions for {title}',
+  'sidebar.projectConversation': '{count} conversation',
+  'sidebar.projectConversations': '{count} conversations',
+  'sidebar.projectSettings': 'Project settings',
   'sidebar.moveToProject': 'Move to project',
   'sidebar.moveToProjectHelp': 'Choose a project in the sidebar. The conversation keeps its original working directory.',
   'sidebar.moveToProjectConfirm': 'Move',

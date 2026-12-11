@@ -220,7 +220,7 @@ try {
   })`
   const click = (label, partial) => until(() => evaluate(`(() => { const button = ${selector(label, partial)}; if (!button) return false; button.click(); return true })()`), label)
   const openSessionMenu = () => evaluate(`(() => {
-    const row = document.querySelector('aside button[aria-haspopup="menu"]')
+    const row = document.querySelector('[data-sidebar-session]')
     if (!row) throw new Error('Conversation row is missing')
     const bounds = row.getBoundingClientRect()
     row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: bounds.left + 16, clientY: bounds.top + 12 }))

@@ -9,6 +9,9 @@
   --bg-canvas: rgba(var(--bg-canvas-rgb), var(--bg-opacity));
   --bg-sidebar: rgba(var(--bg-sidebar-rgb), var(--sidebar-opacity));
   --bg-surface: #19191b;
+  --composer-surface: var(--bg-surface);
+  --composer-focus: var(--bg-hover-soft);
+  --sidebar-selection: var(--accent-soft);
   --bg-elevated: #1c1c1e;
   --bg-hover: #232326;
   --bg-hover-soft: #1b1b1d;
@@ -100,7 +103,6 @@
   --scrollbar-thumb-hover: #3a3a3f;
   --ambient-light: rgba(255, 255, 255, 0.035);
   --ambient-accent: rgba(107, 108, 235, 0.022);
-  --highlight-inset: rgba(255, 255, 255, 0.025);
   --shadow-overlay: 0 0 0 1px rgba(0, 0, 0, 0.18);
   --shadow-popover: 0 0 0 1px rgba(0, 0, 0, 0.18);
   --shadow-knob: 0 1px 2px rgba(0, 0, 0, 0.22);
@@ -207,7 +209,6 @@
   --scrollbar-thumb-hover: #b6b6c0;
   --ambient-light: rgba(17, 17, 19, 0.025);
   --ambient-accent: rgba(107, 108, 235, 0.018);
-  --highlight-inset: rgba(255, 255, 255, 0.72);
   --shadow-overlay: 0 0 0 1px rgba(17, 17, 19, 0.08);
   --shadow-popover: 0 1px 2px rgba(17, 17, 19, 0.06), 0 12px 30px rgba(17, 17, 19, 0.12), 0 0 0 1px rgba(17, 17, 19, 0.06);
   --shadow-knob: 0 1px 2px rgba(17, 17, 19, 0.16), 0 0 0 0.5px rgba(17, 17, 19, 0.08);
@@ -254,6 +255,9 @@
 
 :root[data-theme-palette='claude'] {
   --font-ui: var(--font-song);
+  --composer-surface: #352d20;
+  --composer-focus: #3c3120;
+  --sidebar-selection: #463820;
   --bg-canvas-rgb: 36, 34, 32;
   --bg-sidebar-rgb: 43, 40, 36;
   --bg-surface: #2b2824;
@@ -282,6 +286,9 @@
 }
 
 :root[data-theme-palette='claude'][data-theme='light'] {
+  --composer-surface: #fff6df;
+  --composer-focus: #fff1cf;
+  --sidebar-selection: #ede0ba;
   --bg-canvas-rgb: 250, 247, 240;
   --bg-sidebar-rgb: 241, 235, 223;
   --bg-surface: #fffdf8;

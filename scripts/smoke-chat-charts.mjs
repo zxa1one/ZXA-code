@@ -69,7 +69,7 @@ export async function smokeChatCharts({ evaluate, wait, workspace }) {
     const session = await evaluate(`window.zEngine.session.create(${JSON.stringify({ projectId, title, directory: workspace })})`)
     const sessionId = JSON.stringify(session.id)
     const project = JSON.stringify({ id: projectId, name: 'Chart fixture', path: workspace, branch: '' })
-    const selector = JSON.stringify(`button[title="${title}"]`)
+    const selector = JSON.stringify(`[data-sidebar-session="${session.id}"]`)
     await evaluate(`{
       const key = 'zcode.desktop.user-projects.v1';
       const projects = JSON.parse(localStorage.getItem(key) || '[]').filter(({ path }) => path !== ${JSON.stringify(workspace)});

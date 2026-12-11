@@ -85,24 +85,25 @@ async function smokeSidebar(evaluate) {
     setTimeout(() => location.reload(), 0);
     true;
   }`)
-  const row = (title, section = 'aside') => JSON.stringify(`${section} button[title="${title}"]`)
+  const row = (id, section = 'aside') => JSON.stringify(`${section} [data-sidebar-session="sidebar-${id}"]`)
   const heading = (name) => `[aria-labelledby="sidebar-${name}-heading"]`
   const pinned = heading('pinned')
   const projects = heading('projects')
   const recent = heading('recent')
-  const moveRow = row('Move fixture', projects)
-  const deleteRow = row('Older recent chat', recent)
-  await wait(() => evaluate(`Boolean(document.querySelector(${row('Move fixture', recent)}))`), 'unassigned conversation in Recent')
+  const moveRow = row('move', projects)
+  const recentMoveRow = row('move', recent)
+  const deleteRow = row('recent', recent)
+  await wait(() => evaluate(`Boolean(document.querySelector(${recentMoveRow}))`), 'unassigned conversation in Recent')
   await wait(() => evaluate(`(() => {
     const root = document.documentElement;
     return root?.dataset.themePalette === 'claude' && root.dataset.theme === 'light' &&
       root.style.getPropertyValue('--accent-primary') === '#C26745';
   })()`), 'migrated Paper theme and accent')
   assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('aside section > h2, aside section > div > h2'), (node) => node.textContent)"), ['Pinned', 'Projects', 'Recent'])
-  assert.equal(await evaluate(`document.querySelectorAll(${row('Pinned fixture')}).length`), 1)
-  assert.equal(await evaluate(`Boolean(document.querySelector(${row('Pinned fixture', pinned)}))`), true)
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(recent + ' button[aria-haspopup="menu"]')}), (node) => node.getAttribute('aria-label'))`),
-    ['Conversation actions for Move fixture', 'Conversation actions for Older recent chat'])
+  assert.equal(await evaluate(`document.querySelectorAll(${row('pinned')}).length`), 1)
+  assert.equal(await evaluate(`Boolean(document.querySelector(${row('pinned', pinned)}))`), true)
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(recent + ' button')}), (node) => node.dataset.sidebarSession)`),
+    ['sidebar-move', 'sidebar-recent'])
 
   const menuClick = (label) => wait(() => evaluate(`(() => {
     const button = Array.from(document.querySelectorAll('[role="menuitem"]')).find((node) => node.textContent.trim() === ${JSON.stringify(label)});
@@ -117,11 +118,32 @@ async function smokeSidebar(evaluate) {
     return true;
   })()`), label)
 
-  await evaluate(`{
-    const more = document.querySelector('button[aria-label="Conversation actions for Move fixture"]');
-    more.focus();
-    more.click();
-  }`)
+  const projectRow = JSON.stringify('[data-sidebar-project="sidebar-fixture"]')
+  const pointer = (selector, type, options = {}) => evaluate(`(() => {
+    const node = document.querySelector(${selector});
+    const coords = node.getBoundingClientRect();
+    node.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, {
+      bubbles: true, pointerType: 'mouse', clientX: coords.left + 12, clientY: coords.top + 12, ...${JSON.stringify(options)}
+    }));
+  })()`)
+  const detailText = () => evaluate("document.querySelector('#sidebar-row-details')?.textContent ?? ''")
+  assert.equal(await evaluate(`document.querySelector(${projectRow}).parentElement.querySelectorAll(':scope > button').length`), 1)
+  await pointer(projectRow, 'pointerover')
+  assert.equal(await detailText(), '')
+  await wait(async () => (await detailText()).includes(workspace), 'project details after hover delay')
+  assert.match(await detailText(), new RegExp(`Sidebar fixture.*${historyCounts.length + 1} conversation`))
+  await pointer(projectRow, 'contextmenu', { button: 2, cancelable: true })
+  await wait(() => evaluate(`Boolean(document.querySelector('[role=menu][aria-label="Project actions"]'))`), 'project context menu')
+  assert.equal(await detailText(), '')
+  assert.equal(await evaluate("[...document.querySelectorAll('[role=menuitem]')].some(node => node.textContent === 'New isolated chat')"), true)
+  await evaluate("document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))")
+  await wait(() => evaluate("!document.querySelector('[role=menu]')"), 'project context menu closed')
+  await pointer(recentMoveRow, 'pointerover')
+  await wait(async () => (await detailText()).includes(oldWorkspace), 'conversation title and current workspace on hover')
+  assert.match(await detailText(), /Move fixture/)
+  await pointer(recentMoveRow, 'pointerout')
+  assert.equal(await detailText(), '')
+  await pointer(recentMoveRow, 'contextmenu', { button: 2, cancelable: true })
   await menuClick('Move to project')
   await confirm('Move')
   await wait(() => evaluate(`Boolean(document.querySelector(${moveRow}))`), 'moved conversation in project')
@@ -143,13 +165,13 @@ async function smokeSidebar(evaluate) {
   await rmdir(deleteFile)
   await rename(retryFile, deleteFile)
   await confirm('Delete permanently')
-  await wait(() => evaluate(`!document.querySelector(${row('Older recent chat')})`), 'deleted conversation removed from sidebar')
+  await wait(() => evaluate(`!document.querySelector(${row('recent')})`), 'deleted conversation removed from sidebar')
   await assert.rejects(stat(deleteFile), { code: 'ENOENT' })
 
   await evaluate('setTimeout(() => location.reload(), 0); true')
   await delay(150)
   await wait(() => evaluate(`Boolean(document.querySelector(${moveRow}))`), 'moved conversation after reload')
-  assert.equal(await evaluate(`Boolean(document.querySelector(${row('Older recent chat')}))`), false)
+  assert.equal(await evaluate(`Boolean(document.querySelector(${row('recent')}))`), false)
   await evaluate(`Promise.all(${JSON.stringify(fixtures.map(({ id }) => id))}.map((id) => window.zEngine.session.delete(id)))`)
   return { sections: 3, movePersisted: true, deleteRetried: true, deletePersisted: true }
 }
@@ -200,7 +222,7 @@ try {
     await evaluate(`localStorage.setItem('zcode.desktop.user-projects.v1', ${JSON.stringify(projects)}); setTimeout(() => location.reload(), 0); true`)
     await delay(150)
     for (const count of historyCounts) {
-      const selector = JSON.stringify(`button[title="fixture-${count}"]`)
+      const selector = JSON.stringify(`[data-sidebar-session="fixture-${count}"]`)
       await wait(() => evaluate(`Boolean(document.querySelector(${selector}))`), `history fixture ${count}`)
       const historyStarted = performance.now()
       await evaluate(`document.querySelector(${selector}).click()`)
