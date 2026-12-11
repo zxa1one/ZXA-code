@@ -32,7 +32,7 @@ export default {
         online: 'var(--status-online)',
       },
       fontFamily: {
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"SF Pro Text"', '"PingFang SC"', 'sans-serif'],
+        sans: 'var(--font-ui)',
         mono: ['"SFMono-Regular"', '"SF Mono"', 'Menlo', 'Monaco', '"Cascadia Code"', 'monospace'],
       },
       keyframes: {

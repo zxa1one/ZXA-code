@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -63,6 +63,97 @@ async function wait(check, description) {
   throw new Error(`Desktop smoke timed out: ${description}\n${diagnostic}`)
 }
 
+async function smokeSidebar(evaluate) {
+  const project = { id: 'sidebar-fixture', name: 'Sidebar fixture', path: workspace, branch: '' }
+  const sessionDirectory = path.join(temp, '.zcode', 'sessions')
+  const oldWorkspace = path.join(temp, 'removed-workspace')
+  const fixtures = [
+    { id: 'sidebar-pinned', title: 'Pinned fixture', projectId: project.id, directory: workspace, pinned: true },
+    { id: 'sidebar-recent', title: 'Older recent chat', projectId: 'retired-project', directory: oldWorkspace },
+    { id: 'sidebar-move', title: 'Move fixture', projectId: 'retired-project', directory: oldWorkspace },
+  ]
+  await mkdir(sessionDirectory, { recursive: true })
+  const timestamp = Date.now()
+  await Promise.all(fixtures.map((fixture, index) => writeFile(path.join(sessionDirectory, fixture.id + '.json'),
+    JSON.stringify({ schemaVersion: 1, updatedAt: timestamp + index, messages: [], turns: [], ...fixture }))))
+
+  await evaluate(`{
+    const key = 'zcode.desktop.user-projects.v1';
+    const projects = JSON.parse(localStorage.getItem(key) || '[]').filter(({ path }) => path !== ${JSON.stringify(workspace)});
+    localStorage.setItem(key, JSON.stringify([...projects, ${JSON.stringify(project)}]));
+    localStorage.setItem('zcode.desktop.preferences.v1', JSON.stringify({ language: 'en', themePalette: 'paper', themeMode: 'light', accentColor: '#946336' }));
+    setTimeout(() => location.reload(), 0);
+    true;
+  }`)
+  const row = (title, section = 'aside') => JSON.stringify(`${section} button[title="${title}"]`)
+  const heading = (name) => `[aria-labelledby="sidebar-${name}-heading"]`
+  const pinned = heading('pinned')
+  const projects = heading('projects')
+  const recent = heading('recent')
+  const moveRow = row('Move fixture', projects)
+  const deleteRow = row('Older recent chat', recent)
+  await wait(() => evaluate(`Boolean(document.querySelector(${row('Move fixture', recent)}))`), 'unassigned conversation in Recent')
+  assert.deepEqual(await evaluate(`[
+    document.documentElement.dataset.themePalette,
+    document.documentElement.dataset.theme,
+    document.documentElement.style.getPropertyValue('--accent-primary'),
+  ]`), ['claude', 'light', '#C26745'])
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('aside section > h2, aside section > div > h2'), (node) => node.textContent)"), ['Pinned', 'Projects', 'Recent'])
+  assert.equal(await evaluate(`document.querySelectorAll(${row('Pinned fixture')}).length`), 1)
+  assert.equal(await evaluate(`Boolean(document.querySelector(${row('Pinned fixture', pinned)}))`), true)
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll(${JSON.stringify(recent + ' button[aria-haspopup="menu"]')}), (node) => node.getAttribute('aria-label'))`),
+    ['Conversation actions for Move fixture', 'Conversation actions for Older recent chat'])
+
+  const menuClick = (label) => wait(() => evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('[role="menuitem"]')).find((node) => node.textContent.trim() === ${JSON.stringify(label)});
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`), label)
+  const confirm = (label) => wait(() => evaluate(`(() => {
+    const button = Array.from(document.querySelectorAll('[role="dialog"] button')).find((node) => node.textContent.trim() === ${JSON.stringify(label)});
+    if (!button || button.disabled) return false;
+    button.click();
+    return true;
+  })()`), label)
+
+  await evaluate(`{
+    const more = document.querySelector('button[aria-label="Conversation actions for Move fixture"]');
+    more.focus();
+    more.click();
+  }`)
+  await menuClick('Move to project')
+  await confirm('Move')
+  await wait(() => evaluate(`Boolean(document.querySelector(${moveRow}))`), 'moved conversation in project')
+  const moved = await evaluate("window.zEngine.session.get('sidebar-move').then(({ session }) => session)")
+  assert.equal(moved.sidebarProjectId, project.id)
+  assert.equal(moved.projectId, 'retired-project')
+  assert.equal(moved.directory, oldWorkspace)
+
+  await evaluate(`document.querySelector(${deleteRow}).dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))`)
+  await menuClick('Delete conversation')
+  // Put a directory in the fixture's place to make the first unlink fail on every platform.
+  const deleteFile = path.join(sessionDirectory, 'sidebar-recent.json')
+  const retryFile = path.join(temp, 'sidebar-recent.json')
+  await rename(deleteFile, retryFile)
+  await mkdir(deleteFile)
+  await confirm('Delete permanently')
+  await wait(() => evaluate("Boolean(document.querySelector('[role=dialog] [role=alert]'))"), 'deletion failure keeps confirmation open')
+  assert.equal(await evaluate(`Boolean(document.querySelector(${deleteRow}))`), true)
+  await rmdir(deleteFile)
+  await rename(retryFile, deleteFile)
+  await confirm('Delete permanently')
+  await wait(() => evaluate(`!document.querySelector(${row('Older recent chat')})`), 'deleted conversation removed from sidebar')
+  await assert.rejects(stat(deleteFile), { code: 'ENOENT' })
+
+  await evaluate('setTimeout(() => location.reload(), 0); true')
+  await delay(150)
+  await wait(() => evaluate(`Boolean(document.querySelector(${moveRow}))`), 'moved conversation after reload')
+  assert.equal(await evaluate(`Boolean(document.querySelector(${row('Older recent chat')}))`), false)
+  await evaluate(`Promise.all(${JSON.stringify(fixtures.map(({ id }) => id))}.map((id) => window.zEngine.session.delete(id)))`)
+  return { sections: 3, movePersisted: true, deleteRetried: true, deletePersisted: true }
+}
+
 try {
   const port = await wait(async () => {
     const raw = await readFile(path.join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')
@@ -99,7 +190,8 @@ try {
   const info = await wait(() => evaluate('window.zcode?.getAppInfo && window.zcode.getAppInfo()'), 'desktop IPC bridge')
   assert.equal(info.version, app.version)
   assert.match(info.engineVersion, /^\d+\.\d+$/)
-  await wait(() => evaluate(`document.querySelector('[data-sidebar-engine]')?.textContent.trim() === ${JSON.stringify(`Z Engine v${info.engineVersion}`)}`), 'compact engine status')
+  await wait(() => evaluate("document.querySelector('aside[data-sidebar-mode]')?.textContent.includes('ZXA code')"), 'sidebar branding')
+  assert.equal(await evaluate("document.querySelector('aside[data-sidebar-mode]').textContent.includes('Z Engine')"), false)
   assert.equal(await evaluate("Boolean(document.querySelector('aside button[aria-label=\"Collapse to mini sidebar\"]'))"), false)
   const readyMs = Math.round(performance.now() - started)
   const histories = []
@@ -134,6 +226,7 @@ try {
         scrollFrameMaxMs: Number(frames.at(-1).toFixed(1)) })
     }
   }
+  const sidebar = await smokeSidebar(evaluate)
   const charts = await smokeChatCharts({ evaluate, wait, workspace })
   const documents = await smokeChatDocuments({ evaluate, wait, workspace })
   const visible = await wait(() => evaluate(`[...document.querySelectorAll('button[aria-label]')].some(
@@ -146,24 +239,43 @@ try {
     (button) => /(?:appearance|外观)/i.test(button.textContent))`), 'settings navigation')
   const advanced = "[aria-controls=settings-advanced-pages]"
   assert.equal(await evaluate(`document.querySelector('${advanced}').getAttribute('aria-expanded')`), 'false')
+  const nav = (label) => evaluate(`[...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
+  await nav('Data & engine')
+  await wait(() => evaluate(`document.querySelector('[data-engine-version]')?.textContent.trim() === ${JSON.stringify(`Z Engine v${info.engineVersion}`)}`), 'engine version in settings')
+  await wait(() => evaluate("document.querySelector('[data-engine-state]')?.dataset.engineState === 'online'"), 'engine connection in settings')
+  const settingsButton = (label) => evaluate(`[...document.querySelectorAll('[data-settings-view] button:enabled')].find((button) => button.textContent.trim() === ${JSON.stringify(label)}).click()`)
+  await settingsButton('Check connection')
+  await wait(() => evaluate("Boolean(document.querySelector('[data-engine-state=online]'))"), 'engine connection check')
   await evaluate(`document.querySelector('${advanced}').click()`)
   assert.equal(await evaluate("document.querySelector('#settings-advanced-pages').hidden"), false)
-  await evaluate(`[...document.querySelectorAll('nav button')].find((button) => button.textContent.trim() === 'Appearance').click()`)
-  await wait(() => evaluate("document.querySelectorAll('[data-theme-choice]').length === 5"), 'theme gallery')
+  await nav('Appearance')
+  await wait(() => evaluate("document.querySelectorAll('[data-theme-choice]').length === 2"), 'theme gallery')
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('[data-theme-choice]'), ({ dataset }) => dataset.themeChoice)"), ['github', 'claude'])
   const colors = new Set()
-  for (const palette of ['zxa', 'vscode', 'github', 'nord', 'paper']) {
-    await evaluate(`document.querySelector('[data-theme-choice=${palette}]').click()`)
-    await wait(() => evaluate(`document.documentElement.dataset.themePalette === '${palette}'`), 'theme palette ' + palette)
-    colors.add(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas-rgb').trim()"))
+  for (const mode of ['Dark', 'Light']) {
+    await settingsButton(mode)
+    for (const palette of ['github', 'claude']) {
+      await evaluate(`document.querySelector('[data-theme-choice=${palette}]').click()`)
+      await wait(() => evaluate(`document.documentElement.dataset.themePalette === '${palette}' && document.documentElement.dataset.theme === '${mode.toLowerCase()}'`), `${palette} ${mode}`)
+      colors.add(await evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas-rgb').trim()"))
+      const [body, code] = await evaluate(`[
+        getComputedStyle(document.body).fontFamily,
+        getComputedStyle(document.querySelector('[data-codeblock-kind] pre')).fontFamily,
+      ]`)
+      assert.equal(body.includes('Songti SC'), palette === 'claude')
+      assert.match(code, /monospace/)
+    }
   }
-  assert.equal(colors.size, 5)
-  await evaluate("[...document.querySelectorAll('[data-settings-view] button')].find((button) => button.textContent.trim() === 'Light').click()")
-  await wait(() => evaluate("document.documentElement.dataset.theme === 'light'"), 'light Paper theme')
-  assert.equal(await evaluate("JSON.parse(localStorage.getItem('zcode.desktop.preferences.v1')).themePalette"), 'paper')
+  assert.equal(colors.size, 4)
+  assert.equal(await evaluate("JSON.parse(localStorage.getItem('zcode.desktop.preferences.v1')).themePalette"), 'claude')
+  const settingsMs = Math.round(performance.now() - settingsStarted)
+  await evaluate('setTimeout(() => location.reload(), 0); true')
+  await wait(() => evaluate("document.querySelector('main textarea') && document.documentElement.dataset.themePalette === 'claude'"), 'Claude theme after reload')
+  assert.match(await evaluate("getComputedStyle(document.querySelector('main textarea')).fontFamily"), /Songti SC/)
   const navigation = await evaluate('performance.getEntriesByType("navigation")[0]?.domInteractive')
   console.log(JSON.stringify({ platform: process.platform, architecture: process.arch,
-    app: info.version, engine: info.engineVersion, readyMs, settingsMs: Math.round(performance.now() - settingsStarted),
-    documentInteractiveMs: navigation, histories, charts, documents, themePalettes: colors.size }))
+    app: info.version, engine: info.engineVersion, readyMs, settingsMs,
+    documentInteractiveMs: navigation, histories, sidebar, charts, documents, themePalettes: 2, themeVariants: colors.size }))
 } finally {
   socket?.close()
   if (desktop.exitCode === null && desktop.signalCode === null) {

@@ -15,6 +15,8 @@ export function DataEngineSettingsPage() {
   const { language, t } = useI18n()
   const engineStatus = useAppStore((state) => state.engineStatus)
   const engineVersion = useAppStore((state) => state.engineVersion)
+  const engineError = useAppStore((state) => state.engineError)
+  const retryEngine = useAppStore((state) => state.retryEngine)
   const refreshEngineData = useAppStore((state) => state.refreshEngineData)
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
@@ -27,7 +29,7 @@ export function DataEngineSettingsPage() {
   const [sandbox, setSandbox] = useState<'seatbelt' | 'bubblewrap' | 'windows-appcontainer' | 'unavailable'>()
 
   useEffect(() => {
-    if (!window.zEngine) return
+    if (!window.zEngine || engineStatus !== 'online') return
     let active = true
     let updated = false
     const engine = getEngine()
@@ -50,7 +52,7 @@ export function DataEngineSettingsPage() {
       if (active) setWebKeyConfigured(Boolean((data.webSearch as { hasApiKey?: boolean } | undefined)?.hasApiKey))
     }).catch((error) => { if (active) setNotice(engineErrorMessage(error)) })
     return () => { active = false; unsubscribe() }
-  }, [])
+  }, [engineStatus])
 
   const execute = async (operation: () => Promise<unknown>, success?: string) => {
     if (busy) return
@@ -80,16 +82,29 @@ export function DataEngineSettingsPage() {
           title={t('settings.dataEngine.engineTitle')}
           description={t('settings.dataEngine.engineDescription')}
           action={
-            <span className="flex items-center gap-1.5 rounded-[5px] border border-line px-2 py-1 text-[13px] text-secondary">
-              <span className={cn('h-[6px] w-[6px] rounded-full', engineStatus === 'online' ? 'bg-online' : 'bg-faint')} />
-              {engineStatus === 'online' ? t('settings.engineOnline') : t('settings.engineOffline')}
+            <span role="status" data-engine-state={engineStatus}
+              className="flex shrink-0 items-center gap-1.5 rounded-md border border-line px-2 py-1 text-[13px] text-secondary">
+              <span aria-hidden="true" className={cn('size-1.5 rounded-full',
+                engineStatus === 'online' ? 'bg-online' : engineStatus === 'checking' ? 'animate-soft-pulse bg-placeholder' : 'bg-faint')} />
+              {t(engineStatus === 'online' ? 'settings.dataEngine.online'
+                : engineStatus === 'checking' ? 'settings.dataEngine.checking' : 'settings.dataEngine.offline')}
             </span>
           }
         >
           <div className="divide-y divide-line">
             <SettingsRow title={t('settings.dataEngine.version')}>
-              <span className="font-mono text-[13px] text-secondary">{engineVersion ? `Z Engine v${engineVersion}` : '—'}</span>
+              <span className="flex flex-wrap items-center gap-3">
+                <span data-engine-version className="font-mono text-[13px] text-secondary">
+                  {engineVersion ? `Z Engine v${engineVersion}` : '—'}
+                </span>
+                <MotionButton type="button" className={buttonClass}
+                  disabled={busy || !desktop || engineStatus === 'checking'}
+                  onClick={() => void execute(retryEngine)}>
+                  {t('settings.dataEngine.checkConnection')}
+                </MotionButton>
+              </span>
             </SettingsRow>
+            {engineError && <p role="alert" className="px-4 py-2.5 text-[13px] text-secondary">{engineError}</p>}
             <SettingsRow title={t('settings.dataEngine.sandbox')} description={t('settings.dataEngine.sandboxHelp')}>
               <span className="text-[13px] text-secondary">
                 {sandbox === 'seatbelt' ? 'macOS Seatbelt' : sandbox === 'bubblewrap' ? 'Bubblewrap'

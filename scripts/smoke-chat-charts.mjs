@@ -181,6 +181,7 @@ export async function smokeChatCharts({ evaluate, wait, workspace }) {
     assert.equal(await evaluate("document.querySelector('[data-chart-range-start]').value"), '0')
     const palette = () => evaluate("document.querySelector('[data-chart-series] span').style.backgroundColor")
     const before = await palette()
+    const theme = await evaluate('document.documentElement.dataset.theme')
     await evaluate("document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'")
     await wait(async () => (await palette()) !== before, 'theme-aware chart')
     const drawn = await evaluate(`{
@@ -189,6 +190,7 @@ export async function smokeChatCharts({ evaluate, wait, workspace }) {
         (value, index) => index % 4 === 3 && value === 255);
     }`)
     assert.equal(drawn, true)
+    await evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`)
     return { models: models.map(({ name }) => name), checks: ['streaming', 'persisted charts', 'hover', 'keyboard', 'range', 'series', 'type', 'table', 'CSV', 'theme', 'invalid chart'] }
   } finally {
     finishFirst()

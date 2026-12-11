@@ -11,7 +11,7 @@ import {
   Type,
 } from 'lucide-react'
 import { defaultUserBubbleCustomColor } from '../../data/uiConfig'
-import { themePalette, themePalettes } from '../../data/themePalettes'
+import { defaultThemePalette, themePalette, themePalettes } from '../../data/themePalettes'
 import { useI18n } from '../../i18n/useI18n'
 import { cardMotion } from '../../lib/motion'
 import { isMacPlatform } from '../../lib/platform'
@@ -66,8 +66,8 @@ const SAMPLE_TEXT_PREVIEW = `[INFO]  Z Engine 3.0 initialized (sandbox=seatbelt)
 
 const appearanceDefaults = {
   themeMode: 'dark' as ThemeMode,
-  themePalette: 'zxa' as const,
-  accentColor: '#6B6CEB',
+  themePalette: defaultThemePalette.id,
+  accentColor: defaultThemePalette.accent,
   userBubbleColor: 'accent' as UserBubbleColor,
   userBubbleCustomColor: defaultUserBubbleCustomColor,
   codeBlockColorMode: 'theme' as CodeBlockColorMode,
@@ -81,7 +81,7 @@ const appearanceDefaults = {
   showChatDino: true,
 }
 
-export function AppearanceSettingsPage() {
+export function AppearanceSettingsPage({ resolvedTheme }: { resolvedTheme: 'light' | 'dark' }) {
   const { language, t } = useI18n()
   const zh = language === 'zh-CN'
   const preferences = useAppStore((state) => state.preferences)
@@ -184,10 +184,10 @@ export function AppearanceSettingsPage() {
               layoutId="settings-theme-mode"
               className="w-full"
             />
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div className="mt-4 grid max-w-md grid-cols-2 gap-2">
               {themePalettes.map((palette) => {
                 const selected = preferences.themePalette === palette.id
-                const colors = preferences.themeMode === 'light' ? palette.light : palette.dark
+                const colors = palette[resolvedTheme]
                 return (
                   <MotionButton
                     key={palette.id}
@@ -211,7 +211,10 @@ export function AppearanceSettingsPage() {
                       <div className="w-1/3" style={{ background: colors[1] }} />
                       <span className="m-2 h-1.5 w-5 rounded-full" style={{ background: palette.accent }} />
                     </div>
-                    <span className="mt-1.5 block truncate text-[12.5px] font-medium text-primary">{palette.name}</span>
+                    <span className="mt-1.5 block truncate text-[13px] font-medium text-primary"
+                      style={palette.id === 'claude' ? { fontFamily: 'var(--font-song)' } : { fontFamily: 'var(--font-sans)' }}>
+                      {palette.name}
+                    </span>
                   </MotionButton>
                 )
               })}

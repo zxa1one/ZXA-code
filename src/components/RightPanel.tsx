@@ -14,7 +14,6 @@ import {
 } from 'lucide-react'
 import type { MessageKey } from '../i18n/translations'
 import { useI18n } from '../i18n/useI18n'
-import { cn } from '../lib/cn'
 import { thinkingLabel } from '../lib/thinkingOptions'
 import { useAppStore } from '../store/useAppStore'
 import type { PermissionModeId } from '../types'
@@ -44,8 +43,6 @@ export function RightPanel() {
   const permission = useAppStore((state) =>
     state.permissionModes.find((item) => item.id === state.permissionMode),
   )
-  const engineStatus = useAppStore((state) => state.engineStatus)
-  const engineVersion = useAppStore((state) => state.engineVersion)
   const selectedThinkingLevel = useAppStore((state) => state.selectedThinkingLevel)
   const selectedThinkingLabel = thinkingLabel(model?.thinkingOptions.find(({ id }) => id === selectedThinkingLevel), language)
   const toggleRightPanel = useAppStore((state) => state.toggleRightPanel)
@@ -198,35 +195,6 @@ export function RightPanel() {
                   ))}
                 </div>
               </section>
-
-              <div className="mt-6 rounded-[var(--radius-control)] border border-line bg-muted p-3">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      'h-[6px] w-[6px] rounded-full',
-                      engineStatus === 'online'
-                        ? 'bg-online shadow-[0_0_0_3px_var(--status-online-soft)]'
-                        : engineStatus === 'checking'
-                          ? 'animate-soft-pulse bg-placeholder'
-                          : 'bg-faint',
-                    )}
-                  />
-                  <span className="text-[12.5px] font-medium text-primary">
-                    {engineStatus === 'online'
-                      ? t('rightPanel.engineOnline')
-                      : engineStatus === 'checking'
-                        ? t('rightPanel.engineChecking')
-                        : t('rightPanel.engineOffline')}
-                  </span>
-                </div>
-                <p className="mt-1.5 text-[12.5px] leading-4 text-muted-fg">
-                  127.0.0.1:4096
-                  {engineVersion
-                    ? ` · ${t('rightPanel.engineVersion', { version: engineVersion })}`
-                    : ''} · API{' '}
-                  {t('rightPanel.connectionNote')}
-                </p>
-              </div>
             </div>
           </div>
         </motion.aside>

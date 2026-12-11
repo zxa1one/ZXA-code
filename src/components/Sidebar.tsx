@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Copy,
   Gauge,
+  FolderInput,
+  MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
@@ -19,9 +21,9 @@ import {
   FolderPlus,
   GitBranch,
   GitPullRequest,
-  MessageSquare,
   Plus,
   Search,
+  Settings,
   SquarePen,
   Webhook,
   X,
@@ -40,7 +42,7 @@ import {
   SIDEBAR_MINI_WIDTH,
   useAppStore,
 } from '../store/useAppStore'
-import type { ChatSession, Project } from '../types'
+import type { ChatSession, Project, SettingsPageId } from '../types'
 import { PixelDinoSettingsButton } from './PixelDino'
 import { SettingsSidebarNav } from './settings/SettingsSidebarNav'
 import { ConfirmDialog } from './ui/ConfirmDialog'
@@ -54,6 +56,31 @@ interface SidebarGroup {
   project?: Project
   sessions: ChatSession[]
 }
+
+const sectionHeading = 'px-2 text-[11.5px] font-semibold uppercase tracking-wide text-muted-fg'
+const projectAction = 'flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-fg hover:bg-hover hover:text-primary'
+
+function sidebarProjectId(session: ChatSession) {
+  return session.sidebarProjectId ?? session.projectId
+}
+
+const sidebarShortcuts = [
+  { key: 'extensions', page: 'extensions', icon: Puzzle, zh: '扩展中心', en: 'Extensions' },
+  { key: 'mcp', page: 'mcp-skills', icon: Plug, zh: 'MCP', en: 'MCP' },
+  { key: 'skills', page: 'mcp-skills', icon: Sparkles, zh: 'Skills', en: 'Skills' },
+  { key: 'hooks', page: 'mcp-skills', icon: Webhook, zh: 'Hooks', en: 'Hooks' },
+  { key: 'subagents', page: 'subagents', icon: Bot, zh: '子智能体', en: 'Sub-agents' },
+  { key: 'knowledge', page: 'knowledge', icon: BookOpen, zh: '知识库', en: 'Knowledge Base' },
+  { key: 'github', page: 'github', icon: GitPullRequest, zh: 'GitHub', en: 'GitHub' },
+  { key: 'tokenStats', page: 'data-engine', icon: Gauge, zh: 'Token 统计', en: 'Token Stats' },
+  { key: 'taskMonitor', page: 'subagents', icon: Activity, zh: '任务监控', en: 'Task Monitor' },
+] as const satisfies ReadonlyArray<{
+  key: keyof ReturnType<typeof useAppStore.getState>['preferences']['mainSurfaceFeatures']
+  page: SettingsPageId
+  icon: typeof Puzzle
+  zh: string
+  en: string
+}>
 
 function isSessionRunning(session: ChatSession) {
   return session.busy
@@ -70,26 +97,15 @@ function groupSessions(
   const settled = sorted.filter((session) => !isSessionRunning(session))
 
   if (groupBy === 'project') {
-    const knownProjectIds = new Set(projects.map((project) => project.id))
-    const orphanSessions = sorted.filter(
-      (session) => !knownProjectIds.has(session.projectId),
-    )
     const projectGroups: SidebarGroup[] = projects.map((project) => ({
       id: `project-${project.id}`,
       label: project.name,
       project,
-      sessions: sorted.filter((session) => session.projectId === project.id),
+      sessions: sorted.filter((session) => sidebarProjectId(session) === project.id),
     }))
-    if (orphanSessions.length > 0) {
-      projectGroups.push({
-        id: 'project-orphans',
-        label: t('sidebar.otherSessions'),
-        sessions: orphanSessions,
-      })
-    }
     return projectGroups.sort((a, b) => {
-      const aUpdated = Math.max(0, ...a.sessions.map(({ updatedAt }) => updatedAt))
-      const bUpdated = Math.max(0, ...b.sessions.map(({ updatedAt }) => updatedAt))
+      const aUpdated = a.sessions[0]?.updatedAt ?? 0
+      const bUpdated = b.sessions[0]?.updatedAt ?? 0
       if (aUpdated !== bUpdated) return bUpdated - aUpdated
       return a.label.localeCompare(b.label, 'zh-CN')
     })
@@ -148,11 +164,6 @@ export function Sidebar() {
   const [dragging, setDragging] = useState(false)
   const [dragWidth, setDragWidth] = useState<number | null>(null)
   const dragStartRef = useRef<{ x: number; width: number } | null>(null)
-  const engineStatus = useAppStore((state) => state.engineStatus)
-  const engineVersion = useAppStore((state) => state.engineVersion)
-  const engineLabel = t(engineStatus === 'online' ? 'sidebar.engineShortOnline' :
-    engineStatus === 'checking' ? 'sidebar.engineShortChecking' : 'sidebar.engineShortOffline')
-  const retryEngine = useAppStore((state) => state.retryEngine)
   const settingsMode = useAppStore((state) => state.settingsMode)
   const activeSessionId = useAppStore((state) => state.activeSessionId)
   const projects = useAppStore((state) => state.projects)
@@ -220,7 +231,39 @@ export function Sidebar() {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [pullRequestsOpen, setPullRequestsOpen] = useState(false)
   const [projectsMenuOpen, setProjectsMenuOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [move, setMove] = useState<{ sessionId: string; projectId: string }>()
+  const [moving, setMoving] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ChatSession | null>(null)
+  const [deleteState, setDeleteState] = useState<'idle' | 'pending' | 'failed'>('idle')
+
+  const cancelMove = useCallback(() => {
+    if (!moving) setMove(undefined)
+  }, [moving])
+  const cancelDelete = useCallback(() => {
+    if (deleteState !== 'pending') setDeleteTarget(null)
+  }, [deleteState])
+  const confirmMove = async () => {
+    if (!move || moving || !projects.some(({ id }) => id === move.projectId)) return
+    setMoving(true)
+    const updated = await updateSession(move.sessionId, { sidebarProjectId: move.projectId })
+    if (updated) {
+      setCollapsedGroups((current) => ({ ...current, [`project-${move.projectId}`]: false }))
+      setMove(undefined)
+    }
+    setMoving(false)
+  }
+  const confirmDelete = async () => {
+    if (!deleteTarget || deleteState === 'pending') return
+    setDeleteState('pending')
+    if (await deleteSession(deleteTarget.id)) {
+      setDeleteTarget(null)
+      setDeleteState('idle')
+      setActionStatus(t('sidebar.deleted'))
+    } else {
+      setDeleteState('failed')
+    }
+  }
 
   useEffect(() => {
     if (!showPullRequests) {
@@ -230,19 +273,24 @@ export function Sidebar() {
     void refreshPullRequests()
   }, [refreshPullRequests, selectedProjectPath, showPullRequests])
 
-  const visibleSessions = useMemo(
-    () =>
-      sessions.filter((session) => showSettledChats || isSessionRunning(session)),
-    [ sessions, showSettledChats],
-  )
+  const byProject = sidebarGroupBy === 'project'
+  const { groups, pinnedSessions, recentSessions } = useMemo(() => {
+    const visible = sessions.filter((session) => showSettledChats || isSessionRunning(session))
+    if (!byProject) {
+      return { groups: groupSessions(visible, projects, sidebarGroupBy, t), pinnedSessions: [], recentSessions: [] }
+    }
+    const sorted = visible.sort((a, b) => b.updatedAt - a.updatedAt)
+    const unpinned = sorted.filter((session) => !session.pinned)
+    const projectIds = new Set(projects.map(({ id }) => id))
+    return {
+      groups: groupSessions(unpinned, projects, sidebarGroupBy, t),
+      pinnedSessions: sorted.filter((session) => session.pinned),
+      recentSessions: unpinned.filter((session) => !projectIds.has(sidebarProjectId(session))),
+    }
+  }, [byProject, projects, sessions, showSettledChats, sidebarGroupBy, t])
 
-  const groups = useMemo(
-    () => groupSessions(visibleSessions, projects, sidebarGroupBy, t),
-    [projects, sidebarGroupBy, t, visibleSessions],
-  )
-
-  const projectForSession = (session: ChatSession) =>
-    projects.find((project) => project.id === session.projectId)
+  const moveSession = sessions.find(({ id }) => id === move?.sessionId)
+  const moveProjects = projects.filter(({ id }) => id !== (moveSession && sidebarProjectId(moveSession)))
 
   const toggleGroup = (groupId: string) => {
     setCollapsedGroups((current) => ({ ...current, [groupId]: !current[groupId] }))
@@ -260,18 +308,8 @@ export function Sidebar() {
     removeProject(project.id)
   }
 
-  const sectionLabel =
-    sidebarGroupBy === 'project'
-      ? t('sidebar.projects')
-      : sidebarGroupBy === 'running'
-        ? t('sidebar.running')
-        : t('sidebar.sessions')
-  const sectionCount =
-    sidebarGroupBy === 'project'
-      ? projects.length
-      : groups.reduce((count, group) => count + group.sessions.length, 0)
-
-  const hasVisibleSession = groups.some((group) => group.sessions.length > 0)
+  const hasVisibleSession = pinnedSessions.length > 0 || recentSessions.length > 0 ||
+    groups.some((group) => group.sessions.length > 0)
 
   const effectiveMode = settingsMode ? 'expanded' : sidebarMode
   const isHidden = effectiveMode === 'hidden'
@@ -304,6 +342,84 @@ export function Sidebar() {
   }
 
   const dinoTooltip = language === 'zh-CN' ? `设置 / Settings (${modKey},)` : `Settings / 设置 (${modKey},)`
+  const shortcuts = sidebarShortcuts.filter(({ key }) => mainSurfaceFeatures[key])
+
+  const openActionsBelow = (session: ChatSession, trigger: HTMLElement) => {
+    const rect = trigger.getBoundingClientRect()
+    setMenu({ id: session.id, x: Math.max(8, rect.right - 200), y: rect.bottom + 4, trigger })
+  }
+
+  const renderSession = (session: ChatSession) => {
+    const active = session.id === activeSessionId
+    const project = projects.find(({ id }) => id === sidebarProjectId(session))
+    const actionsOpen = menu?.id === session.id
+
+    return (
+      <motion.div key={session.id} layout className="group/session relative"
+        transition={{ type: 'spring', stiffness: 500, damping: 40 }}
+        onContextMenu={(event) => {
+          event.preventDefault()
+          const trigger = event.currentTarget.querySelector<HTMLButtonElement>('button')
+          if (trigger) setMenu({ id: session.id, x: event.clientX, y: event.clientY, trigger })
+        }}
+      >
+        <MotionButton
+          type="button"
+          onClick={() => openSession(session.id)}
+          title={session.title}
+          aria-current={active || undefined}
+          onKeyDown={(event) => {
+            if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+            event.preventDefault()
+            openActionsBelow(session, event.currentTarget)
+          }}
+          {...rowMotion}
+          className={cn(
+            'relative flex min-h-8 w-full flex-col justify-center rounded-[var(--radius-control)] py-1.5 pl-2.5 pr-9 text-left text-[13.5px]',
+            active ? 'font-medium text-primary' : 'text-secondary hover:bg-hover hover:text-primary',
+          )}
+        >
+          {active && (
+            <motion.span
+              layoutId="sidebar-active-row"
+              transition={{ type: 'spring', stiffness: 520, damping: 32 }}
+              className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
+            >
+              <span className="absolute bottom-1.5 left-0 top-1.5 w-0.5 rounded-full bg-accent-primary" />
+            </motion.span>
+          )}
+          <span className="relative flex w-full items-center gap-2">
+            {session.pinned && <Pin size={13} className="shrink-0 text-muted-fg" aria-label={t('sidebar.pinned')} />}
+            <span className="truncate" title={session.worktree?.branch}>{session.title}</span>
+            {isSessionRunning(session) && (
+              <span aria-label={t('sidebar.running')} className="ml-auto h-1.5 w-1.5 shrink-0 animate-soft-pulse rounded-full bg-accent" />
+            )}
+          </span>
+          {sidebarRows === 'two-lines' && (
+            <span className="relative mt-0.5 w-full truncate text-[12px] font-normal text-muted-fg">
+              {project && <>{project.name}<span className="mx-1 text-ghost">·</span></>}
+              {formatRelative(session.updatedAt, language)}
+            </span>
+          )}
+        </MotionButton>
+        <MotionButton
+          type="button"
+          aria-label={t('sidebar.conversationActionsFor', { title: session.title })}
+          title={t('sidebar.conversationActions')}
+          aria-haspopup="menu"
+          aria-expanded={actionsOpen}
+          onClick={(event) => openActionsBelow(session, event.currentTarget)}
+          className={cn(
+            'absolute right-1.5 top-1 flex h-6 w-6 items-center justify-center rounded-md text-muted-fg transition-colors hover:bg-hover hover:text-primary',
+            'group-hover/session:opacity-100 group-focus-within/session:opacity-100',
+            actionsOpen ? 'bg-hover opacity-100' : 'opacity-0',
+          )}
+        >
+          <MoreHorizontal size={15} aria-hidden="true" />
+        </MotionButton>
+      </motion.div>
+    )
+  }
 
   return (
     <motion.aside
@@ -350,51 +466,15 @@ export function Sidebar() {
             >
               <Search size={15} strokeWidth={1.75} />
             </MotionButton>
-            {mainSurfaceFeatures.extensions && (
-              <MotionButton type="button" onClick={() => openSettings('extensions')} title={language === 'zh-CN' ? '扩展中心' : 'Extensions'} aria-label="Extensions" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Puzzle size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.mcp && (
-              <MotionButton type="button" onClick={() => openSettings('mcp-skills')} title="MCP" aria-label="MCP" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Plug size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.skills && (
-              <MotionButton type="button" onClick={() => openSettings('mcp-skills')} title="Skills" aria-label="Skills" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Sparkles size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.hooks && (
-              <MotionButton type="button" onClick={() => openSettings('mcp-skills')} title="Hooks" aria-label="Hooks" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Webhook size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.subagents && (
-              <MotionButton type="button" onClick={() => openSettings('subagents')} title={language === 'zh-CN' ? '子智能体' : 'Sub-agents'} aria-label="Sub-agents" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Bot size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.knowledge && (
-              <MotionButton type="button" onClick={() => openSettings('knowledge')} title={language === 'zh-CN' ? '知识库' : 'Knowledge Base'} aria-label="Knowledge Base" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <BookOpen size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.github && (
-              <MotionButton type="button" onClick={() => openSettings('github')} title="GitHub" aria-label="GitHub" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <GitPullRequest size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.tokenStats && (
-              <MotionButton type="button" onClick={() => openSettings('data-engine')} title={language === 'zh-CN' ? 'Token 统计' : 'Token Stats'} aria-label="Token Stats" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Gauge size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
-            {mainSurfaceFeatures.taskMonitor && (
-              <MotionButton type="button" onClick={() => openSettings('subagents')} title={language === 'zh-CN' ? '任务监控' : 'Task Monitor'} aria-label="Task Monitor" className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
-                <Activity size={14.5} strokeWidth={1.75} />
-              </MotionButton>
-            )}
+            {shortcuts.map(({ key, page, icon: Icon, zh, en }) => {
+              const label = language === 'zh-CN' ? zh : en
+              return (
+                <MotionButton key={key} type="button" onClick={() => openSettings(page)} title={label} aria-label={label}
+                  className="flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] text-secondary hover:bg-soft hover:text-primary">
+                  <Icon size={14.5} strokeWidth={1.75} />
+                </MotionButton>
+              )
+            })}
           </div>
         </div>
       ) : (
@@ -403,106 +483,205 @@ export function Sidebar() {
           <SettingsSidebarNav />
         ) : (
           <>
-            <div className="flex items-center gap-2 px-2.5 pb-2 pt-3">
+            <div className="flex shrink-0 items-center gap-2.5 px-4 pb-3 pt-4">
               <PixelDinoSettingsButton
                 onClick={() => openSettings()}
                 tooltip={dinoTooltip}
                 ariaLabel={t('sidebar.openSettings')}
-                className="no-drag h-[34px] w-[34px]"
+                className="no-drag h-9 w-9 border border-line-strong bg-[var(--accent-soft)] [&_svg]:h-6"
               />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-[15px] font-semibold tracking-[-0.018em] text-primary">
-                  ZXA code
-                </div>
-                <MotionButton
-                  type="button"
-                  onClick={() => void retryEngine()}
-                  data-sidebar-engine
-                  data-engine-state={engineStatus}
-                  title={`${engineLabel} · ${t('sidebar.engineRetryHint')}`}
-                  aria-label={`${t('sidebar.engine')} · ${engineLabel} · ${t('sidebar.engineRetryHint')}`}
-                  className="flex h-[18px] items-center gap-1.5 rounded-[5px] text-[12.5px] text-muted-fg transition-colors hover:text-primary"
-                >
-                  <span
-                    className={cn(
-                      'h-[5.5px] w-[5.5px] shrink-0 rounded-full',
-                      engineStatus === 'online'
-                        ? 'bg-online shadow-[0_0_0_2.5px_var(--status-online-soft)]'
-                        : engineStatus === 'checking'
-                          ? 'animate-soft-pulse bg-placeholder'
-                          : 'bg-faint',
-                    )}
-                  />
-                  <span className="truncate">{engineVersion ? `Z Engine v${engineVersion}` : 'Z Engine'}</span>
-                </MotionButton>
-              </div>
+              <span className="truncate text-[16px] font-semibold tracking-[-0.018em] text-primary">ZXA code</span>
             </div>
 
-            <div className="space-y-0.5 px-2 pb-1.5 pt-1">
+            <div className="flex shrink-0 gap-2 px-3 pb-3 pt-1">
               <MotionButton
                 type="button"
                 onClick={newChat}
+                title={`${t('app.newChat')} (${modKey}N)`}
                 {...rowMotion}
-                className={cn(
-                  'group relative flex h-[32px] w-full items-center gap-2 rounded-[var(--radius-control)] px-2 text-[13.5px] transition-colors duration-150',
-                  activeSessionId === null
-                    ? 'text-primary'
-                    : 'text-secondary hover:bg-soft hover:text-primary',
-                )}
+                className="flex h-9 min-w-0 flex-1 items-center gap-2 rounded-[var(--radius-control)] border border-[color-mix(in_srgb,var(--accent-primary)_30%,var(--border-color))] bg-[var(--accent-soft)] px-2.5 text-[13.5px] font-medium text-primary hover:bg-hover"
               >
-                {activeSessionId === null && (
-                  <motion.span
-                    layoutId="sidebar-active-row"
-                    transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                    className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
-                  />
-                )}
-                <SquarePen
-                  size={14}
-                  strokeWidth={1.7}
-                  className={cn(
-                    'relative z-10',
-                    activeSessionId === null ? 'text-primary' : 'text-secondary',
-                  )}
-                />
-                <span className="relative z-10 truncate">{t('app.newChat')}</span>
-                <Kbd className="relative z-10 ml-auto">{'\u2318'}N</Kbd>
+                <SquarePen size={14} strokeWidth={1.8} className="shrink-0" />
+                <span className="truncate">{t('app.newChat')}</span>
+                <Kbd className="ml-auto shrink-0">{modKey}N</Kbd>
               </MotionButton>
 
               <MotionButton
                 type="button"
                 onClick={openSearch}
-                className="group flex h-[32px] w-full items-center gap-2 rounded-[var(--radius-control)] px-2 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                aria-label={t('app.search')}
+                title={`${t('app.search')} (${modKey}K)`}
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--radius-control)] border border-line-strong bg-soft text-secondary hover:bg-hover hover:text-primary"
               >
-                <Search size={14} strokeWidth={1.7} />
-                <span className="truncate">{t('app.search')}</span>
-                <Kbd className="ml-auto">{'\u2318'}K</Kbd>
+                <Search size={15} strokeWidth={1.75} />
               </MotionButton>
+            </div>
 
-              {showPullRequests && (
-                <MotionButton
-                  type="button"
-                  onClick={() => {
-                    if (!pullRequestsOpen && !pullRequestsLoading) void refreshPullRequests()
-                    setPullRequestsOpen(!pullRequestsOpen)
-                  }}
-                  aria-label={t('sidebar.pullRequests')}
-                  aria-expanded={pullRequestsOpen}
-                  className={cn(
-                    'group flex h-[36px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[14px] transition-colors duration-150',
-                    pullRequestsOpen
-                      ? 'bg-soft text-primary'
-                      : 'text-secondary hover:bg-soft hover:text-primary',
-                  )}
-                >
-                  <GitPullRequest size={14.5} strokeWidth={1.7} />
-                  <span>{t('sidebar.pullRequests')}</span>
-                  <span className="ml-auto rounded-[4px] border border-line-soft px-1.5 py-px font-mono text-[13px] text-muted-fg">
-                    {pullRequestsLoading ? '··' : pullRequestsMatchProject ? pullRequests.length : 0}
-                  </span>
-                </MotionButton>
+            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-2">
+              {pinnedSessions.length > 0 && (
+                <section aria-labelledby="sidebar-pinned-heading" className="mb-5 space-y-1">
+                  <h2 id="sidebar-pinned-heading" className={sectionHeading}>{t('sidebar.pinned')}</h2>
+                  <div>{pinnedSessions.map(renderSession)}</div>
+                </section>
               )}
 
+              <section aria-labelledby="sidebar-projects-heading">
+                <div className="mb-1 flex min-h-6 items-center justify-between pr-0.5">
+                  <h2 id="sidebar-projects-heading" className={sectionHeading}>
+                    {t(byProject ? 'sidebar.projects' : sidebarGroupBy === 'running' ? 'sidebar.running' : 'sidebar.sessions')}
+                  </h2>
+                  {byProject && (
+                    <div className="relative">
+                      <MotionButton
+                        type="button"
+                        onClick={() => setProjectsMenuOpen((open) => !open)}
+                        aria-label={t('sidebar.projectActions')}
+                        title={t('sidebar.projectActions')}
+                        aria-expanded={projectsMenuOpen}
+                        className={projectAction}
+                      >
+                        <Plus size={13} strokeWidth={2} />
+                      </MotionButton>
+                      <Popover
+                        open={projectsMenuOpen}
+                        onClose={() => setProjectsMenuOpen(false)}
+                        align="right"
+                        className="w-[244px]"
+                      >
+                        <MenuLabel>{t('sidebar.projects')}</MenuLabel>
+                        <MenuItem
+                          title={t('sidebar.addLocalFolder')}
+                          description={t('sidebar.addLocalFolderDesc')}
+                          icon={<FolderPlus size={13} strokeWidth={1.7} />}
+                          onClick={() => {
+                            setProjectsMenuOpen(false)
+                            void chooseProjectDirectory()
+                          }}
+                        />
+                        <MenuSeparator />
+                        <MenuItem
+                          title={t('sidebar.newProject')}
+                          description={t('sidebar.newProjectDesc')}
+                          icon={<FolderGit2 size={13} strokeWidth={1.7} />}
+                          onClick={() => {
+                            setProjectsMenuOpen(false)
+                            openProjectCreate()
+                          }}
+                        />
+                      </Popover>
+                    </div>
+                  )}
+                </div>
+                {byProject && projects.length === 0 && (
+                  <p className="px-2 py-2 text-[12.5px] text-muted-fg">{t('sidebar.noProjects')}</p>
+                )}
+                <div className="space-y-1">
+                  {groups.map((group) => {
+                    const collapsed = collapsedGroups[group.id] ?? false
+                    const project = group.project
+                    return (
+                      <div key={group.id}>
+                        {group.label && (
+                          <div className="group/project relative">
+                            <MotionButton
+                              type="button"
+                              onClick={() => toggleGroup(group.id)}
+                              aria-expanded={!collapsed}
+                              className={cn(
+                                'flex h-8 w-full min-w-0 items-center gap-2 rounded-md pl-2 pr-2 text-left text-[13.5px] font-medium text-primary hover:bg-hover',
+                                project && 'group-hover/project:pr-[88px] group-focus-within/project:pr-[88px]',
+                              )}
+                              title={project?.path ?? group.label}
+                            >
+                              {project && <FolderGit2 size={14} strokeWidth={1.75} className="shrink-0 text-muted-fg" />}
+                              <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                              <motion.span
+                                animate={{ rotate: collapsed ? -90 : 0 }}
+                                transition={{ duration: 0.15 }}
+                                className="flex shrink-0 text-muted-fg"
+                              >
+                                <ChevronDown size={12} strokeWidth={1.8} />
+                              </motion.span>
+                            </MotionButton>
+                            {project && (
+                              <div className="absolute right-1 top-1 flex opacity-0 group-hover/project:opacity-100 group-focus-within/project:opacity-100">
+                                <MotionButton
+                                  type="button"
+                                  onClick={() => startChatInProject(project.id)}
+                                  aria-label={t('sidebar.newChatInProject', {
+                                    project: project.name,
+                                  })}
+                                  title={t('sidebar.newChatInProject', {
+                                    project: project.name,
+                                  })}
+                                  className={projectAction}
+                                >
+                                  <Plus size={12.5} strokeWidth={1.8} />
+                                </MotionButton>
+                                <MotionButton
+                                  type="button"
+                                  disabled={creatingChat}
+                                  onClick={() => void newWorktreeChat(project, t('sidebar.newWorktreeChat'))}
+                                  aria-label={t('sidebar.newWorktreeChat')}
+                                  title={t('sidebar.worktreeFromHead')}
+                                  className={projectAction}
+                                >
+                                  <GitBranch size={12} strokeWidth={1.8} />
+                                </MotionButton>
+                                <MotionButton
+                                  type="button"
+                                  onClick={() => confirmRemoveProject(project)}
+                                  aria-label={t('sidebar.removeProject', {
+                                    project: project.name,
+                                  })}
+                                  title={t('sidebar.removeProject', {
+                                    project: project.name,
+                                  })}
+                                  className={projectAction}
+                                >
+                                  <X size={12} strokeWidth={1.8} />
+                                </MotionButton>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        <AnimatePresence initial={false}>
+                          {!collapsed && group.sessions.length > 0 && (
+                            <motion.div
+                              initial={{ height: 0, opacity: 0 }}
+                              animate={{ height: 'auto', opacity: 1 }}
+                              exit={{ height: 0, opacity: 0 }}
+                              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                              className="overflow-hidden"
+                            >
+                              <div className={cn(project && 'ml-3.5 border-l border-line-strong pl-2')}>
+                                {group.sessions.map(renderSession)}
+                              </div>
+                            </motion.div>
+                          )}
+                        </AnimatePresence>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+
+              {recentSessions.length > 0 && (
+                <section aria-labelledby="sidebar-recent-heading" className="mt-5 space-y-1">
+                  <h2 id="sidebar-recent-heading" className={sectionHeading}>{t('sidebar.recent')}</h2>
+                  <div>{recentSessions.map(renderSession)}</div>
+                </section>
+              )}
+
+              {!hasVisibleSession && (!byProject || !showSettledChats) && (
+                <p className="px-2 py-2 text-[12.5px] text-muted-fg">
+                  {t(!showSettledChats ? 'sidebar.settledHidden' : sidebarGroupBy === 'running' ? 'sidebar.noRunning' : 'sidebar.noSessions')}
+                </p>
+              )}
+            </div>
+
+            <footer className="relative shrink-0">
               {showPullRequests && (
                 <AnimatePresence initial={false}>
                   {pullRequestsOpen && (
@@ -513,7 +692,7 @@ export function Sidebar() {
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
                       className="overflow-hidden"
                     >
-                      <div className="ml-[25px] space-y-0.5 border-l border-line pl-2.5 pt-1">
+                      <div className="max-h-[min(200px,25vh)] space-y-0.5 overflow-y-auto border-t border-line px-2 py-1">
                         {pullRequestsLoading ? (
                           <div className="px-2 py-2 text-[13.5px] text-muted-fg">
                             {t('sidebar.pullRequestsLoading')}
@@ -553,367 +732,58 @@ export function Sidebar() {
                   )}
                 </AnimatePresence>
               )}
-              {mainSurfaceFeatures.extensions && (
+              <div className="flex items-center justify-between gap-0.5 border-t border-line px-2.5 py-1.5">
                 <MotionButton
                   type="button"
-                  onClick={() => openSettings('extensions')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
+                  onClick={() => openSettings()}
+                  aria-label={t('sidebar.openSettings')}
+                  title={dinoTooltip}
+                  className="flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[12.5px] text-secondary hover:bg-hover hover:text-primary"
                 >
-                  <Puzzle size={14} strokeWidth={1.7} />
-                  <span>{language === 'zh-CN' ? '扩展中心' : 'Extensions'}</span>
+                  <Settings size={14} strokeWidth={1.75} className="shrink-0" />
+                  <span className="truncate">{t('common.settings')}</span>
                 </MotionButton>
-              )}
-              {mainSurfaceFeatures.mcp && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('mcp-skills')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Plug size={14} strokeWidth={1.7} />
-                  <span>MCP</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.skills && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('mcp-skills')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Sparkles size={14} strokeWidth={1.7} />
-                  <span>Skills</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.hooks && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('mcp-skills')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Webhook size={14} strokeWidth={1.7} />
-                  <span>Hooks</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.subagents && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('subagents')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Bot size={14} strokeWidth={1.7} />
-                  <span>{language === 'zh-CN' ? '子智能体' : 'Sub-agents'}</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.knowledge && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('knowledge')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <BookOpen size={14} strokeWidth={1.7} />
-                  <span>{language === 'zh-CN' ? '知识库' : 'Knowledge Base'}</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.github && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('github')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <GitPullRequest size={14} strokeWidth={1.7} />
-                  <span>GitHub</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.tokenStats && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('data-engine')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Gauge size={14} strokeWidth={1.7} />
-                  <span>{language === 'zh-CN' ? 'Token 统计' : 'Token Stats'}</span>
-                </MotionButton>
-              )}
-              {mainSurfaceFeatures.taskMonitor && (
-                <MotionButton
-                  type="button"
-                  onClick={() => openSettings('subagents')}
-                  className="group flex h-[34px] w-full items-center gap-2.5 rounded-[var(--radius-control)] px-2.5 text-[13.5px] text-secondary transition-colors duration-150 hover:bg-soft hover:text-primary"
-                >
-                  <Activity size={14} strokeWidth={1.7} />
-                  <span>{language === 'zh-CN' ? '任务监控' : 'Task Monitor'}</span>
-                </MotionButton>
-              )}
-            </div>
-
-            <div className="mx-3 h-px shrink-0 bg-line" />
-
-            <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-4 pt-3">
-              <div className="flex items-center justify-between px-2 pb-2">
-                <span className="text-[13.5px] font-semibold uppercase tracking-[0.13em] text-muted-fg">
-                  {sectionLabel}
-                </span>
-                <div className="flex items-center gap-1">
-                  <span className="font-mono text-[13px] text-muted-fg">
-                    {sectionCount.toString().padStart(2, '0')}
-                  </span>
-                  {sidebarGroupBy === 'project' && (
-                    <div className="relative">
-                      <MotionButton
-                        type="button"
-                        onClick={() => setProjectsMenuOpen((open) => !open)}
-                        aria-label={t('sidebar.projectActions')}
-                        title={t('sidebar.projectActions')}
-                        className="flex h-5 w-5 items-center justify-center rounded-[5px] text-muted-fg transition-colors hover:bg-hover hover:text-primary"
-                      >
-                        <Plus size={13} strokeWidth={2} />
-                      </MotionButton>
-                      <Popover
-                        open={projectsMenuOpen}
-                        onClose={() => setProjectsMenuOpen(false)}
-                        align="right"
-                        className="w-[244px]"
-                      >
-                        <MenuLabel>{t('sidebar.projects')}</MenuLabel>
-                        <MenuItem
-                          title={t('sidebar.addLocalFolder')}
-                          description={t('sidebar.addLocalFolderDesc')}
-                          icon={<FolderPlus size={13} strokeWidth={1.7} />}
-                          onClick={() => {
-                            setProjectsMenuOpen(false)
-                            void chooseProjectDirectory()
-                          }}
-                        />
-                        <MenuSeparator />
-                        <MenuItem
-                          title={t('sidebar.newProject')}
-                          description={t('sidebar.newProjectDesc')}
-                          icon={<FolderGit2 size={13} strokeWidth={1.7} />}
-                          onClick={() => {
-                            setProjectsMenuOpen(false)
-                            openProjectCreate()
-                          }}
-                        />
-                      </Popover>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {projects.length === 0 && sidebarGroupBy === 'project' && (
-                <div className="px-2 py-8 text-center">
-                  <div className="text-[14px] text-muted-fg">
-                    {t('sidebar.noProjects')}
-                  </div>
-                  <div className="mt-1 text-[13px] leading-5 text-faint">
-                    {t('sidebar.noProjectsHint')}
-                  </div>
-                  <div className="mt-4 flex flex-col gap-1.5">
+                {shortcuts.length > 0 && (
+                  <div className="relative ml-auto">
                     <MotionButton
                       type="button"
-                      onClick={() => void chooseProjectDirectory()}
-                      className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-elevated text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+                      aria-label={t('sidebar.shortcuts')}
+                      title={t('sidebar.shortcuts')}
+                      aria-expanded={shortcutsOpen}
+                      onClick={() => setShortcutsOpen((open) => !open)}
+                      className={projectAction}
                     >
-                      <FolderPlus size={13} strokeWidth={1.8} />
-                      {t('sidebar.addFolder')}
+                      <MoreHorizontal size={15} />
                     </MotionButton>
-                    <MotionButton
-                      type="button"
-                      onClick={openProjectCreate}
-                      className="flex h-8 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line bg-transparent text-[13px] text-secondary transition-colors hover:bg-hover hover:text-primary"
-                    >
-                      <FolderGit2 size={13} strokeWidth={1.8} />
-                      {t('sidebar.newProject')}
-                    </MotionButton>
+                    <Popover open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} side="top" align="right" className="w-44">
+                      {shortcuts.map(({ key, page, icon: Icon, zh, en }) => (
+                        <MenuItem key={key} title={language === 'zh-CN' ? zh : en} icon={<Icon size={14} />}
+                          onClick={() => { setShortcutsOpen(false); openSettings(page) }} />
+                      ))}
+                    </Popover>
                   </div>
-                </div>
-              )}
-
-              {groups.length === 0 && sidebarGroupBy !== 'project' && (
-                <div className="px-2 py-7 text-center">
-                  <div className="text-[14px] text-muted-fg">
-                    {t('sidebar.noSessions')}
-                  </div>
-                  <div className="mt-1 text-[13.5px] text-muted-fg">
-                    {t('sidebar.adjustView')}
-                  </div>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                {groups.map((group) => {
-                  const collapsed = collapsedGroups[group.id] ?? false
-                  return (
-                    <div key={group.id}>
-                      {group.label && (
-                        <div className="group/group flex items-center">
-                          <MotionButton
-                            type="button"
-                            onClick={() => toggleGroup(group.id)}
-                            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[6px] px-1.5 py-1.5 text-left text-[14px] font-medium text-secondary transition-colors hover:text-primary"
-                            title={group.project?.path ?? group.label}
-                          >
-                            <motion.span
-                              animate={{ rotate: collapsed ? -90 : 0 }}
-                              transition={{ duration: 0.15 }}
-                              className="flex text-muted-fg"
-                            >
-                              <ChevronDown size={12} strokeWidth={1.8} />
-                            </motion.span>
-                            <span className="truncate">{group.label}</span>
-                            <span className="font-mono text-[13px] font-normal text-muted-fg">
-                              {group.sessions.length}
-                            </span>
-                          </MotionButton>
-                          {group.project && (
-                            <>
-                              <MotionButton
-                                type="button"
-                                onClick={() => startChatInProject(group.project!.id)}
-                                aria-label={t('sidebar.newChatInProject', {
-                                  project: group.project.name,
-                                })}
-                                title={t('sidebar.newChatInProject', {
-                                  project: group.project.name,
-                                })}
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
-                              >
-                                <Plus size={12.5} strokeWidth={1.8} />
-                              </MotionButton>
-                              <MotionButton
-                                type="button"
-                                disabled={creatingChat}
-                                onClick={() => void newWorktreeChat(group.project!, t('sidebar.newWorktreeChat'))}
-                                aria-label={t('sidebar.newWorktreeChat')}
-                                title={t('sidebar.worktreeFromHead')}
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
-                              >
-                                <GitBranch size={12} strokeWidth={1.8} />
-                              </MotionButton>
-                              <MotionButton
-                                type="button"
-                                onClick={() => confirmRemoveProject(group.project!)}
-                                aria-label={t('sidebar.removeProject', {
-                                  project: group.project.name,
-                                })}
-                                title={t('sidebar.removeProject', {
-                                  project: group.project.name,
-                                })}
-                                className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-muted-fg opacity-0 transition-all hover:bg-hover hover:text-primary group-hover/group:opacity-100 focus-visible:opacity-100"
-                              >
-                                <X size={12} strokeWidth={1.8} />
-                              </MotionButton>
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      <AnimatePresence initial={false}>
-                        {!collapsed && (
-                          <motion.div
-                            initial={{ height: 0, opacity: 0 }}
-                            animate={{ height: 'auto', opacity: 1 }}
-                            exit={{ height: 0, opacity: 0 }}
-                            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                            className="overflow-hidden"
-                          >
-                            <div className="space-y-px pb-0.5 pt-0.5">
-                              {group.sessions.map((session) => {
-                                const active = session.id === activeSessionId
-                                const running = isSessionRunning(session)
-                                const project = projectForSession(session)
-
-                                return (
-                                  <motion.div
-                                    key={session.id}
-                                    layout
-                                    transition={{ type: 'spring', stiffness: 500, damping: 40 }}
-                                    className="group/session relative"
-                                  >
-                                      <MotionButton
-                                        type="button"
-                                        onClick={() => openSession(session.id)}
-                                        title={session.title}
-                                        aria-haspopup="menu"
-                                        aria-expanded={menu?.id === session.id}
-                                        onContextMenu={(event) => {
-                                          event.preventDefault()
-                                          setMenu({ id: session.id, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
-                                        }}
-                                        onKeyDown={(event) => {
-                                          if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
-                                          event.preventDefault()
-                                          const rect = event.currentTarget.getBoundingClientRect()
-                                          setMenu({ id: session.id, x: rect.left, y: rect.bottom, trigger: event.currentTarget })
-                                        }}
-                                        {...rowMotion}
-                                        className={cn(
-                                          'relative flex w-full flex-col rounded-[var(--radius-control)] py-[6px] pl-2 pr-2 text-left text-[13.5px] transition-colors duration-150',
-                                          active
-                                            ? 'text-primary'
-                                            : 'text-secondary hover:bg-soft hover:text-primary',
-                                        )}
-                                      >
-                                      {active && (
-                                        <motion.span
-                                          layoutId="sidebar-active-row"
-                                          transition={{ type: 'spring', stiffness: 520, damping: 32 }}
-                                          className="absolute inset-0 rounded-[var(--radius-control)] bg-[var(--accent-soft)]"
-                                        />
-                                      )}
-                                      <span className="relative z-10 flex w-full items-center gap-2">
-                                        <MessageSquare
-                                          size={12}
-                                          strokeWidth={1.65}
-                                          className={cn(
-                                            'shrink-0',
-                                            active ? 'text-primary' : 'text-muted-fg',
-                                          )}
-                                        />
-                                        <span className="truncate" title={session.worktree?.branch}>{session.title}</span>
-                                        {session.pinned && <Pin size={12} className="ml-auto shrink-0 text-muted-fg" aria-label={t('sidebar.pinned')} />}
-                                        {running && (
-                                          <span className="ml-auto h-[5px] w-[5px] shrink-0 animate-soft-pulse rounded-full bg-accent" />
-                                        )}
-                                      </span>
-
-                                      {sidebarRows === 'two-lines' && (
-                                        <motion.span
-                                          initial={{ opacity: 0 }}
-                                          animate={{ opacity: 1 }}
-                                          className="relative z-10 mt-1 truncate pl-[20px] text-[13.5px] text-muted-fg"
-                                        >
-                                          {project?.name ?? t('app.unnamedProject')}
-                                          <span className="mx-1 text-ghost">·</span>
-                                          {formatRelative(session.updatedAt, language)}
-                                        </motion.span>
-                                      )}
-                                    </MotionButton>
-                                  </motion.div>
-                                )
-                              })}
-
-                              {group.sessions.length === 0 && (
-                                <div className="px-[26px] py-1.5 text-[14px] text-muted-fg">
-                                  {t('sidebar.noConversations')}
-                                </div>
-                              )}
-                            </div>
-                          </motion.div>
-                        )}
-                      </AnimatePresence>
-                    </div>
-                  )
-                })}
+                )}
+                {showPullRequests && (
+                  <MotionButton
+                    type="button"
+                    onClick={() => {
+                      if (!pullRequestsOpen && !pullRequestsLoading) void refreshPullRequests()
+                      setPullRequestsOpen(!pullRequestsOpen)
+                    }}
+                    aria-label={t('sidebar.pullRequests')}
+                    aria-expanded={pullRequestsOpen}
+                    className={cn(
+                      'ml-auto flex h-8 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-[12px] hover:bg-hover hover:text-primary',
+                      pullRequestsOpen ? 'bg-soft text-primary' : 'text-muted-fg',
+                    )}
+                  >
+                    <GitPullRequest size={14} strokeWidth={1.75} className="shrink-0" />
+                    <span className="truncate">{t('sidebar.pullRequests')}</span>
+                  </MotionButton>
+                )}
               </div>
-
-              {groups.length > 0 && !hasVisibleSession && (
-                <div className="px-2 pt-4 text-center text-[13.5px] text-muted-fg">
-                  {showSettledChats
-                    ? t('sidebar.noRunning')
-                    : t('sidebar.settledHidden')}
-                </div>
-              )}
-            </div>
+              {actionStatus && <p role="status" className="absolute bottom-full left-3 z-20 mb-1 rounded-md border border-line bg-elevated px-2 py-1 text-[12px] text-secondary">{actionStatus}</p>}
+            </footer>
           </>
         )}
       </div>
@@ -934,15 +804,23 @@ export function Sidebar() {
           )}
         />
       )}
-      {actionStatus && <p role="status" className="absolute bottom-12 left-3 rounded-md border border-line bg-elevated px-2 py-1 text-[12px] text-secondary">{actionStatus}</p>}
       <ContextMenu anchor={selectedMenuSession && menu ? menu : undefined} onClose={closeMenu} label={t('sidebar.conversationActions')}
         actions={selectedMenuSession ? [
-          { label: t('sidebar.rename'), icon: Pencil, disabled: selectedMenuSession.busy, run: () => setRename(selectedMenuSession) },
+          { label: t('sidebar.moveToProject'), icon: FolderInput,
+            disabled: selectedMenuSession.busy || !projects.some(({ id }) => id !== sidebarProjectId(selectedMenuSession)),
+            run: () => {
+              const project = projects.find(({ id }) => id !== sidebarProjectId(selectedMenuSession))
+              if (project) setMove({ sessionId: selectedMenuSession.id, projectId: project.id })
+            } },
           { label: t(selectedMenuSession.pinned ? 'sidebar.unpin' : 'sidebar.pin'), icon: selectedMenuSession.pinned ? PinOff : Pin,
             disabled: selectedMenuSession.busy, run: () => void updateSession(selectedMenuSession.id, { pinned: !selectedMenuSession.pinned }) },
+          { label: t('sidebar.rename'), icon: Pencil, disabled: selectedMenuSession.busy, run: () => setRename(selectedMenuSession) },
           { label: t('sidebar.share'), icon: Share2, run: () => void copyOrShare(selectedMenuSession.id, 'share') },
           { label: t('sidebar.copyConversation'), icon: Copy, run: () => void copyOrShare(selectedMenuSession.id, 'copy') },
-          { label: t('sidebar.deleteMenu'), icon: Trash2, danger: true, run: () => setDeleteTarget(selectedMenuSession) },
+          { label: t('sidebar.deleteMenu'), icon: Trash2, danger: true, run: () => {
+            setDeleteState('idle')
+            setDeleteTarget(selectedMenuSession)
+          } },
         ] : []} />
       <ConfirmDialog open={Boolean(rename)} title={t('sidebar.rename')} description={t('sidebar.renameHelp')}
         confirmLabel={t('common.save')} confirmDisabled={!rename?.title.trim()}
@@ -957,21 +835,33 @@ export function Sidebar() {
             className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-[14px] text-primary" />
         </form>}
       </ConfirmDialog>
+      <ConfirmDialog open={Boolean(move)} title={t('sidebar.moveToProject')} description={t('sidebar.moveToProjectHelp')}
+        confirmLabel={t('sidebar.moveToProjectConfirm')}
+        confirmDisabled={moving || !moveSession || !moveProjects.some(({ id }) => id === move?.projectId)}
+        onCancel={cancelMove}
+        onConfirm={() => void confirmMove()}>
+        {move && (
+          <select data-initial-focus aria-label={t('sidebar.projects')} value={move.projectId} disabled={moving}
+            onChange={(event) => setMove({ ...move, projectId: event.target.value })}
+            className="w-full rounded-md border border-line-strong bg-surface px-3 py-2 text-[14px] text-primary">
+            {moveProjects.map(({ id, name, path }) => <option key={id} value={id} title={path}>{name}</option>)}
+          </select>
+        )}
+      </ConfirmDialog>
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={t('sidebar.deleteConversationTitle')}
         description={t('sidebar.deleteConversationDescription', {
           title: deleteTarget?.title ?? '',
         })}
-        confirmLabel={t('sidebar.deleteConversationConfirm')}
+        confirmLabel={t(deleteState === 'pending' ? 'sidebar.deleting' : 'sidebar.deleteConversationConfirm')}
+        confirmDisabled={deleteState === 'pending'}
         danger
-        onConfirm={() => {
-          const target = deleteTarget
-          setDeleteTarget(null)
-          if (target) void deleteSession(target.id)
-        }}
-        onCancel={() => setDeleteTarget(null)}
-      />
+        onConfirm={() => void confirmDelete()}
+        onCancel={cancelDelete}
+      >
+        {deleteState === 'failed' && <p role="alert" className="text-[12.5px] text-[var(--danger)]">{t('sidebar.deleteFailed')}</p>}
+      </ConfirmDialog>
     </motion.aside>
   )
 }

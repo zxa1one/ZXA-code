@@ -282,6 +282,8 @@ export interface ChatMessage {
 export interface SessionInfo {
   id: string
   projectId: string
+  // Display grouping only. The session keeps its original project and directory.
+  sidebarProjectId?: string
   directory: string
   title: string
   worktree?: { branch: string; source: string }
@@ -289,6 +291,8 @@ export interface SessionInfo {
   pinned?: boolean
   busy: boolean
 }
+
+export type SessionUpdate = Partial<Pick<SessionInfo, 'title' | 'pinned' | 'sidebarProjectId'>>
 
 export interface ModelInfo {
   id: string
@@ -420,7 +424,7 @@ export interface EngineBridge {
     resume: (id: string, turnId: string, mode: PermissionMode, language: EngineLanguage, model?: ModelRef) => Promise<void>
     abort: (id: string) => Promise<boolean>
     delete: (id: string) => Promise<void>
-    update: (id: string, patch: { title?: string; pinned?: boolean }) => Promise<SessionInfo>
+    update: (id: string, patch: SessionUpdate) => Promise<SessionInfo>
     transcript: (id: string, language: EngineLanguage) => Promise<string>
     export: (id: string, language: EngineLanguage) => Promise<boolean>
     replyApproval: (id: string, requestId: string, decision: 'allow' | 'allow-session' | 'allow-project' | 'allow-directory' | 'reject') => Promise<boolean>

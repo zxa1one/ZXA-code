@@ -108,6 +108,7 @@ export interface ThinkingOption {
 export interface ChatSession {
   id: string
   projectId: string
+  sidebarProjectId?: string
   title: string
   updatedAt: number
   directory: string

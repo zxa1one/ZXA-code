@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { defaultUserBubbleCustomColor, permissionModes, userBubbleTints } from '../data/uiConfig'
-import { themePalette } from '../data/themePalettes'
+import { defaultThemePalette, restoreTheme } from '../data/themePalettes'
 import { truncateTitle } from '../lib/format'
 import { loadModelPreferences, persistModelPreferences, resolveFavoriteModels } from '../lib/modelPreferences'
 import { modelSupportsThinking, normalizeThinkingOptions, resolveThinkingForModel } from '../lib/thinkingOptions'
@@ -11,7 +11,7 @@ import { MAX_PROMPT_LENGTH } from '../../electron/engine/composer'
 import { engineErrorMessage as formatEngineError, getDesktopBridge, getEngine, localConfigApi } from '../services/zEngine'
 import { githubIssue, githubIssueKey } from '../services/github'
 import type { EngineEvent, EngineModelInfo, EngineProviderInfo, EngineSessionInfo } from '../services/zEngine'
-import type { FileLocation, PermissionMode } from '../../electron/engine/contracts'
+import type { FileLocation, PermissionMode, SessionUpdate } from '../../electron/engine/contracts'
 import type {
   ChatMessage,
   ChatMessagePart,
@@ -31,7 +31,7 @@ import type {
   SidebarRows,
 } from '../types'
 
-export const SIDEBAR_DEFAULT_WIDTH = 224
+export const SIDEBAR_DEFAULT_WIDTH = 278
 export const SIDEBAR_MIN_WIDTH = 190
 export const SIDEBAR_MAX_WIDTH = 300
 export const SIDEBAR_MINI_WIDTH = 48
@@ -114,8 +114,8 @@ const defaultPreferences: GeneralPreferences = {
   confirmCommands: true,
   confirmDestructiveActions: true,
   themeMode: 'dark',
-  themePalette: 'zxa',
-  accentColor: '#6B6CEB',
+  themePalette: defaultThemePalette.id,
+  accentColor: defaultThemePalette.accent,
   userBubbleColor: 'accent',
   userBubbleCustomColor: defaultUserBubbleCustomColor,
   backgroundOpacity: 100,
@@ -144,7 +144,7 @@ function loadPreferences(): GeneralPreferences {
     return {
       ...defaultPreferences,
       ...parsed,
-      themePalette: themePalette(parsed.themePalette).id,
+      ...restoreTheme(parsed.themePalette, parsed.accentColor),
       language: parsed.language === 'en' ? 'en' : 'zh-CN',
       replyStyle: parsed.replyStyle === 'detailed' ? 'detailed' : 'concise',
       themeMode:
@@ -153,11 +153,6 @@ function loadPreferences(): GeneralPreferences {
         parsed.themeMode === 'dark'
           ? parsed.themeMode
           : defaultPreferences.themeMode,
-      accentColor:
-        typeof parsed.accentColor === 'string' &&
-        /^#[0-9a-f]{6}$/i.test(parsed.accentColor)
-          ? parsed.accentColor.toUpperCase()
-          : defaultPreferences.accentColor,
       userBubbleColor: parsed.userBubbleColor === 'custom' ||
           (parsed.userBubbleColor && Object.hasOwn(userBubbleTints, parsed.userBubbleColor))
         ? parsed.userBubbleColor : 'accent',
@@ -376,6 +371,7 @@ function normaliseSessions(
           projectByPath.get(normalizeProjectPath(directory)) ??
           old?.projectId ??
           session.projectId,
+        sidebarProjectId: session.sidebarProjectId,
         title: session.title?.trim() || old?.title || 'New chat',
         updatedAt: session.updatedAt,
         directory,
@@ -472,7 +468,7 @@ interface AppState {
   resumeTurn: (sessionId: string, turnId: string) => Promise<void>
   retryStatuses: Record<string, Extract<EngineEvent, { type: 'retry-status' }> | undefined>
   deleteSession: (sessionId: string) => Promise<boolean>
-  updateSession: (sessionId: string, patch: { title?: string; pinned?: boolean }) => Promise<boolean>
+  updateSession: (sessionId: string, patch: SessionUpdate) => Promise<boolean>
   reportError: (message: string) => void
   revertTurn: (sessionId: string, turnId: string) => Promise<boolean>
   replyPermission: (
@@ -867,7 +863,7 @@ export const useAppStore = create<AppState>((set, get) => {
   const initialProjects = loadUserProjects()
 
   return {
-    engineStatus: typeof window !== 'undefined' && window.zEngine ? 'online' : 'offline',
+    engineStatus: typeof window !== 'undefined' && window.zEngine ? 'checking' : 'offline',
     computerRunState: { active: false, emergencyStopped: false },
     engineVersion: null,
     engineError: null,
@@ -942,6 +938,7 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     retryEngine: async () => {
+      if (get().engineStatus === 'offline') set({ engineStatus: 'checking', engineError: null })
       try {
         const status = await getEngine().status()
         set({ engineStatus: 'online', engineVersion: status.version, engineError: null })
@@ -993,6 +990,12 @@ export const useAppStore = create<AppState>((set, get) => {
         set((state) => {
           const runningSessionIds = [...new Set([...state.runningSessionIds, ...raw.filter(({ busy }) => busy).map(({ id }) => id)])]
           const sessions = normaliseSessions(raw, state.sessions, runningSessionIds, state.projects)
+          if (deleting.size > 0) {
+            const listed = new Set(sessions.map(({ id }) => id))
+            const pending = state.sessions.filter(({ id }) => deleting.has(id) && !listed.has(id))
+            sessions.push(...pending)
+            sessions.sort((a, b) => b.updatedAt - a.updatedAt)
+          }
           return { runningSessionIds, sessions }
         })
       } catch (error) {
@@ -1311,7 +1314,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const updated = await getEngine().session.update(sessionId, patch)
         sessionListRevision++
         set((state) => ({ sessions: state.sessions.map((session) => session.id === sessionId
-          ? { ...session, title: updated.title, pinned: updated.pinned } : session) }))
+          ? { ...session, title: updated.title, pinned: updated.pinned, sidebarProjectId: updated.sidebarProjectId } : session) }))
         return true
       } catch (error) {
         set({ lastError: formatEngineError(error) })
@@ -1327,6 +1330,7 @@ export const useAppStore = create<AppState>((set, get) => {
       try {
         await getEngine().session.delete(sessionId)
       } catch (error) {
+        sessionListRevision++
         deleting.delete(sessionId)
         set({ lastError: formatEngineError(error) })
         void drainQueue(sessionId)

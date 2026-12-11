@@ -73,6 +73,12 @@ export const settingsNavGroups: SettingsNavGroup[] = [
         descriptionKey: 'settings.nav.models.description',
         icon: Cpu,
       },
+      {
+        id: 'data-engine',
+        labelKey: 'settings.dataEngine.title',
+        descriptionKey: 'settings.nav.dataEngine.description',
+        icon: Database,
+      },
     ],
   },
   {
@@ -102,12 +108,6 @@ export const settingsNavGroups: SettingsNavGroup[] = [
     labelKey: 'settings.group.advanced',
     collapsible: true,
     items: [
-      {
-        id: 'data-engine',
-        labelKey: 'settings.nav.dataEngine.label',
-        descriptionKey: 'settings.nav.dataEngine.description',
-        icon: Database,
-      },
       {
         id: 'permissions',
         labelKey: 'settings.nav.permissions.label',

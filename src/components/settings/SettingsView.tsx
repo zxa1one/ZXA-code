@@ -20,7 +20,7 @@ const PrivacyBackupSettingsPage = lazy(() => import('./PrivacyBackupSettingsPage
 const AboutUpdatesSettingsPage = lazy(() => import('./AboutUpdatesSettingsPage').then((module) => ({ default: module.AboutUpdatesSettingsPage })))
 const ComputerUseSettingsPage = lazy(() => import('./ComputerUseSettingsPage').then((module) => ({ default: module.ComputerUseSettingsPage })))
 
-export function SettingsView() {
+export function SettingsView({ resolvedTheme }: { resolvedTheme: 'light' | 'dark' }) {
   const { t } = useI18n()
   const settingsPage = useAppStore((state) => state.settingsPage)
   const fallback = <p role="status" className="text-[13px] text-muted-fg">{t('settings.extensions.loading')}</p>
@@ -36,7 +36,7 @@ export function SettingsView() {
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
           >
               {settingsPage === 'general' && <GeneralSettingsPage />}
-              {settingsPage === 'appearance' && <AppearanceSettingsPage />}
+              {settingsPage === 'appearance' && <AppearanceSettingsPage resolvedTheme={resolvedTheme} />}
               {settingsPage === 'keyboard' && <KeyboardSettingsPage />}
               {settingsPage === 'providers' && (
                 <Suspense fallback={<p role="status" className="text-[13px] text-muted-fg">{t('settings.providers.status.loading')}</p>}>

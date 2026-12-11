@@ -49,8 +49,9 @@ export function resumableTurn(session: StoredSession, turnId: string) {
 }
 
 export function sessionInfo(session: StoredSession, busy = false): SessionInfo {
-  const { id, projectId, directory, title, updatedAt, pinned, worktree } = session
-  return { id, projectId, directory, title, updatedAt, ...(pinned ? { pinned } : {}), ...(worktree ? { worktree } : {}), busy }
+  const { id, projectId, sidebarProjectId, directory, title, updatedAt, pinned, worktree } = session
+  return { id, projectId, directory, title, updatedAt, busy,
+    ...(sidebarProjectId ? { sidebarProjectId } : {}), ...(pinned ? { pinned } : {}), ...(worktree ? { worktree } : {}) }
 }
 
 export class Sessions {

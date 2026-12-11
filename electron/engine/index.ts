@@ -1,7 +1,7 @@
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import type {
-  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, ModelRef, NativePermissionBridge, PermissionMode, PromptContent, PromptInput, ProviderProbe,
+  AttachedFile, ChatMessage, EngineEvent, EngineLanguage, FilePreview, ModelRef, NativePermissionBridge, PermissionMode, PromptContent, PromptInput, ProviderProbe, SessionUpdate,
 } from './contracts.js'
 import { ComputerUseController } from './computer/controller.js'
 import { assemblePromptText, MAX_FILE_REFERENCES, MAX_PROMPT_LENGTH } from './composer.js'
@@ -460,16 +460,20 @@ export class ZEngine {
     return result
   }
 
-  async updateSession(id: string, patch: { title?: string; pinned?: boolean }) {
+  async updateSession(id: string, patch: SessionUpdate) {
     identifier(id)
     if (this.#active.has(id) || this.#maintenance.has(id)) throw new Error('Conversation is busy.')
     if (!patch || (patch.title !== undefined && (typeof patch.title !== 'string' || !patch.title.trim() || patch.title.trim().length > 120)) ||
-        (patch.pinned !== undefined && typeof patch.pinned !== 'boolean')) throw new Error('Invalid conversation details.')
+        (patch.pinned !== undefined && typeof patch.pinned !== 'boolean') ||
+        (patch.sidebarProjectId !== undefined && (typeof patch.sidebarProjectId !== 'string' || !patch.sidebarProjectId.trim()))) {
+      throw new Error('Invalid conversation details.')
+    }
     this.#maintenance.add(id)
     try {
       const session = await this.sessions.get(id)
       if (patch.title !== undefined) session.title = patch.title.trim()
       if (patch.pinned !== undefined) session.pinned = patch.pinned
+      if (patch.sidebarProjectId !== undefined) session.sidebarProjectId = patch.sidebarProjectId
       await this.sessions.save(session)
       return sessionInfo(session)
     } finally {

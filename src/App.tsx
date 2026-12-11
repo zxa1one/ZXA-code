@@ -38,7 +38,6 @@ const chatWidthMap: Record<ChatWidth, string> = {
 
 function hexToRgba(hex: string, alpha: number) {
   const value = hex.replace('#', '')
-  if (!/^[0-9a-f]{6}$/i.test(value)) return `rgba(107, 108, 235, ${alpha})`
   const red = Number.parseInt(value.slice(0, 2), 16)
   const green = Number.parseInt(value.slice(2, 4), 16)
   const blue = Number.parseInt(value.slice(4, 6), 16)
@@ -106,7 +105,7 @@ export default function App() {
 
     const accent = /^#[0-9a-f]{6}$/i.test(preferences.accentColor)
       ? preferences.accentColor
-      : '#6B6CEB'
+      : palette.accent
     root.style.setProperty('--accent', accent)
     root.style.setProperty('--accent-primary', accent)
     root.style.setProperty('--accent-soft', hexToRgba(accent, 0.14))
@@ -275,7 +274,7 @@ export default function App() {
           <div className="relative flex min-w-0 flex-1 overflow-hidden bg-canvas">
             {settingsMode ? (
               <Suspense fallback={<main className="flex min-w-0 flex-1 items-center justify-center bg-canvas text-[13px] text-muted-fg">Loading…</main>}>
-                <SettingsView />
+                <SettingsView resolvedTheme={resolvedTheme} />
               </Suspense>
             ) : (
               <div className="flex min-w-0 flex-1">
