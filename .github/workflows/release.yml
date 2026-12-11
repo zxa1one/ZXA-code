@@ -119,7 +119,7 @@ jobs:
         shell: bash
         run: |
           npm run benchmark:engine -- "$RUNNER_TEMP/z-engine" 1 dist-electron/index.js
-          node -e 'const r = require(process.argv[1]); if (r.samples.some(({ status }) => status !== "pass")) process.exit(1)' "$RUNNER_TEMP/z-engine/raw.json"
+          node -e 'const failures = require(process.argv[1]); if (failures.length) { console.error(failures); process.exitCode = 1 }' "$RUNNER_TEMP/z-engine/failures.json"
 
       - name: Build and verify macOS installer
         if: runner.os == 'macOS'
