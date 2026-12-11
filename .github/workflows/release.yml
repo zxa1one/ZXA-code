@@ -162,6 +162,10 @@ jobs:
           ZXA_REQUIRE_SIGNING: ${{ inputs.publish }}
           TAG: ${{ needs.source.outputs.tag }}
         run: |
+          # The smoke test uses the host Electron binary. Packaging must choose Electron for each target.
+          if (Test-Path -LiteralPath 'node_modules/electron/dist') {
+            Move-Item -LiteralPath 'node_modules/electron/dist' -Destination 'node_modules/electron/smoke-dist'
+          }
           npm run dist:win
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = $env:TAG.Substring(1)
